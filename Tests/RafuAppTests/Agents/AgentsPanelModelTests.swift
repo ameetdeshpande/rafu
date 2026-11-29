@@ -105,6 +105,46 @@ struct AgentsPanelModelTests {
         #expect(result.rows[2].accessibilityLabel == "Session 2, Claude Code, Running")
     }
 
+    @Test("A session with a profile says Running, never Working, and says its limit")
+    func profileRunningRow() {
+        let input = AgentsPanelModel.RunningInput(
+            sessionID: UUID(), title: "Claude Code · Personal", cli: .claudeCode,
+            needsAttention: false, isProducingOutput: true, profileName: "Personal")
+        let row = AgentsPanelModel.runningRows([input]).rows[0]
+        #expect(row.stateWord == "Running")
+        #expect(row.limit == "Activity and Up next use your default account.")
+        #expect(
+            row.accessibilityLabel
+                == "Claude Code · Personal, Claude Code, Running. Activity and Up next use your default account."
+        )
+        #expect(AgentsPanelModel.runningHelp(row).contains(AgentsPanelModel.profileActivityLimit))
+    }
+
+    @Test("A profile starts in a terminal only when signed in and its folder is there")
+    func profileStartReasons() {
+        let row = AgentsPanelModel.agentRows(
+            options: [Self.option(.claudeCode, Self.ready)], profileCounts: [:], setupStates: [:]
+        )[0]
+        #expect(
+            AgentsPanelModel.profileStartDisabledReason(
+                row: row, hasFolder: true, status: .signedIn) == nil)
+        #expect(
+            AgentsPanelModel.profileStartDisabledReason(row: row, hasFolder: true, status: nil)
+                == nil)
+        #expect(
+            AgentsPanelModel.profileStartDisabledReason(
+                row: row, hasFolder: true, status: .signedOut) == "Sign in first")
+        #expect(
+            AgentsPanelModel.profileStartDisabledReason(
+                row: row, hasFolder: true, status: .expired) == "Sign in first")
+        #expect(
+            AgentsPanelModel.profileStartDisabledReason(
+                row: row, hasFolder: true, status: .folderMissing) == "Folder is missing")
+        #expect(
+            AgentsPanelModel.profileStartDisabledReason(
+                row: row, hasFolder: false, status: .signedIn) == "Open a folder first")
+    }
+
     @Test("The open groups of a window round-trip through scene storage")
     func expansionStorage() {
         let ids: Set<String> = [

@@ -91,7 +91,8 @@ struct AgentsPanelView: View {
             return AgentsPanelModel.RunningInput(
                 sessionID: controller.id, title: controller.displayName, cli: cli,
                 needsAttention: TerminalSessionPresentation.needsAttention(controller.status),
-                isProducingOutput: controller.isProducingOutput)
+                isProducingOutput: controller.isProducingOutput,
+                profileName: controller.agentProfileName)
         }
     }
 
@@ -349,6 +350,8 @@ struct AgentsPanelView: View {
         let tag = AgentsPanelSelection.profile(profileRow.id).tag
         let reveals = selection == tag
         let ensembleReason = profileEnsembleReason(profileRow, state: state, agent: agent)
+        let startReason = AgentsPanelModel.profileStartDisabledReason(
+            row: agent, hasFolder: session.rootURL != nil, status: state.status?.state)
         return AgentProfileListRow(isSelected: reveals) { showsButton in
             AgentRowUsageReader(kind: profileRow.kind, profileID: profileRow.profile?.id) { usage in
                 AgentProfileRow(
@@ -362,12 +365,8 @@ struct AgentsPanelView: View {
         }
         .tag(tag)
         .contextMenu {
-            if profileRow.profile == nil {
-                Button("Start in Terminal") { startInTerminal(agent.id) }
-                    .disabled(
-                        AgentsPanelModel.startDisabledReason(
-                            row: agent, hasFolder: session.rootURL != nil) != nil)
-            }
+            Button("Start in Terminal") { startInTerminal(agent.id, profile: profileRow.profile) }
+                .disabled(startReason != nil)
             Button("Start on Ensemble") { startOnEnsemble(profileRow) }
                 .disabled(ensembleReason != nil)
             Divider()
@@ -383,6 +382,11 @@ struct AgentsPanelView: View {
             }
         }
         .accessibilityActions {
+            if startReason == nil {
+                Button("Start in Terminal") {
+                    startInTerminal(agent.id, profile: profileRow.profile)
+                }
+            }
             if ensembleReason == nil {
                 Button("Start on Ensemble") { startOnEnsemble(profileRow) }
             }
@@ -482,18 +486,11 @@ struct AgentsPanelView: View {
             executablePath: availability.option(for: row.id)?.installedExecutableURL?.path)
     }
 
-    /// Today's popover path: the launch service's specification, then a new
-    /// Agent Terminal in this workspace. Only a ready agent reaches it.
-    private func startInTerminal(_ cli: ConductorCLIID) {
-        guard let root = session.rootURL, let option = availability.option(for: cli),
-            option.isReady
-        else { return }
-        let model = conductor.defaultModel(for: cli)
-        guard
-            let specification = try? AgentTerminalLaunchService(workspaceRoot: root).specification(
-                option: option, model: model.isEmpty ? nil : model, startingDirectory: root)
-        else { return }
-        session.openAgentTerminal(spec: specification)
+    /// A new Agent Terminal in this workspace, with the default account or
+    /// with `profile`. Only a ready agent reaches it.
+    private func startInTerminal(_ cli: ConductorCLIID, profile: AgentProfile? = nil) {
+        guard let option = availability.option(for: cli) else { return }
+        session.startAgentTerminal(option, profile: profile)
     }
 
     /// One new terminal node on the selected Ensemble, started at once with
@@ -762,10 +759,13 @@ private struct AgentRunningListRow: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 0) {
                 Text(row.title).lineLimit(1).truncationMode(.tail)
-                Text(row.detail)
+                // A profile session says its limit in place of the agent name
+                // (the title already has it); two lines so it stays readable.
+                Text(row.limit ?? row.detail)
                     .font(.caption)
                     .foregroundStyle(theme.palette.textMuted)
-                    .lineLimit(1)
+                    .lineLimit(row.limit == nil ? 1 : 2)
+                    .truncationMode(.tail)
             }
             .layoutPriority(1)
             Spacer(minLength: RafuMetrics.space1)
@@ -777,7 +777,7 @@ private struct AgentRunningListRow: View {
             .foregroundStyle(theme.palette.textSecondary)
             .fixedSize()
         }
-        .help("\(row.title): \(row.stateWord). Return or a double-click shows it.")
+        .help(AgentsPanelModel.runningHelp(row))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(row.accessibilityLabel)
     }

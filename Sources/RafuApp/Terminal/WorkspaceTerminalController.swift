@@ -1122,6 +1122,9 @@ final class WorkspaceTerminalController: Identifiable {
     /// Non-`nil` only for a tokenless interactive Agent Terminal. Ordinary
     /// login shells intentionally return `nil`.
     var agentProvider: ConductorCLIID? { processSpec?.agentProvider }
+    /// The agent profile of an Agent Terminal started with one; `nil` for
+    /// the default account. Activity and Up next do not follow it yet.
+    var agentProfileName: String? { processSpec?.agentProfileName }
 
     /// A nil process specification is the existing login-shell path. A spec
     /// without Agent metadata is not adopted as a group, because its

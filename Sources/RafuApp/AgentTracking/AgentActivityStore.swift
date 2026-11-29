@@ -55,6 +55,10 @@ final class AgentActivityStore {
     /// right after an agent turn. A closure, not observed state: no view
     /// re-renders for it. Never carries an event, a message, or a path.
     @ObservationIgnored var onTurnEnded: (@MainActor (Set<AgentHookProvider>) -> Void)?
+    /// The sessions whose turn ended in the fold that last called
+    /// `onTurnEnded`: provider and session id only. Usage reads it in that
+    /// call to refresh only the profile account of the node that ran it.
+    @ObservationIgnored private(set) var lastEndedTurnSessions: Set<UsageTurnEndSession> = []
 
     let paths: AgentTrackingPaths
     @ObservationIgnored private var ledger = AgentSessionLedger()
@@ -236,12 +240,15 @@ final class AgentActivityStore {
         var changed = false
         let before = Self.attentionMarks(ledger)
         var endedTurns: Set<AgentHookProvider> = []
+        var endedSessions: Set<UsageTurnEndSession> = []
         for event in events where ledger.apply(event) {
             changed = true
             // Only events the ledger accepted, and only fresh ones: a spool
             // replayed at launch must not start a usage read burst.
             if UsageRefreshTrigger.isFreshTurnEnd(event, now: date) {
                 endedTurns.insert(event.provider)
+                endedSessions.insert(
+                    UsageTurnEndSession(provider: event.provider, sessionID: event.sessionID))
             }
         }
         if endGoneAgentSessions(at: date) { changed = true }
@@ -253,7 +260,10 @@ final class AgentActivityStore {
         // spool order. Also runs on each clock tick, to expire requests.
         claudeAnswers.handle(events)
         updateClock()
-        if !endedTurns.isEmpty { onTurnEnded?(endedTurns) }
+        if !endedTurns.isEmpty {
+            lastEndedTurnSessions = endedSessions
+            onTurnEnded?(endedTurns)
+        }
     }
 
     /// Ends each live session that recorded an agent process (Antigravity)
