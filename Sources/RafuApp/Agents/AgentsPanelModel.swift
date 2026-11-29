@@ -172,6 +172,62 @@ nonisolated enum AgentsPanelModel {
         return hasEnsemble ? nil : noEnsembleReason
     }
 
+    /// Where the agent row's Start button (and Return) starts the agent.
+    enum StartTarget: Equatable, Sendable {
+        case ensemble
+        case terminal
+    }
+
+    /// The Start button follows the place: on an Ensemble when a board is
+    /// the selected tab and the agent can start there (Claude Code, Codex),
+    /// else in a new terminal. `nil`: neither can start now.
+    static func primaryStart(row: AgentRow, hasFolder: Bool, hasEnsemble: Bool) -> StartTarget? {
+        if row.profileKind != nil, ensembleDisabledReason(row: row, hasEnsemble: hasEnsemble) == nil
+        {
+            return .ensemble
+        }
+        return startDisabledReason(row: row, hasFolder: hasFolder) == nil ? .terminal : nil
+    }
+
+    /// The help of the agent row's Start button: it names the target.
+    static func startHelp(row: AgentRow, hasFolder: Bool, hasEnsemble: Bool) -> String {
+        let name = row.launcher.displayName
+        switch primaryStart(row: row, hasFolder: hasFolder, hasEnsemble: hasEnsemble) {
+        case .ensemble:
+            return "Start \(name) on this Ensemble. Use the arrow for other ways to start."
+        case .terminal:
+            return "Start \(name) in a new terminal. Use the arrow for other ways to start."
+        case nil:
+            return "Start: \(startDisabledReason(row: row, hasFolder: hasFolder) ?? noFolderReason)"
+        }
+    }
+
+    /// Why a profile row (Default or a profile) cannot start on an Ensemble
+    /// now, or `nil`. A known signed-out or expired status says "Sign in
+    /// first"; an unknown status allows a start.
+    static func profileEnsembleReason(
+        agent: AgentRow, hasEnsemble: Bool, status: AgentProfileStatus.State?
+    ) -> String? {
+        if let reason = ensembleDisabledReason(row: agent, hasEnsemble: hasEnsemble) {
+            return reason
+        }
+        if status == .signedOut || status == .expired { return signInFirstReason }
+        return nil
+    }
+
+    static let signInFirstReason = "Sign in first"
+
+    /// What Return does on a profile row: Start on Ensemble when it can,
+    /// else the row's Check or Sign In….
+    enum ProfileReturn: Equatable, Sendable {
+        case startOnEnsemble
+        case rowAction
+    }
+
+    static func profileReturn(ensembleReason: String?) -> ProfileReturn {
+        ensembleReason == nil ? .startOnEnsemble : .rowAction
+    }
+
     // MARK: - Expansion (per window, `@SceneStorage`)
 
     /// Stored as a comma list of ids, so a window keeps its own choice.

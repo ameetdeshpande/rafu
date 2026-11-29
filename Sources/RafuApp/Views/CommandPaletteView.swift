@@ -1288,6 +1288,28 @@ struct CommandPaletteView: View {
             )
         }
         if let board = session.selectedCanvas {
+            // One row per ready agent and account: "Ensemble: Add Claude Code
+            // · personal-test". A signed-out account shows, disabled.
+            for entry in CanvasAgentStartCatalog.live() {
+                commands.append(
+                    .init(
+                        id: "ensemble.add.\(entry.id)",
+                        title: "Ensemble: Add \(entry.title)",
+                        detail: entry.disabledReason,
+                        symbolName: "terminal",
+                        keywords: ["agent", "profile", "card", entry.kind.displayName],
+                        isEnabled: entry.isEnabled,
+                        agent: entry.kind.cli
+                    ) {
+                        guard entry.isEnabled else { return }
+                        dismiss()
+                        CanvasAgentProfiles.current.addAgentNode(
+                            entry, board: board, session: session)
+                    }
+                )
+            }
+        }
+        if let board = session.selectedCanvas {
             commands.append(contentsOf: [
                 .init(
                     title: "Ensemble: Add File…", symbolName: "doc.badge.plus", keywords: ["card"]

@@ -88,6 +88,62 @@ struct AgentsPanelModelTests {
         #expect(AgentsPanelModel.ensembleDisabledReason(row: row, hasEnsemble: true) == nil)
     }
 
+    @Test("Start follows the place: the Ensemble when a board is selected, else a terminal")
+    func primaryStartTarget() {
+        let rows = AgentsPanelModel.agentRows(
+            options: [
+                Self.option(.claudeCode, Self.ready),
+                Self.option(.kimi, Self.ready),
+                Self.option(.codex, .notAuthenticated("Run codex login.")),
+            ],
+            profileCounts: [:], setupStates: [:])
+        let claude = rows[0]
+        let kimi = rows.first { $0.id == .kimi }!
+        let codex = rows.first { $0.id == .codex }!
+        typealias Model = AgentsPanelModel
+        #expect(Model.primaryStart(row: claude, hasFolder: true, hasEnsemble: true) == .ensemble)
+        #expect(Model.primaryStart(row: claude, hasFolder: false, hasEnsemble: true) == .ensemble)
+        #expect(Model.primaryStart(row: claude, hasFolder: true, hasEnsemble: false) == .terminal)
+        #expect(Model.primaryStart(row: claude, hasFolder: false, hasEnsemble: false) == nil)
+        // An agent with no profiles never starts on the Ensemble from the pane.
+        #expect(Model.primaryStart(row: kimi, hasFolder: true, hasEnsemble: true) == .terminal)
+        #expect(Model.primaryStart(row: codex, hasFolder: true, hasEnsemble: true) == nil)
+        #expect(
+            Model.startHelp(row: claude, hasFolder: true, hasEnsemble: true)
+                .hasPrefix("Start Claude Code on this Ensemble."))
+        #expect(
+            Model.startHelp(row: claude, hasFolder: true, hasEnsemble: false)
+                .hasPrefix("Start Claude Code in a new terminal."))
+        #expect(
+            Model.startHelp(row: claude, hasFolder: false, hasEnsemble: false)
+                == "Start: Open a folder first")
+    }
+
+    @Test("A profile starts on the Ensemble unless no board, the agent, or a sign-in stops it")
+    func profileReasonAndReturn() {
+        let rows = AgentsPanelModel.agentRows(
+            options: [Self.option(.claudeCode, Self.ready)], profileCounts: [:], setupStates: [:])
+        let claude = rows[0]
+        typealias Model = AgentsPanelModel
+        #expect(Model.profileEnsembleReason(agent: claude, hasEnsemble: true, status: nil) == nil)
+        #expect(
+            Model.profileEnsembleReason(agent: claude, hasEnsemble: true, status: .couldNotCheck)
+                == nil)
+        #expect(
+            Model.profileEnsembleReason(agent: claude, hasEnsemble: true, status: .signedOut)
+                == "Sign in first")
+        #expect(
+            Model.profileEnsembleReason(agent: claude, hasEnsemble: true, status: .expired)
+                == "Sign in first")
+        #expect(
+            Model.profileEnsembleReason(agent: claude, hasEnsemble: false, status: .signedIn)
+                == "Open an Ensemble first")
+        // Return: start when it can, else the row's Check or Sign In….
+        #expect(Model.profileReturn(ensembleReason: nil) == .startOnEnsemble)
+        #expect(Model.profileReturn(ensembleReason: "Sign in first") == .rowAction)
+        #expect(Model.profileReturn(ensembleReason: "Open an Ensemble first") == .rowAction)
+    }
+
     @Test("Running rows say Needs you, Working or Running, never Idle, at most six")
     func runningRows() {
         let inputs = (0..<8).map { index in
