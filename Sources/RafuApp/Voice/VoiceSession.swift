@@ -67,6 +67,9 @@ final class VoiceSession {
         /// The session's time source. Tests inject a manual clock so the quiet
         /// gates do not depend on how long a loaded machine took to run them.
         var now: @MainActor () -> ContinuousClock.Instant = { ContinuousClock.now }
+        /// True while a meeting records: the voice key then opens no session
+        /// (`VoiceMeetingGuard`). Tests give their own answer.
+        var meetingBlocksVoice: @MainActor () -> Bool = { VoiceMeetingGuard.blocksVoiceNow }
 
         static var live: Dependencies {
             Dependencies(
@@ -249,6 +252,7 @@ final class VoiceSession {
     func beginHold() {
         hint = nil
         if case .error = blobState { apply(.reset) }
+        guard !blockedByMeeting() else { return }
         let wasOpen = blobState.isOpen
         apply(.holdBegan)
         guard machine.mic == .held else { return }
@@ -258,6 +262,14 @@ final class VoiceSession {
         } else {
             open()
         }
+    }
+
+    /// While a meeting records, no new session opens: the hint says so. An
+    /// open session is never changed by it.
+    private func blockedByMeeting() -> Bool {
+        guard !hasOpenSession, dependencies.meetingBlocksVoice() else { return false }
+        hint = VoiceMeetingGuard.hint
+        return true
     }
 
     /// ⌃⌥Space up. The session stays open; the microphone stops.
@@ -274,6 +286,7 @@ final class VoiceSession {
     func toggleLatched() {
         hint = nil
         if case .error = blobState { apply(.reset) }
+        guard !blockedByMeeting() else { return }
         let wasOpen = blobState.isOpen
         apply(.latchToggled)
         let latched = machine.mic == .latched
