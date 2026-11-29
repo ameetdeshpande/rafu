@@ -924,8 +924,9 @@ private struct UsageSettingsAccountCard: View {
         switch state {
         case .connected:
             let account = UsageAccountProfile(profile).accountID
-            return companion.usageAccountNoLimitIDs.contains(account)
-                ? UsageAccountConnectText.noLimitWindows : UsageAccountConnectText.connected
+            return UsageAccountConnectText.connectedState(
+                missing: companion.usageAccountMissingIDs.contains(account),
+                noLimit: companion.usageAccountNoLimitIDs.contains(account))
         case .connecting: return "Connecting…"
         case .failed(let issue): return UsageAccountConnectText.failure(issue)
         case .disconnected: break
@@ -952,6 +953,13 @@ nonisolated enum UsageAccountConnectText {
     static let noLimitWindows =
         "Connected. This account has no 5-hour or weekly limit, so Rafu shows the local numbers."
     static let notConnected = "Not connected. Local usage remains enabled."
+
+    /// The line of a connected profile account after the last refresh. A
+    /// sign-in that a refresh did not find wins: it says "Connect again".
+    static func connectedState(missing: Bool, noLimit: Bool) -> String {
+        if missing { return notFound }
+        return noLimit ? noLimitWindows : connected
+    }
     static let notChecked =
         "Exact percent needs a subscription sign-in. Check this profile's sign-in first."
     static let notFound =

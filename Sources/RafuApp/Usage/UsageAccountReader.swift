@@ -88,7 +88,8 @@ nonisolated struct UsageAccountReader: Sendable {
     /// one refresh (the Connect limit, `UsageOAuthConnector`).
     static let maximumConnectedReads = UsageOAuthConnector.maximumConnectedAccounts
 
-    typealias CredentialResolver = @Sendable (UsageAccountProfile, Date) async -> String?
+    typealias CredentialResolver =
+        @Sendable (UsageAccountProfile, Date) async -> UsageProfileCredential
 
     private let readCodex: @Sendable (URL) -> (contents: String, modifiedAt: Date)?
     private let readClaude: @Sendable (Date, URL) -> [String]
@@ -122,6 +123,11 @@ nonisolated struct UsageAccountReader: Sendable {
         self.hasConsent = hasConsent
         self.resolveCredential = resolveCredential
         self.httpClients = httpClients
+    }
+
+    /// Disconnect of one account: its HTTP client and 429 gate go.
+    func forget(_ account: UsageAccountID) {
+        httpClients.remove(account)
     }
 
     /// One reading for each profile of an enabled provider that has data, in
@@ -166,6 +172,8 @@ nonisolated struct UsageAccountReader: Sendable {
                     continue
                 case .noLimitWindows:
                     result.noLimitAccounts.insert(account)
+                case .credentialMissing:
+                    result.missingCredential.insert(account)
                 case .useLocalFiles:
                     break
                 }
@@ -182,6 +190,9 @@ nonisolated struct UsageAccountReader: Sendable {
         /// The service answered with no 5-hour or weekly limit: the local
         /// numbers show, with a plain note, never 0 % or an error.
         case noLimitWindows
+        /// The profile's sign-in is not there: local numbers, and Settings
+        /// says "Connect again".
+        case credentialMissing
     }
 
     /// The exact read of one profile account. The context is built for this
@@ -193,7 +204,12 @@ nonisolated struct UsageAccountReader: Sendable {
     private func readConnected(_ profile: UsageAccountProfile, now: Date) async
         -> ConnectedOutcome
     {
-        guard let credential = await resolveCredential(profile, now) else { return .useLocalFiles }
+        let credential: String
+        switch await resolveCredential(profile, now) {
+        case .token(let token): credential = token
+        case .missing: return .credentialMissing
+        case .unavailable: return .useLocalFiles
+        }
         let account = profile.accountID
         let context = Self.connectedContext(
             for: account, credential: credential, http: httpClients.client(for: account), now: now)
@@ -296,6 +312,10 @@ nonisolated struct UsageAccountReadResult: Equatable, Sendable {
     /// weekly limit (for example an account with a monthly spend credit).
     /// Their local numbers are in `readings`.
     var noLimitAccounts: Set<UsageAccountID> = []
+    /// Connected accounts whose sign-in was not found (for example no
+    /// Keychain item for the profile's folder). Their local numbers are in
+    /// `readings`.
+    var missingCredential: Set<UsageAccountID> = []
 }
 
 /// One `UsageHTTPClient` for each account, kept for the life of the reader.
@@ -316,6 +336,12 @@ nonisolated final class UsageAccountHTTPClients: Sendable {
             clients[account] = client
             return client
         }
+    }
+
+    /// Drops the client of one account, and with it that account's 429
+    /// gate (Disconnect). The next Connect starts with a new client.
+    func remove(_ account: UsageAccountID) {
+        _ = clients.withLock { $0.removeValue(forKey: account) }
     }
 }
 

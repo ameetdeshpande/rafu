@@ -65,11 +65,10 @@ sentence changes for profiles (the decision about agent profiles,
    `Claude Code-credentials-` plus the first 8 hex characters of the SHA-256 of the profile's folder text. This name
    was read from the code of Claude Code 2.1.332; no Keychain item was read. Rafu makes the name from the folder text
    of the profile record and queries exactly that name. It never lists or searches Keychain items.
-   **Hand test H17 passed (2026-11-29):** the user made the profile folder `~/.claude-personal-test` in Rafu and
-   signed in with `CLAUDE_CONFIG_DIR=$HOME/.claude-personal-test claude auth login --claudeai` (an organisation
-   Claude account). Then `security find-generic-password -s "Claude Code-credentials-1451db57"` (attributes only, no
-   `-w`) gave exit 0, where `1451db57` is the first 8 hex characters of SHA-256 of the absolute folder text with no
-   end slash. The default item `Claude Code-credentials` also exists. No item value was read.
+   **Hand test H17 passed (2026-11-29):** after a sign-in in a profile folder, the item
+   `Claude Code-credentials-<8 hex>` exists, where the 8 hex characters come from SHA-256 of the absolute folder text
+   with no end slash (checked with `security find-generic-password -s …`, attributes only, no `-w`). No item value
+   was read.
 2. The credential file of a profile is `<folder>/.credentials.json` (Claude Code) or `<folder>/auth.json` (Codex),
    read before the Keychain as for the default account.
 3. The 15-minute read gate, the denial stop, the 429 gate, the six-hour stale rule and the memory copy are **for

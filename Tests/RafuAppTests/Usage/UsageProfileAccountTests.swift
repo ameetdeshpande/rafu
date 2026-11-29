@@ -350,19 +350,21 @@ private func profile(_ kind: AgentProfileKind, folder: String = "/tmp/rafu-test-
         let a = profile(.claude)
         let b = profile(.claude)
         let keychain = KeychainDouble { _ in .unavailable }
-        func resolve(_ account: UsageAccountProfile, at date: Date) async -> String? {
+        func resolve(_ account: UsageAccountProfile, at date: Date) async -> UsageProfileCredential
+        {
             await UsageRegistryReader.profileCredential(
-                account, now: date, store: store, fileReader: { _ in nil },
+                account, now: date, store: store, hasConsent: { _ in true },
+                fileReader: { _ in nil },
                 keychainReader: { keychain.read($0) })
         }
 
-        #expect(await resolve(a, at: now) == nil)
-        #expect(await resolve(b, at: now) == nil)
+        #expect(await resolve(a, at: now) == .missing)
+        #expect(await resolve(b, at: now) == .missing)
         // Both accounts were read once: the gate of A does not block B.
         #expect(keychain.queried.count == 2)
-        #expect(await resolve(a, at: now.addingTimeInterval(60)) == nil)
+        #expect(await resolve(a, at: now.addingTimeInterval(60)) == .missing)
         #expect(keychain.queried.count == 2)
-        #expect(await resolve(a, at: now.addingTimeInterval(15 * 60)) == nil)
+        #expect(await resolve(a, at: now.addingTimeInterval(15 * 60)) == .missing)
         #expect(keychain.queried.count == 3)
         #expect(
             Set(keychain.queried) == [
@@ -377,9 +379,11 @@ private func profile(_ kind: AgentProfileKind, folder: String = "/tmp/rafu-test-
         let b = profile(.claude)
         let deniedService = UsageOAuthConnector.claudeKeychainService(forProfileFolder: a.folder)
         let keychain = KeychainDouble { $0 == deniedService ? .denied : .unavailable }
-        func resolve(_ account: UsageAccountProfile, at date: Date) async -> String? {
+        func resolve(_ account: UsageAccountProfile, at date: Date) async -> UsageProfileCredential
+        {
             await UsageRegistryReader.profileCredential(
-                account, now: date, store: store, fileReader: { _ in nil },
+                account, now: date, store: store, hasConsent: { _ in true },
+                fileReader: { _ in nil },
                 keychainReader: { keychain.read($0) })
         }
 
@@ -425,7 +429,7 @@ private func profile(_ kind: AgentProfileKind, folder: String = "/tmp/rafu-test-
         let reader = UsageAccountReader(
             readCodex: { _ in nil }, readClaude: { _, _ in [] },
             hasConsent: { _ in true },
-            resolveCredential: { profile, _ in envelope(tokens[profile.id]!) },
+            resolveCredential: { profile, _ in .token(envelope(tokens[profile.id]!)) },
             httpClients: UsageAccountHTTPClients(make: { transport.client() }))
 
         let result = await reader.read(
@@ -451,7 +455,7 @@ private func profile(_ kind: AgentProfileKind, folder: String = "/tmp/rafu-test-
         let reader = UsageAccountReader(
             readCodex: { _ in nil }, readClaude: { _, _ in [] },
             hasConsent: { _ in true },
-            resolveCredential: { profile, _ in envelope(tokens[profile.id]!) },
+            resolveCredential: { profile, _ in .token(envelope(tokens[profile.id]!)) },
             httpClients: UsageAccountHTTPClients(make: { transport.client() }))
 
         _ = await reader.read(
@@ -481,7 +485,7 @@ private func profile(_ kind: AgentProfileKind, folder: String = "/tmp/rafu-test-
             hasConsent: { _ in false },
             resolveCredential: { _, _ in
                 Issue.record("resolved a credential without consent")
-                return envelope("x")
+                return .token(envelope("x"))
             },
             httpClients: UsageAccountHTTPClients(make: { transport.client() }))
 
@@ -500,7 +504,7 @@ private func profile(_ kind: AgentProfileKind, folder: String = "/tmp/rafu-test-
         let reader = UsageAccountReader(
             readCodex: { _ in nil }, readClaude: { _, _ in [] },
             hasConsent: { _ in true },
-            resolveCredential: { profile, _ in envelope(tokens[profile.id]!) },
+            resolveCredential: { profile, _ in .token(envelope(tokens[profile.id]!)) },
             httpClients: UsageAccountHTTPClients(make: { transport.client() }))
         let both: Set<UsageAccountID> = [a.accountID, b.accountID]
 
@@ -531,7 +535,7 @@ private func profile(_ kind: AgentProfileKind, folder: String = "/tmp/rafu-test-
         let reader = UsageAccountReader(
             readCodex: { _ in (rollout, now) }, readClaude: { _, _ in [] },
             hasConsent: { _ in true },
-            resolveCredential: { _, _ in envelope("bad") },
+            resolveCredential: { _, _ in .token(envelope("bad")) },
             httpClients: UsageAccountHTTPClients(make: { transport.client() }))
 
         let result = await reader.read(
@@ -548,7 +552,7 @@ private func profile(_ kind: AgentProfileKind, folder: String = "/tmp/rafu-test-
         let reader = UsageAccountReader(
             readCodex: { _ in nil }, readClaude: { _, _ in [] },
             hasConsent: { _ in true },
-            resolveCredential: { _, _ in envelope("t") },
+            resolveCredential: { _, _ in .token(envelope("t")) },
             httpClients: UsageAccountHTTPClients(make: { transport.client() }))
 
         _ = await reader.read(
@@ -569,7 +573,7 @@ private func profile(_ kind: AgentProfileKind, folder: String = "/tmp/rafu-test-
         let reader = UsageAccountReader(
             readCodex: { _ in nil }, readClaude: { _, _ in [] },
             hasConsent: { _ in true },
-            resolveCredential: { _, _ in envelope("t") },
+            resolveCredential: { _, _ in .token(envelope("t")) },
             httpClients: UsageAccountHTTPClients(make: { transport.client() }))
 
         let result = await reader.read(
@@ -697,7 +701,7 @@ private func enabledRegistry() -> UsageRegistryReader {
         model.usageAccountReader = UsageAccountReader(
             readCodex: { _ in nil }, readClaude: { _, _ in [] },
             hasConsent: { account in account.profileID.map(connectedIDs.contains) ?? false },
-            resolveCredential: { profile, _ in envelope(tokens[profile.id]!) },
+            resolveCredential: { profile, _ in .token(envelope(tokens[profile.id]!)) },
             httpClients: UsageAccountHTTPClients(make: { transport.client() }))
         return model
     }
@@ -790,5 +794,132 @@ private func enabledRegistry() -> UsageRegistryReader {
 
         #expect(transport.requests.isEmpty)
         #expect(model.usageAccountSnapshots.isEmpty)
+    }
+
+    @Test func aMissingSignInSaysConnectAgainAndDisconnectDropsTheClient() async {
+        let a = AgentProfile(kind: .claude, name: "A", configDirectory: "/tmp/rafu-test-a")
+        let made = Counter()
+        let model = NotchCompanionModel()
+        model.usageProfiles = { [a] }
+        model.usageReader = enabledRegistry()
+        let clients = UsageAccountHTTPClients(make: {
+            made.increment()
+            // A new instance each time (`.noop` is one shared instance).
+            return UsageHTTPClient(transport: { _ in throw UsageHTTPError.transportFailure })
+        })
+        model.usageAccountReader = UsageAccountReader(
+            readCodex: { _ in nil }, readClaude: { _, _ in [] },
+            hasConsent: { _ in true },
+            resolveCredential: { _, _ in .missing },
+            httpClients: clients)
+        let account = UsageAccountID(provider: .claude, profileID: a.id)
+
+        await model.refreshUsage(force: true)?.value
+
+        #expect(model.usageAccountMissingIDs == [account])
+        #expect(
+            UsageAccountConnectText.connectedState(missing: true, noLimit: false)
+                == UsageAccountConnectText.notFound)
+        #expect(UsageAccountConnectText.notFound.hasPrefix("Connect again"))
+        #expect(
+            UsageAccountConnectText.connectedState(missing: false, noLimit: false)
+                == UsageAccountConnectText.connected)
+
+        let first = clients.client(for: account)
+        #expect(clients.client(for: account) === first)
+        model.usageAccountDisconnected(account)
+        #expect(model.usageAccountMissingIDs.isEmpty)
+        // Disconnect drops the client, and with it the 429 gate.
+        #expect(clients.client(for: account) !== first)
+        #expect(made.value == 2)
+    }
+}
+
+// MARK: - Consent checks around the Keychain read, and Connects at once
+
+/// Holds each caller until `count` callers wait, then lets them all go.
+private actor Barrier {
+    private let count: Int
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+
+    init(count: Int) { self.count = count }
+
+    func arrive() async {
+        if waiting.count + 1 >= count {
+            for continuation in waiting { continuation.resume() }
+            waiting = []
+            return
+        }
+        await withCheckedContinuation { waiting.append($0) }
+    }
+}
+
+private final class Flag: Sendable {
+    private let storage: Mutex<Bool>
+    init(_ value: Bool) { storage = Mutex(value) }
+    var value: Bool {
+        get { storage.withLock { $0 } }
+        set { storage.withLock { $0 = newValue } }
+    }
+}
+
+@Suite struct UsageProfileConsentRaceTests {
+    @Test func noConsentMeansNoKeychainRead() async {
+        let store = UsageCredentialStore(servicePrefix: "test.\(UUID().uuidString)")
+        let keychain = KeychainDouble { _ in .credential(claudeCredentials(token: "t")) }
+        let result = await UsageRegistryReader.profileCredential(
+            profile(.claude), now: now, store: store, hasConsent: { _ in false },
+            fileReader: { _ in nil }, keychainReader: { keychain.read($0) })
+        #expect(result == .unavailable)
+        #expect(keychain.queried.isEmpty)
+    }
+
+    @Test func consentGoneDuringTheKeychainReadDropsTheMemoryCopy() async {
+        let store = UsageCredentialStore(servicePrefix: "test.\(UUID().uuidString)")
+        let consent = Flag(true)
+        let account = profile(.claude)
+        // The person disconnects while macOS shows its prompt.
+        let keychain = KeychainDouble { _ in
+            consent.value = false
+            return .credential(claudeCredentials(token: "late"))
+        }
+        let result = await UsageRegistryReader.profileCredential(
+            account, now: now, store: store, hasConsent: { _ in consent.value },
+            fileReader: { _ in nil }, keychainReader: { keychain.read($0) })
+        #expect(result == .unavailable)
+        #expect(keychain.queried.count == 1)
+        #expect(await store.transientExternalCredential(for: account.accountID) == nil)
+    }
+
+    @Test func twoConnectsAtOnceCannotPassTheLimit() async {
+        let suite = TestDefaultsSuite.name("UsageProfileConsentRace")
+        defer { TestDefaultsSuite.remove(suite) }
+        let consent = UsageNetworkConsentStore(suiteName: suite)
+        consent.setConsent(true, for: .claude)
+        consent.setConsent(true, for: .codex)
+        for _ in 0..<3 {
+            consent.setConsent(true, for: UsageAccountID(provider: .claude, profileID: UUID()))
+        }
+        let barrier = Barrier(count: 2)
+        let connector = UsageOAuthConnector(
+            credentialLoader: { _, _ in .failed(.credentialsUnavailable) },
+            credentialStore: UsageCredentialStore(servicePrefix: "test.\(UUID().uuidString)"),
+            consentStore: consent,
+            profileCredentialLoader: { _, _ in
+                // Both Connects passed the first count before either records.
+                await barrier.arrive()
+                return .credential(
+                    UsageExternalCredentialEnvelope.parse(envelope("t"))!, cacheTransiently: true)
+            })
+        let first = profile(.claude)
+        let second = profile(.codex)
+
+        async let a = connector.connect(profile: first, now: now)
+        async let b = connector.connect(profile: second, now: now)
+        let outcomes = await [a, b]
+
+        #expect(outcomes.filter { $0 == .connected }.count == 1)
+        #expect(outcomes.filter { $0 == .failed(.accountLimitReached) }.count == 1)
+        #expect(consent.connectedProfileAccounts().count == 4)
     }
 }

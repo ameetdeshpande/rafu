@@ -202,31 +202,57 @@ nonisolated struct UsageRegistryReader: Sendable {
     /// default account: the profile's credential file, then the memory copy
     /// of that account, then (Claude Code only, at most once in 15 minutes
     /// for that account) the one Keychain service of the profile's folder.
-    /// The caller checks consent for the account first. Nothing is logged.
+    /// Consent for the account is checked here too: first, again right
+    /// before the Keychain read, and once more after it (a Disconnect can
+    /// happen while the read waits on a macOS prompt; the memory copy is
+    /// then dropped). Nothing is logged.
     static func profileCredential(
         _ profile: UsageAccountProfile,
         now: Date,
         store: UsageCredentialStore = .shared,
+        hasConsent: @Sendable (UsageAccountID) -> Bool = {
+            UsageNetworkConsentStore().hasConsent(for: $0)
+        },
         fileReader: UsageOAuthConnector.ProfileCredentialFileReader = UsageOAuthConnector
             .productionProfileCredentialFile,
         keychainReader: @escaping UsageOAuthConnector.ProfileKeychainReader = UsageOAuthConnector
             .productionClaudeKeychainCredential(service:)
-    ) async -> String? {
-        guard profile.folder.hasPrefix("/") else { return nil }
+    ) async -> UsageProfileCredential {
         let account = profile.accountID
+        guard profile.folder.hasPrefix("/"), hasConsent(account) else { return .unavailable }
         let provider = account.provider
         if let encoded = usableFileCredential(fileReader(profile), for: provider, now: now) {
-            return encoded
+            return .token(encoded)
         }
         if let transient = await store.transientExternalCredential(for: account),
             let envelope = UsageExternalCredentialEnvelope.parse(transient),
             envelope.isUsable(for: provider, at: now)
         {
-            return transient
+            return .token(transient)
         }
-        guard profile.kind == .claude else { return nil }
+        // Codex has no other source: its file is gone or no longer usable.
+        guard profile.kind == .claude else { return .missing }
+        guard hasConsent(account) else { return .unavailable }
         let service = UsageOAuthConnector.claudeKeychainService(forProfileFolder: profile.folder)
-        return await store.refreshClaudeKeychainCredential(
+        let refreshed = await store.refreshClaudeKeychainCredential(
             for: account, now: now, keychainReader: { keychainReader(service) })
+        guard hasConsent(account) else {
+            await store.removeTransientExternalCredential(for: account)
+            return .unavailable
+        }
+        if let refreshed { return .token(refreshed) }
+        return await store.isKeychainItemMissing(for: account) ? .missing : .unavailable
     }
+}
+
+/// What a refresh found for one connected profile account.
+nonisolated enum UsageProfileCredential: Equatable, Sendable {
+    /// The encoded minimal envelope for the request.
+    case token(String)
+    /// The profile's sign-in is not there (no usable file and, for Claude
+    /// Code, no Keychain item of that folder): Settings says "Connect again".
+    case missing
+    /// Nothing usable now (no consent, the 15-minute gate, a denial, a
+    /// Keychain error). The local numbers show.
+    case unavailable
 }

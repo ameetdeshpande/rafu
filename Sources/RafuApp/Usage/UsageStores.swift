@@ -3,6 +3,7 @@ import Foundation
 import OSLog
 import RafuCore
 import Security
+import Synchronization
 
 /// Per-provider enable state (usage-providers/W0-shim.md `UsageStores`).
 /// Mirrors `NotchCompanionPreferenceStore`/`TerminalAttentionSurfaceStore`'s
@@ -546,6 +547,14 @@ actor UsageCredentialStore {
         transientExternalCredentials[account] = nil
         keychainRefreshAttempts[account] = nil
         keychainRefreshDenied.remove(account)
+        keychainItemMissing.remove(account)
+    }
+
+    /// `true` after a refresh found no Keychain item for this account, until
+    /// a later read finds one or its next Connect or Disconnect. Settings
+    /// then says "Connect again".
+    func isKeychainItemMissing(for account: UsageAccountID) -> Bool {
+        keychainItemMissing.contains(account)
     }
 
     // MARK: Claude Code Keychain re-read after Connect
@@ -557,6 +566,7 @@ actor UsageCredentialStore {
 
     private var keychainRefreshAttempts: [UsageAccountID: Date] = [:]
     private var keychainRefreshDenied: Set<UsageAccountID> = []
+    private var keychainItemMissing: Set<UsageAccountID> = []
 
     func claimKeychainRefresh(for id: UsageProviderID, now: Date) -> Bool {
         claimKeychainRefresh(for: UsageAccountID(provider: id), now: now)
@@ -619,6 +629,7 @@ actor UsageCredentialStore {
         guard claimKeychainRefresh(for: account, now: now) else { return nil }
         switch keychainReader() {
         case .credential(let contents):
+            keychainItemMissing.remove(account)
             guard let envelope = UsageExternalCredentialParser.claude(contents: contents),
                 envelope.isUsable(for: .claude, at: now),
                 let encoded = envelope.encoded(),
@@ -630,7 +641,10 @@ actor UsageCredentialStore {
             // errors retry after `keychainRefreshInterval`.
             recordKeychainRefreshDenied(for: account)
             return nil
-        case .unavailable, .keychainError:
+        case .unavailable:
+            keychainItemMissing.insert(account)
+            return nil
+        case .keychainError:
             return nil
         }
     }
@@ -851,10 +865,28 @@ nonisolated struct UsageOAuthConnector: Sendable {
                     return .failed(.cancelled)
                 }
             }
-            consentStore.setConsent(true, for: account)
+            // A profile account counts the connected accounts again right
+            // before consent, under one lock, so two Connects that run at
+            // the same time can never pass the limit together.
+            let recorded: Bool = Self.consentGate.withLock { _ in
+                if account.profileID != nil,
+                    connectedAccountCount(excluding: account) >= Self.maximumConnectedAccounts
+                {
+                    return false
+                }
+                consentStore.setConsent(true, for: account)
+                return true
+            }
+            guard recorded else {
+                await credentialStore.removeTransientExternalCredential(for: account)
+                return .failed(.accountLimitReached)
+            }
             return .connected
         }
     }
+
+    /// Makes "count the connected accounts, then record consent" one step.
+    private static let consentGate = Mutex(())
 
     func disconnect(_ id: UsageProviderID) async {
         consentStore.setConsent(false, for: id)

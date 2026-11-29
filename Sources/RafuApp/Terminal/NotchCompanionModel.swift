@@ -181,6 +181,10 @@ final class NotchCompanionModel: NSObject {
     /// weekly limit (for example a monthly spend credit). Their cards show
     /// the local numbers and say so; no credit amount is shown.
     private(set) var usageAccountNoLimitIDs: Set<UsageAccountID> = []
+    /// Connected profile accounts whose sign-in a refresh did not find (for
+    /// example no Keychain item for the folder). Settings says "Connect
+    /// again" for them.
+    private(set) var usageAccountMissingIDs: Set<UsageAccountID> = []
     /// Settings ▸ Usage: "Show profile names in the notch, the menu bar and
     /// widgets" (`UsageProfileNamesPreference`).
     private(set) var usageShowsProfileNames = UsageProfileNamesPreference.isOn()
@@ -1381,7 +1385,9 @@ final class NotchCompanionModel: NSObject {
                 accounts: result.4.readings + retained,
                 staleAccounts: failed.intersection(retained.map(\.snapshot.account)),
                 noLimitAccounts: result.4.noLimitAccounts.union(
-                    self.usageAccountNoLimitIDs.intersection(kept)))
+                    self.usageAccountNoLimitIDs.intersection(kept)),
+                missingAccounts: result.4.missingCredential.union(
+                    self.usageAccountMissingIDs.intersection(kept)))
         }
         usageRefreshTask = task
         return task
@@ -1391,7 +1397,7 @@ final class NotchCompanionModel: NSObject {
         fresh: [UsageSnapshot], now: Date, networkConsent: Set<UsageProviderID>,
         enabled: Set<UsageProviderID>, registryOrder: [UsageProviderID],
         accounts: [UsageAccountReading] = [], staleAccounts: Set<UsageAccountID> = [],
-        noLimitAccounts: Set<UsageAccountID> = []
+        noLimitAccounts: Set<UsageAccountID> = [], missingAccounts: Set<UsageAccountID> = []
     ) {
         let merged = UsageSnapshotRetention.merge(
             previous: usageSnapshots, previousObservedAt: usageObservedAt, fresh: fresh,
@@ -1423,6 +1429,8 @@ final class NotchCompanionModel: NSObject {
         if accountConsent != usageAccountConsentIDs { usageAccountConsentIDs = accountConsent }
         let noLimit = noLimitAccounts.intersection(accountConsent)
         if noLimit != usageAccountNoLimitIDs { usageAccountNoLimitIDs = noLimit }
+        let missing = missingAccounts.intersection(accountConsent)
+        if missing != usageAccountMissingIDs { usageAccountMissingIDs = missing }
         isUsageRefreshing = false
         // A read fails only when providers show stale data and none came
         // back fresh; "no providers at all" is a success.
@@ -1464,6 +1472,8 @@ final class NotchCompanionModel: NSObject {
         usageAccountStaleIDs.remove(account)
         usageAccountConsentIDs.remove(account)
         usageAccountNoLimitIDs.remove(account)
+        usageAccountMissingIDs.remove(account)
+        usageAccountReader.forget(account)
         publishWidgetSnapshot()
     }
 
