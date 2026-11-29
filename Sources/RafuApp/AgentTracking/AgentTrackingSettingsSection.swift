@@ -223,7 +223,11 @@ struct AgentHookReviewSheet: View {
         {
             parts.append("This also removes the answer hook, which needs activity tracking.")
         }
-        if !change.removing, change.scope == .activity {
+        if !change.removing, change.scope == .activity, change.provider == .agy {
+            parts.append(
+                "The hook runs Rafu's helper from Rafu's Application Support folder. It reads the event, writes one small private file for Rafu, and always exits within one second. This file is read by each Antigravity product on this Mac. Rafu ignores events that are not from the command line program. The helper prints an empty JSON object, so it never changes what Antigravity does."
+            )
+        } else if !change.removing, change.scope == .activity {
             parts.append(
                 "The hook runs Rafu's helper from Rafu's Application Support folder. It reads the event, writes one small private file for Rafu, and always exits within one second without output, so it never changes what the agent does."
             )

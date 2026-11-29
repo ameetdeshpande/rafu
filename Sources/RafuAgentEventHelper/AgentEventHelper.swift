@@ -15,6 +15,14 @@ import RafuCore
 /// not watching, the request is only shown, Rafu sends `dismiss`, the answer
 /// does not fit the request (`ClaudeAnswerModeRequest`), or the wait times
 /// out. It never logs a command, a path, a question, or an answer.
+///
+/// Antigravity (`agy`) needs a JSON object from every hook. For it the
+/// helper prints `{}` before it reads anything, so every path (also the 1 s
+/// alarm) has printed, and the agent's behaviour never changes. Its answer
+/// mode is not built yet: it prints nothing and writes nothing.
+///
+/// With `RAFU_AGENT_EVENTS_IGNORE=1` in the environment (Rafu's hidden usage
+/// run) the helper writes no event.
 enum AgentEventHelper {
     /// The command-line flag that selects the answer mode. The same constant
     /// that Rafu writes into the answer hook entry.
@@ -40,7 +48,15 @@ enum AgentEventHelper {
             guard !answering else { return }
             spool = AgentTrackingPaths(identity: .release).spool
         }
+        if let output = AgentHookHelperPolicy.immediateOutput(
+            provider: provider, answering: answering)
+        {
+            FileHandle.standardOutput.write(output)
+        }
         if answering { guard provider == .claude else { return } }
+        guard
+            !AgentHookHelperPolicy.ignoresEvents(environment: ProcessInfo.processInfo.environment)
+        else { return }
         let channel = AgentAnswerChannel(spool: spool)
         // Read all of stdin first, so Claude's write never meets a closed pipe.
         guard let payload = readStandardInput(limit: AgentHookEvent.maximumPayloadBytes),
@@ -57,6 +73,10 @@ enum AgentEventHelper {
         }
         event.ancestorProcessIDs = ProcessAncestry.parentChain(
             limit: AgentHookEvent.maximumAncestors)
+        if provider == .agy {
+            event.agentProcessID = ProcessAncestry.nearestAncestor(
+                named: "agy", limit: AgentHookEvent.maximumAncestors)
+        }
         do {
             try AgentHookSpool.write(event, to: spool)
         } catch {

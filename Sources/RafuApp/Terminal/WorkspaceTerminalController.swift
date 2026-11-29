@@ -1,5 +1,6 @@
 import AppKit
 import Observation
+import RafuCore
 import SwiftTerm
 
 /// A terminal session's lifecycle: `.idle` until its view is first mounted
@@ -976,6 +977,16 @@ final class WorkspaceTerminalController: Identifiable {
     /// OSC 9/777) or a detected finish (output burst, then silence). Lets the
     /// notch word "needs you" and "reply ready" differently.
     private(set) var lastAttentionCause: TerminalAttentionCause?
+    /// Antigravity's newest terminal status (OSC 7501), accepted only while
+    /// `agy` is the terminal's agent. `nil` before the first report, and
+    /// after the process ends, `restart()`, or `shutdown()`. A small value:
+    /// the message is at most `CanvasAgentRequest.Limits.noticeBytes` and is
+    /// never logged. `AgentActivityStore.trackedSession(for:)` overlays it on
+    /// the hook session.
+    private(set) var antigravityStatus: AntigravityStatusSnapshot?
+    /// Called with this terminal's id after each accepted OSC 7501 report.
+    @ObservationIgnored
+    var onAntigravityStatus: (@MainActor (UUID) -> Void)?
     /// Color TAG (terminal-manager.md T-D) — a theme palette token, never a
     /// raw color, so themes restyle it. `nil` shows no dot/stripe. Not
     /// persisted (sessions don't restore across relaunch).
@@ -1301,6 +1312,9 @@ final class WorkspaceTerminalController: Identifiable {
             self.lastAttentionCause = .signal
             self.onBell?(self.id)
         }
+        view.onAgentStatus = { [weak self] status in
+            self?.acceptAntigravityStatus(status)
+        }
         view.installNotificationHandlers()
         // Zero-config completion detection: agent TUIs paint constantly
         // while working and go silent when waiting — a qualified burst
@@ -1354,7 +1368,8 @@ final class WorkspaceTerminalController: Identifiable {
                 } else {
                     view.startProcess(
                         executable: self.shell.path, args: self.shell.loginArguments,
-                        environment: nil, execName: "-\(self.shell.basename)",
+                        environment: Self.plainShellEnvironment(),
+                        execName: "-\(self.shell.basename)",
                         currentDirectory: self.startingDirectory)
                 }
                 self.registerProcessResources(for: view)
@@ -1397,6 +1412,40 @@ final class WorkspaceTerminalController: Identifiable {
     func restart() {
         shutdown()
         generation &+= 1
+    }
+
+    /// The environment of a plain login shell: exactly what SwiftTerm builds
+    /// for `environment: nil` (`LocalProcess.startProcessWithForkpty` calls
+    /// `Terminal.getEnvironmentVariables(termName: "xterm-256color")`), plus
+    /// `AGY_CLI_OSC7501=on`, so an `agy` typed in this shell reports its
+    /// state over OSC 7501.
+    nonisolated static func plainShellEnvironment() -> [String] {
+        SwiftTerm.Terminal.getEnvironmentVariables(termName: "xterm-256color")
+            + [
+                AntigravityTerminalStatus.environmentKey + "="
+                    + AntigravityTerminalStatus.environmentValue
+            ]
+    }
+
+    /// Takes one OSC 7501 report. Accepted only while `agy` is this
+    /// terminal's agent: any program can print the sequence. A change into a
+    /// question (`blocked`, not the sign-in check) raises attention as OSC 9
+    /// does; a change into `done` raises a finished turn. Internal for tests.
+    func acceptAntigravityStatus(_ status: AntigravityTerminalStatus, at date: Date = Date()) {
+        guard hasLiveProcess, observedAgentProvider == .antigravity else { return }
+        let previous = antigravityStatus?.status
+        let sequence = (antigravityStatus?.sequence ?? 0) &+ 1
+        antigravityStatus = AntigravityStatusSnapshot(
+            status: status, sequence: sequence, receivedAt: date)
+        let changed = previous?.state != status.state || previous?.kind != status.kind
+        if changed, status.needsPerson {
+            lastAttentionCause = .signal
+            onBell?(id)
+        } else if changed, status.state == .done {
+            lastAttentionCause = .completion
+            onBell?(id)
+        }
+        onAntigravityStatus?(id)
     }
 
     /// Terminates the shell and releases the emulator. Safe to call twice.
@@ -1450,6 +1499,7 @@ final class WorkspaceTerminalController: Identifiable {
     func shutdown() {
         pendingShellStartup?.cancel()
         pendingShellStartup = nil
+        antigravityStatus = nil
         CanvasLiveBridge.shared.remove(self)
         stopQuiescenceTracking()
         resetForegroundIdentity()
@@ -1548,6 +1598,7 @@ final class WorkspaceTerminalController: Identifiable {
     func processDidTerminate(exitCode: Int32?) {
         pendingShellStartup?.cancel()
         pendingShellStartup = nil
+        antigravityStatus = nil
         CanvasLiveBridge.shared.remove(self)
         stopQuiescenceTracking()
         resetForegroundIdentity()

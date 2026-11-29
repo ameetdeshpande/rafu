@@ -288,7 +288,9 @@ struct AgentTrackedPhaseTests {
             #expect(AgentHookProvider(cli: provider.cli) == provider)
         }
         #expect(AgentHookProvider(cli: .geminiCLI) == nil)
-        #expect(AgentHookProvider(cli: .antigravity) == nil)
+        #expect(AgentHookProvider(cli: .antigravity) == .agy)
+        #expect(AgentHookProvider.agy.cli == .antigravity)
+        #expect(UsageRefreshTrigger.usageProvider(for: .agy) == .antigravity)
     }
 
     @Test("A notch row prefers the tracked phase over output timing")

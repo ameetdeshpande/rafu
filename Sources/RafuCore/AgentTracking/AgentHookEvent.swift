@@ -6,6 +6,9 @@ public enum AgentHookProvider: String, Codable, CaseIterable, Sendable, Identifi
     case claude
     case codex
     case cursor
+    /// Antigravity's command line program (`agy`). Its payload is mapped by
+    /// `AgentHookAntigravityInput`; its hook file holds named hooks.
+    case agy
 
     public var id: String { rawValue }
 
@@ -14,6 +17,7 @@ public enum AgentHookProvider: String, Codable, CaseIterable, Sendable, Identifi
         case .claude: "Claude Code"
         case .codex: "Codex"
         case .cursor: "Cursor"
+        case .agy: "Antigravity"
         }
     }
 
@@ -27,6 +31,8 @@ public enum AgentHookProvider: String, Codable, CaseIterable, Sendable, Identifi
             return Self.commonEventNames + ["Notification", "PostToolUseFailure", "StopFailure"]
         case .codex:
             return Self.commonEventNames + ["Interrupt"]
+        case .agy:
+            return AgentHookAntigravityInput.activityEventNames
         }
     }
 
@@ -98,6 +104,11 @@ public struct AgentHookEvent: Codable, Equatable, Identifiable, Sendable {
     /// The helper's parent PID chain, nearest first. Used only to match the
     /// session to a Rafu terminal; never a command line or environment.
     public var ancestorProcessIDs: [Int32]
+    /// The PID of the agent process itself (the nearest ancestor named
+    /// `agy`), for a provider with no session-end event. The app ends the
+    /// session when this process is gone. Optional, so an event from an
+    /// older helper decodes with it `nil`.
+    public var agentProcessID: Int32?
     public let time: Date
     /// The sub-agent's type (`implementor`, `Explore`): from `agent_type` on
     /// an event with `agent_id`, or from the spawn tool's `subagent_type`
@@ -139,6 +150,7 @@ public struct AgentHookEvent: Codable, Equatable, Identifiable, Sendable {
         toolUseID: String? = nil,
         lastAssistantMessage: String? = nil,
         ancestorProcessIDs: [Int32] = [],
+        agentProcessID: Int32? = nil,
         time: Date = Date(),
         subagentType: String? = nil,
         subagentModel: String? = nil,
@@ -170,6 +182,7 @@ public struct AgentHookEvent: Codable, Equatable, Identifiable, Sendable {
         self.toolUseID = toolUseID
         self.lastAssistantMessage = lastAssistantMessage
         self.ancestorProcessIDs = Array(ancestorProcessIDs.prefix(Self.maximumAncestors))
+        self.agentProcessID = agentProcessID
         self.time = time
     }
 
@@ -190,11 +203,17 @@ public struct AgentHookEvent: Codable, Equatable, Identifiable, Sendable {
         guard let raw = try? JSONSerialization.jsonObject(with: payload) as? [String: Any] else {
             throw AgentHookEventError.notAnObject
         }
-        let object = provider == .cursor ? try AgentHookCursorInput.normalize(raw) : raw
+        let object: [String: Any]
+        switch provider {
+        case .cursor: object = try AgentHookCursorInput.normalize(raw)
+        case .agy: object = try AgentHookAntigravityInput.normalize(raw)
+        case .claude, .codex: object = raw
+        }
         guard let event = object["hook_event_name"] as? String else {
             throw AgentHookEventError.unknownEvent
         }
-        guard provider == .cursor || provider.hookEventNames.contains(event) else {
+        let mapsNames = provider == .cursor || provider == .agy
+        guard mapsNames || provider.hookEventNames.contains(event) else {
             throw AgentHookEventError.unknownEvent
         }
         guard let session = Self.text(object["session_id"], limit: Self.maximumFieldLength),

@@ -198,6 +198,7 @@ nonisolated enum UsageRefreshTrigger {
         case .claude: .claude
         case .codex: .codex
         case .cursor: .cursor
+        case .agy: .antigravity
         }
     }
 }
