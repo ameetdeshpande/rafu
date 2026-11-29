@@ -30,7 +30,9 @@ final class MeetingDetailModel {
     private(set) var overview: MeetingOverview?
     private(set) var conversation: [MeetingConversationEntry] = []
     /// The loaded pages of turns, in order.
-    private(set) var turns: [MeetingTurn] = []
+    private(set) var turns: [MeetingTurn] = [] {
+        didSet { rebuildTurnIndex() }
+    }
     private(set) var hasMoreTurns = false
     private(set) var loadFailed = false
 
@@ -69,6 +71,11 @@ final class MeetingDetailModel {
 
     /// The summary notes of the meeting, when the store has them.
     private(set) var summaryNotes: MeetingSummaryNotes?
+    /// The decisions and action items of the summary with the time of the
+    /// line each one cites: the marks of the conversation map.
+    private(set) var moments: [MeetingMoment] = []
+    /// Goes up when Command-L asks for the question field.
+    private(set) var askFocusRequest = 0
     /// The text revision of the meeting. Nil when the store cannot tell.
     private(set) var textRevision: Int?
 
@@ -93,6 +100,9 @@ final class MeetingDetailModel {
     @ObservationIgnored private var streamBuffer = ""
     @ObservationIgnored private var throttle = MeetingStreamThrottle()
     @ObservationIgnored private var flushTask: Task<Void, Never>?
+    /// The position of each loaded turn, so a citation finds its line
+    /// without a pass over every turn.
+    @ObservationIgnored private var turnIndex: [MeetingTurnID: Int] = [:]
 
     init(
         meeting: MeetingID,
@@ -161,6 +171,46 @@ final class MeetingDetailModel {
         names.displayName(for: label)
     }
 
+    /// The avatar of each speaker of the meeting: the same colour role and
+    /// initials in the map, the people row, the transcript and the chips.
+    var badges: [MeetingSpeakerLabel: MeetingSpeakerBadge] {
+        MeetingSpeakerIdentity.badges(order: speakerOrder, names: names)
+    }
+
+    /// The avatar of one speaker, also for a label with no turn yet.
+    func badge(for label: MeetingSpeakerLabel) -> MeetingSpeakerBadge {
+        MeetingSpeakerIdentity.badge(for: label, in: speakerOrder, names: names)
+    }
+
+    /// The first words of a cited line, when its page is loaded.
+    func citationQuote(of turn: MeetingTurnID) -> String? {
+        guard let index = turnIndex[turn], turns.indices.contains(index) else { return nil }
+        return MeetingCitationPreview.quote(turns[index].text)
+    }
+
+    /// The second of the line that a citation or the map opened, for the
+    /// mark on the conversation map.
+    var highlightedTime: TimeInterval? {
+        highlightedTurn.flatMap { turnRefs[$0]?.start }
+    }
+
+    /// Command-L: the question field takes the cursor.
+    func requestAskFocus() {
+        askFocusRequest += 1
+    }
+
+    private func rebuildTurnIndex() {
+        var index: [MeetingTurnID: Int] = [:]
+        index.reserveCapacity(turns.count)
+        for (position, turn) in turns.enumerated() { index[turn.id] = position }
+        turnIndex = index
+    }
+
+    private func refreshMoments() {
+        moments =
+            summaryNotes.map { MeetingMoments.moments(notes: $0, refs: turnRefs) } ?? []
+    }
+
     /// The group that holds `turn` in the shown transcript.
     func groupID(containing turn: MeetingTurnID) -> MeetingTurnID? {
         groups.first { group in group.turns.contains { $0.id == turn } }?.id
@@ -209,6 +259,7 @@ final class MeetingDetailModel {
         guard let notesStore = store as? any MeetingNotesStoring else { return }
         summaryNotes = try? await notesStore.summaryNotes(of: meeting)
         textRevision = try? await notesStore.textRevision(of: meeting)
+        refreshMoments()
     }
 
     /// Loads the next page of turns.
@@ -597,6 +648,14 @@ final class MeetingDetailModel {
 
     func accept(_ suggestion: MeetingSpeakerNameSuggestion) async {
         await rename(suggestion.label, to: suggestion.name)
+    }
+
+    /// "Accept All": each shown suggestion, one after the other. It stops at
+    /// the first name that the store does not take.
+    func acceptAllSuggestions() async {
+        for suggestion in suggestions {
+            guard await rename(suggestion.label, to: suggestion.name) else { return }
+        }
     }
 
     func dismiss(_ suggestion: MeetingSpeakerNameSuggestion) {

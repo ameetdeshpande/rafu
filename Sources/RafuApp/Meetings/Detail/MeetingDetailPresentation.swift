@@ -23,6 +23,8 @@ nonisolated struct MeetingOverview: Hashable, Sendable {
     /// True when a speaker engine split the "Them" track into numbered
     /// speakers.
     var hasNumberedSpeakers: Bool
+    /// Who spoke when, in a fixed number of slices: the conversation map.
+    var timeline = MeetingTimelineModel.empty
 
     /// Every speaker label, in the order of its first turn. The shapes use
     /// this order.
@@ -46,6 +48,12 @@ nonisolated struct MeetingCitationChip: Hashable, Sendable, Identifiable {
     var label: String
     /// "Show the line at 2 minutes 13 seconds, Shilpa".
     var accessibilityLabel: String
+    /// The speaker of the line: the chip shows that speaker's colour.
+    var speaker: MeetingSpeakerLabel = .them
+    /// "02:13".
+    var clock = ""
+    /// "Shilpa".
+    var name = ""
 
     var id: MeetingTurnID { turn }
 }
@@ -177,7 +185,9 @@ nonisolated enum MeetingDetailPresentation {
             turnRefs: refs,
             turnCount: turnCount,
             repeatedCount: repeatedCount,
-            hasNumberedSpeakers: numbered)
+            hasNumberedSpeakers: numbered,
+            timeline: MeetingTimeline.model(
+                turns: document.turns, duration: document.summary.duration))
     }
 
     /// The shape of a speaker: its position in `order`, from a fixed list.
@@ -289,7 +299,8 @@ nonisolated enum MeetingDetailPresentation {
                     turn: id,
                     label: "\(MeetingsFormat.clock(ref.start)) \(name)",
                     accessibilityLabel:
-                        "Show the line at \(MeetingsFormat.spokenDuration(ref.start)), \(name)"))
+                        "Show the line at \(MeetingsFormat.spokenDuration(ref.start)), \(name)",
+                    speaker: ref.speaker, clock: MeetingsFormat.clock(ref.start), name: name))
         }
         return result
     }

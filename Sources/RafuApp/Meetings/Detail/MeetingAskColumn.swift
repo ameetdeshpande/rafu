@@ -42,8 +42,8 @@ struct MeetingAskColumn: View {
     }
 }
 
-/// The empty Ask column: a symbol, "Ask about this meeting", and three
-/// suggestion buttons.
+/// The empty Ask column: a symbol, "Ask about this meeting", one line
+/// about the answers, and three starter questions as rows.
 struct MeetingAskEmptyState: View {
     let model: MeetingDetailModel
 
@@ -51,25 +51,81 @@ struct MeetingAskEmptyState: View {
 
     var body: some View {
         VStack(spacing: RafuMetrics.space3) {
-            Image(systemName: "sparkles")
-                .font(.system(size: 20))
+            Image(systemName: "bubble.left.and.text.bubble.right")
+                .font(.system(size: 22))
                 .foregroundStyle(theme.palette.textMuted)
                 .accessibilityHidden(true)
-            Text("Ask about this meeting")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(theme.palette.textPrimary)
-                .accessibilityAddTraits(.isHeader)
+            VStack(spacing: RafuMetrics.space1) {
+                Text("Ask about this meeting")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(theme.palette.textPrimary)
+                    .accessibilityAddTraits(.isHeader)
+                Text("Each answer points to the lines it comes from.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(theme.palette.textSecondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if model.canAsk {
                 VStack(spacing: RafuMetrics.space2) {
                     ForEach(MeetingDetailPresentation.questionSuggestions) { suggestion in
-                        Button(suggestion.title) { model.requestAsk(suggestion.question) }
-                            .buttonStyle(RafuSecondaryButtonStyle(compact: true))
-                            .help(suggestion.question)
+                        MeetingAskStarterRow(suggestion: suggestion) {
+                            model.requestAsk(suggestion.question)
+                        }
                     }
                 }
+                .frame(maxWidth: 300)
+                .padding(.top, RafuMetrics.space1)
             }
         }
         .padding(RafuMetrics.space5)
+    }
+}
+
+/// One starter question: the title and an arrow. It sends the question.
+private struct MeetingAskStarterRow: View {
+    let suggestion: MeetingQuestionSuggestion
+    let action: () -> Void
+
+    @Environment(\.rafuTheme) private var theme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: RafuMetrics.space2) {
+                Text(suggestion.title)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(theme.palette.textPrimary)
+                    .lineLimit(1)
+                Spacer(minLength: RafuMetrics.space2)
+                Image(systemName: "arrow.up.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(
+                        isHovering ? theme.palette.accent : theme.palette.textMuted
+                    )
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, RafuMetrics.space3)
+            .padding(.vertical, RafuMetrics.space2)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: RafuMetrics.radiusControl, style: .continuous)
+                    .fill(isHovering ? theme.palette.hover : theme.palette.cardBackground)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: RafuMetrics.radiusControl, style: .continuous)
+                    .strokeBorder(
+                        contrast == .increased
+                            ? theme.palette.borderStrong : theme.palette.borderSubtle,
+                        lineWidth: RafuMetrics.hairline)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovering = $0 }
+        .help(suggestion.question)
+        .accessibilityHint("Sends this question")
     }
 }
 
@@ -154,6 +210,7 @@ private struct MeetingConversationEntryView: View {
                     in: entry.text, verified: verified, refs: model.turnRefs, names: model.names
                 ),
                 chipsActive: !isStale,
+                model: model,
                 onCite: onCite)
         }
     }
@@ -172,10 +229,11 @@ private struct MeetingPendingRun: View {
             if model.askState.isRunning {
                 if model.streamingText.isEmpty {
                     HStack(spacing: RafuMetrics.space2) {
-                        ProgressView().controlSize(.small)
+                        MeetingAgentMark()
                         Text(MeetingDetailPresentation.runningText(cli: pending.cli))
                             .font(.system(size: 12))
                             .foregroundStyle(theme.palette.textSecondary)
+                        MeetingWorkingDots()
                     }
                     .accessibilityElement(children: .combine)
                 } else {
@@ -183,7 +241,7 @@ private struct MeetingPendingRun: View {
                         meta: pending.cli.displayName,
                         markdown: MeetingDetailPresentation.streamingMarkdown(
                             model.streamingText),
-                        chips: [], chipsActive: false, onCite: { _ in })
+                        chips: [], chipsActive: false, model: model, onCite: { _ in })
                 }
             }
         }
@@ -215,7 +273,9 @@ struct MeetingQuestionBubble: View {
             .padding(.vertical, RafuMetrics.space2)
             .background(
                 theme.palette.accentSoft,
-                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                in: UnevenRoundedRectangle(
+                    topLeadingRadius: 12, bottomLeadingRadius: 12, bottomTrailingRadius: 4,
+                    topTrailingRadius: 12, style: .continuous)
             )
             .frame(maxWidth: .infinity, alignment: .trailing)
             .containerRelativeFrame(.horizontal, alignment: .trailing) { length, _ in
@@ -227,25 +287,44 @@ struct MeetingQuestionBubble: View {
     }
 }
 
-/// An answer: left, with no bubble; the agent and time, the Markdown, and
-/// the citation chips.
+/// The small round mark of the agent beside an answer.
+struct MeetingAgentMark: View {
+    @Environment(\.rafuTheme) private var theme
+
+    var body: some View {
+        Image(systemName: "sparkles")
+            .font(.system(size: 9, weight: .semibold))
+            .foregroundStyle(theme.palette.textSecondary)
+            .frame(width: 18, height: 18)
+            .background(Circle().fill(theme.palette.chipBackground))
+            .accessibilityHidden(true)
+    }
+}
+
+/// An answer: left, with no bubble; the agent's mark, name and time, the
+/// Markdown, and the citation chips.
 struct MeetingAnswerView: View {
     let meta: String
     let markdown: String
     let chips: [MeetingCitationChip]
     let chipsActive: Bool
+    let model: MeetingDetailModel
     let onCite: (MeetingTurnID) -> Void
 
     @Environment(\.rafuTheme) private var theme
 
     var body: some View {
         VStack(alignment: .leading, spacing: RafuMetrics.space2) {
-            Text(meta)
-                .font(.system(size: 11).monospacedDigit())
-                .foregroundStyle(theme.palette.textMuted)
+            HStack(spacing: RafuMetrics.space2) {
+                MeetingAgentMark()
+                Text(meta)
+                    .font(.system(size: 11, weight: .medium).monospacedDigit())
+                    .foregroundStyle(theme.palette.textSecondary)
+            }
             MeetingAnswerMarkdown(markdown: markdown, onCite: onCite)
             if !chips.isEmpty {
-                MeetingCitationChips(chips: chips, isActive: chipsActive, onCite: onCite)
+                MeetingCitationChips(
+                    chips: chips, isActive: chipsActive, model: model, onCite: onCite)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -253,25 +332,81 @@ struct MeetingAnswerView: View {
     }
 }
 
-/// The citation chips: "02:13 Shilpa". A chip loads the page, scrolls the
-/// transcript and marks the line. Chips of an answer for an older text are
-/// inactive.
+/// The citation chips: a dot in the speaker's colour, the time and the
+/// name, "02:13 Shilpa". A chip loads the page, scrolls the transcript and
+/// marks the line. Its help tag is the first words of the line when the
+/// line is loaded. Chips of an answer for an older text are inactive.
 struct MeetingCitationChips: View {
     let chips: [MeetingCitationChip]
     let isActive: Bool
+    let model: MeetingDetailModel
     let onCite: (MeetingTurnID) -> Void
 
     var body: some View {
         MeetingFlowLayout(spacing: RafuMetrics.space1) {
             ForEach(chips) { chip in
-                Button(chip.label) { onCite(chip.turn) }
-                    .buttonStyle(RafuSecondaryButtonStyle(compact: true))
-                    .font(.system(size: 11).monospacedDigit())
-                    .disabled(!isActive)
-                    .help(isActive ? chip.accessibilityLabel : "This line is from an older text.")
-                    .accessibilityLabel(chip.accessibilityLabel)
+                MeetingCitationChipButton(
+                    chip: chip, tone: model.badge(for: chip.speaker).tone, isActive: isActive,
+                    quote: isActive ? model.citationQuote(of: chip.turn) : nil
+                ) {
+                    onCite(chip.turn)
+                }
             }
         }
+    }
+}
+
+/// One citation chip.
+private struct MeetingCitationChipButton: View {
+    let chip: MeetingCitationChip
+    let tone: MeetingSpeakerTone
+    let isActive: Bool
+    let quote: String?
+    let action: () -> Void
+
+    @Environment(\.rafuTheme) private var theme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                MeetingSpeakerDot(tone: tone)
+                Text(chip.clock)
+                    .monospacedDigit()
+                    .foregroundStyle(theme.palette.textPrimary)
+                Text(chip.name)
+                    .foregroundStyle(theme.palette.textSecondary)
+                    .lineLimit(1)
+            }
+            .font(.system(size: 11, weight: .medium))
+            .padding(.horizontal, RafuMetrics.space2)
+            .padding(.vertical, 3)
+            .background(
+                Capsule().fill(
+                    isHovering && isActive ? theme.palette.hover : theme.palette.chipBackground)
+            )
+            .overlay(
+                // The circular style: a stroked capsule of the default
+                // (continuous) style draws a small mark at each end.
+                Capsule(style: .circular).strokeBorder(
+                    contrast == .increased
+                        ? theme.palette.borderStrong : theme.palette.borderSubtle,
+                    lineWidth: RafuMetrics.hairline)
+            )
+            .contentShape(Capsule())
+            .opacity(isActive ? 1 : 0.5)
+        }
+        .buttonStyle(.plain)
+        .disabled(!isActive)
+        .onHover { isHovering = $0 }
+        .help(help)
+        .accessibilityLabel(chip.accessibilityLabel)
+    }
+
+    private var help: String {
+        guard isActive else { return "This line is from an older text." }
+        return quote ?? chip.accessibilityLabel
     }
 }
 
@@ -382,6 +517,7 @@ struct MeetingAskComposer: View {
                     lineWidth: RafuMetrics.hairline)
         )
         .opacity(model.canAsk || isRunning ? 1 : 0.6)
+        .onChange(of: model.askFocusRequest) { fieldFocused = true }
     }
 
     @ViewBuilder
