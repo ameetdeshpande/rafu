@@ -374,6 +374,33 @@ public nonisolated struct AgentPermissionRequestSummary: Codable, Equatable, Sen
         return summary
     }
 
+    /// Antigravity's (`agy`) shell tool. Its argument `CommandLine` holds the
+    /// whole command (hand capture of `agy` 1.5.20: `run_command` with
+    /// `CommandLine`, `WaitMsBeforeAsync` and `toolSummary`).
+    public static let antigravityCommandToolName = "run_command"
+
+    /// The summary of one Antigravity `PreToolUse`, of any class. Only
+    /// `run_command` with a string `CommandLine` is a command; no other key
+    /// of its arguments is read. Every other tool is `unclassified` with its
+    /// name only: no dialog of another `agy` tool was checked, so Up next
+    /// shows those as a notice. `arguments` is `toolCall.args`: an object,
+    /// or JSON text of an object.
+    public static func classifyAntigravity(toolName: String?, arguments: Any?)
+        -> AgentPermissionRequestSummary
+    {
+        guard toolName == antigravityCommandToolName else { return unclassified(toolName) }
+        var object = arguments as? [String: Any]
+        if object == nil, let text = arguments as? String,
+            let parsed = try? JSONSerialization.jsonObject(with: Data(text.utf8))
+        {
+            object = parsed as? [String: Any]
+        }
+        guard let raw = object?["CommandLine"] as? String,
+            let summary = Self(command: raw, description: nil, fileChanges: [])
+        else { return unclassified(toolName) }
+        return summary
+    }
+
     private static func read(toolName: String?, toolInput: Any?) -> Self? {
         guard let toolName else { return nil }
         switch classification(forToolName: toolName) {

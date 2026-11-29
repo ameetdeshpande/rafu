@@ -104,7 +104,7 @@ nonisolated enum AgentSetupPresentation {
         }
     }
 
-    // MARK: Answers from Up next (Claude Code)
+    // MARK: Answers from Up next (Claude Code, Antigravity)
 
     static func answersWord(enabled: Bool, status: AgentHookSetupModel.Status) -> String {
         switch (enabled, status) {
@@ -140,6 +140,14 @@ nonisolated enum AgentSetupPresentation {
     static let answersHelp =
         "When this is on and the answer hook is connected, Rafu can allow or deny a tool for Claude Code from Up next. Claude Code still shows its own dialog in the terminal, and an answer there works as before. The hook waits for your answer only while Rafu runs and this switch is on."
 
+    static let antigravityAnswersHelp =
+        "When this is on and the answer hook is connected, Rafu can allow or deny a tool for Antigravity from Up next. Rafu then presses one number key in that terminal, only when the terminal, the hook and the screen show the same request. Antigravity has no other way to take an answer. Options that save a rule are never offered."
+
+    /// The help text of the answers row of `provider`.
+    static func answersHelp(for provider: AgentHookProvider) -> String {
+        provider == .agy ? antigravityAnswersHelp : answersHelp
+    }
+
     static let skillsHelp =
         "Connect also installs Rafu's skills (rafu-ensemble, rafu-view, json-render-swift-use and rafu-meetings) in the agent's own skills folder. They teach the agent to use an Ensemble and Rafu's views. Disconnect leaves the skill files in place."
 
@@ -156,6 +164,7 @@ nonisolated enum AgentSetupPresentation {
         }
         if target?.skillDestination != nil { parts.append(skillsHelp) }
         if target?.cli == .claudeCode { parts.append(answersHelp) }
+        if target?.cli == .antigravity { parts.append(antigravityAnswersHelp) }
         parts.append(
             "Rafu runs the agent CLIs you already have installed, under your own subscriptions. It never stores, reads, or forwards a sign-in token — log in inside each CLI."
         )
@@ -237,7 +246,10 @@ struct AgentSetupRows: View {
             ) { EmptyView() }
         }
         if cli == .claudeCode {
-            AgentAnswersSetupRow(integration: integration, owner: owner)
+            AgentAnswersSetupRow(integration: integration, owner: owner, provider: .claude)
+        }
+        if cli == .antigravity {
+            AgentAnswersSetupRow(integration: integration, owner: owner, provider: .agy)
         }
         if let row = conductor.rows.first(where: { $0.id == cli }) {
             AgentSetupRow(label: "Default model") {
@@ -320,32 +332,37 @@ struct AgentSetupRows: View {
     }
 }
 
-/// Claude Code ▸ Setup ▸ Answers from Up next: the opt-in switch, then the
-/// separate, reviewed Connect of the answer hook entry.
+/// Claude Code or Antigravity ▸ Setup ▸ Answers from Up next: the opt-in
+/// switch, then the separate, reviewed Connect of the answer hook entry.
 private struct AgentAnswersSetupRow: View {
     let integration: AgentIntegrationStatusStore
     let owner: ObjectIdentifier
+    let provider: AgentHookProvider
 
     var body: some View {
-        @Bindable var hooks = integration.hooks
-        let status = hooks.answerStatus
-        let showsConnect = hooks.claudeAnswersEnabled || status == .connected
-        let needsActivity = !hooks.canConnectAnswers && status != .connected
+        let hooks = integration.hooks
+        let name = provider.displayName
+        let enabled = hooks.answersEnabled(for: provider)
+        let status = hooks.answerStatus(for: provider)
+        let canConnect = hooks.canConnectAnswers(for: provider)
+        let showsConnect = enabled || status == .connected
+        let needsActivity = !canConnect && status != .connected
         let lines = [
             showsConnect && needsActivity ? AgentSetupPresentation.answersNeedsActivity : nil,
-            integration.answersMessage,
+            integration.answersMessage(for: provider),
         ].compactMap { $0 }
         AgentSetupRow(
             label: "Answers from Up next",
             symbol: AgentSetupPresentation.answersSymbol(status),
-            word: AgentSetupPresentation.answersWord(
-                enabled: hooks.claudeAnswersEnabled, status: status),
+            word: AgentSetupPresentation.answersWord(enabled: enabled, status: status),
             message: lines.isEmpty ? nil : lines.joined(separator: "\n"),
-            help: AgentSetupPresentation.answersHelp
+            help: AgentSetupPresentation.answersHelp(for: provider)
         ) {
             Toggle(
-                "Answer Claude Code permission requests from Up next",
-                isOn: $hooks.claudeAnswersEnabled
+                "Answer \(name) permission requests from Up next",
+                isOn: Binding(
+                    get: { hooks.answersEnabled(for: provider) },
+                    set: { hooks.setAnswersEnabled($0, for: provider) })
             )
             .labelsHidden()
             .toggleStyle(.switch)
@@ -353,18 +370,20 @@ private struct AgentAnswersSetupRow: View {
             if showsConnect {
                 if status == .connected {
                     Button("Disconnect…") {
-                        integration.prepareAnswers(removing: true, owner: owner)
+                        integration.prepareAnswers(
+                            removing: true, owner: owner, provider: provider)
                     }
                     .controlSize(.small)
                     .disabled(integration.isBusy)
-                    .help("Review and remove Rafu's answer hook from Claude Code")
+                    .help("Review and remove Rafu's answer hook from \(name)")
                 } else {
                     Button("Connect…") {
-                        integration.prepareAnswers(removing: false, owner: owner)
+                        integration.prepareAnswers(
+                            removing: false, owner: owner, provider: provider)
                     }
                     .controlSize(.small)
-                    .disabled(integration.isBusy || !hooks.canConnectAnswers)
-                    .help("Review and add Rafu's answer hook to Claude Code")
+                    .disabled(integration.isBusy || !canConnect)
+                    .help("Review and add Rafu's answer hook to \(name)")
                 }
             }
         }

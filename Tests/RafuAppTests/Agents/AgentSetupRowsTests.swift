@@ -82,6 +82,11 @@ struct AgentSetupRowsTests {
         let agy = AgentSetupPresentation.helpText(AgentSetupTarget.target(for: .antigravity))
         #expect(agy.contains("~/.gemini/config/mcp_config.json"))
         #expect(agy.contains("Prompts, tool inputs, and transcripts are discarded."))
+        #expect(agy.contains(AgentSetupPresentation.antigravityAnswersHelp))
+        #expect(!agy.contains(AgentSetupPresentation.answersHelp))
+        #expect(
+            AgentSetupPresentation.answersHelp(for: .agy)
+                == AgentSetupPresentation.antigravityAnswersHelp)
         let claude = AgentSetupPresentation.helpText(AgentSetupTarget.target(for: .claudeCode))
         #expect(claude.contains(AgentSetupPresentation.answersHelp))
         #expect(claude.contains(AgentSetupPresentation.ensembleToolsHelp))

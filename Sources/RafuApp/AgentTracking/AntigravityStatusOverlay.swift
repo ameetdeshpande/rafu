@@ -14,6 +14,22 @@ nonisolated struct AntigravityStatusSnapshot: Equatable, Sendable {
 /// the same terminal. `agy` has no permission-request or notification hook,
 /// so the terminal status is the only signal for "Needs you". Pure.
 nonisolated enum AntigravityStatusOverlay {
+    /// What a new status raises in the terminal, or `nil`: a change into a
+    /// question (`blocked`, not the sign-in check) is the program's signal
+    /// ("Needs you"); a change into `done` is a finished turn. The sign-in
+    /// check (`blocked:kind=auth`, which `agy` sends once at each start, also
+    /// when signed in, and then `idle`) raises nothing, and nor does the
+    /// `idle` after it.
+    static func attentionCause(
+        previous: AntigravityTerminalStatus?, status: AntigravityTerminalStatus
+    ) -> TerminalAttentionCause? {
+        let changed = previous?.state != status.state || previous?.kind != status.kind
+        guard changed else { return nil }
+        if status.needsPerson { return .signal }
+        if status.state == .done { return .completion }
+        return nil
+    }
+
     /// `session` as every surface should read it, given the terminal's newest
     /// status:
     ///

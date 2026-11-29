@@ -156,12 +156,84 @@ struct AntigravityHookTests {
             AgentHookHelperPolicy.immediateOutput(provider: .agy, answering: false))
         let object = try JSONSerialization.jsonObject(with: output) as? [String: Any]
         #expect(object?.isEmpty == true)
-        // Only Antigravity's activity mode prints; every other mode is silent.
-        #expect(AgentHookHelperPolicy.immediateOutput(provider: .agy, answering: true) == nil)
+        // The answer mode (`PreToolUse`) prints the pass-through, never `{}`:
+        // an empty object blocks the tool in every `agy` mode.
+        let answer = try #require(
+            AgentHookHelperPolicy.immediateOutput(provider: .agy, answering: true))
+        let decision = try JSONSerialization.jsonObject(with: answer) as? [String: Any]
+        #expect(decision?.count == 1)
+        #expect(decision?["decision"] as? String == "allow")
+        #expect(answer.last == UInt8(ascii: "\n"))
+        // Every other provider is silent in both modes.
         for provider in [AgentHookProvider.claude, .codex, .cursor] {
             #expect(
                 AgentHookHelperPolicy.immediateOutput(provider: provider, answering: false) == nil)
+            #expect(
+                AgentHookHelperPolicy.immediateOutput(provider: provider, answering: true) == nil)
         }
+    }
+
+    @Test("The answer mode keeps the run_command line; other tools only their name")
+    func answerSummary() throws {
+        let command = try AgentHookEvent(
+            provider: .agy,
+            payload: payload([
+                "hookEventName": "PreToolUse", "conversationId": "c", "cwd": "/r",
+                "transcriptPath": cliTranscript, "lastUserInput": "secret prompt",
+                "toolCall": [
+                    "id": "t1", "name": "run_command",
+                    "args": [
+                        "CommandLine": "mkdir capture-dir", "WaitMsBeforeAsync": 0,
+                        "toolSummary": "make a folder",
+                    ],
+                ],
+            ]),
+            includesRequestSummary: true)
+        #expect(command.requestSummary?.classification == .command)
+        #expect(command.requestSummary?.command == "mkdir capture-dir")
+        #expect(command.requestSummary?.isComplete == true)
+        #expect(command.requestSummary?.description == nil)
+        let encoded = String(decoding: try JSONEncoder().encode(command), as: UTF8.self)
+        #expect(!encoded.contains("secret prompt"))
+        #expect(!encoded.contains("make a folder"))
+
+        let write = try AgentHookEvent(
+            provider: .agy,
+            payload: payload([
+                "hookEventName": "PreToolUse", "conversationId": "c",
+                "transcriptPath": cliTranscript,
+                "toolCall": [
+                    "id": "t2", "name": "write_file",
+                    "args": ["Path": "/r/a.txt", "Content": "body", "Overwrite": false],
+                ],
+            ]),
+            includesRequestSummary: true)
+        #expect(write.requestSummary?.classification == .unclassified)
+        #expect(write.requestSummary?.unclassifiedToolName == "write_file")
+        #expect(!String(decoding: try JSONEncoder().encode(write), as: UTF8.self).contains("body"))
+
+        // JSON text arguments read the same; the normal mode reads nothing.
+        let text = AgentPermissionRequestSummary.classifyAntigravity(
+            toolName: "run_command", arguments: #"{"CommandLine":"ls -la"}"#)
+        #expect(text.command == "ls -la")
+        let normal = try AgentHookEvent(
+            provider: .agy,
+            payload: payload([
+                "hookEventName": "PreToolUse", "conversationId": "c",
+                "transcriptPath": cliTranscript,
+                "toolCall": ["id": "t3", "name": "run_command", "args": ["CommandLine": "ls"]],
+            ]))
+        #expect(normal.requestSummary == nil)
+    }
+
+    @Test("The Antigravity watch-lock folder is a sibling of the spool, not the Claude one")
+    func watchFolder() {
+        let paths = AgentTrackingPaths(root: URL(fileURLWithPath: "/tmp/x/AgentTracking"))
+        #expect(paths.antigravityAnswers.lastPathComponent == "answers-antigravity")
+        #expect(paths.antigravityAnswers != paths.answers)
+        #expect(
+            AgentTrackingPaths.antigravityAnswersDirectory(forSpool: paths.spool)
+                == paths.antigravityAnswers)
     }
 }
 

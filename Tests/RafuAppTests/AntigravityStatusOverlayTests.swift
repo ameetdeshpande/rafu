@@ -44,6 +44,25 @@ struct AntigravityStatusOverlayTests {
         #expect(AntigravityStatusOverlay.apply(auth, to: working) == working)
     }
 
+    @Test("The start-up sign-in check, then idle, raises no attention; a question does")
+    func startupAuthRaisesNothing() {
+        // Each `agy` start sends `blocked:kind=auth` ("Sign in required"),
+        // also when signed in, then `idle`.
+        let auth = AntigravityTerminalStatus(state: .blocked, kind: .auth)
+        #expect(AntigravityStatusOverlay.attentionCause(previous: nil, status: auth) == nil)
+        #expect(
+            AntigravityStatusOverlay.attentionCause(previous: auth, status: .init(state: .idle))
+                == nil)
+        #expect(
+            AntigravityStatusOverlay.attentionCause(previous: .init(state: .idle), status: approve)
+                == .signal)
+        #expect(
+            AntigravityStatusOverlay.attentionCause(
+                previous: .init(state: .working), status: .init(state: .done)) == .completion)
+        // The same question again raises nothing new.
+        #expect(AntigravityStatusOverlay.attentionCause(previous: approve, status: approve) == nil)
+    }
+
     @Test("Working, done, and idle")
     func workingDoneIdle() throws {
         let finished = try agySession(["UserPromptSubmit", "Stop"])

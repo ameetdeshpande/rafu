@@ -66,18 +66,23 @@ struct AgentHookReviewSheet: View {
                 "Rafu first saves a copy of the file next to it, named \(change.destination.lastPathComponent).rafu-backup-<date>."
             )
         }
-        if !change.removing, change.scope == .answers {
+        if !change.removing, change.scope == .answers, change.provider == .agy {
+            parts.append(
+                "The hook runs Rafu's helper before every tool, also in auto mode. The helper answers at once with \"allow\", which leaves Antigravity's own rules in charge: Antigravity still asks when it would ask without the hook. It never waits. While Rafu runs and the switch is on, the helper writes the tool name and the command for Rafu, so Up next can show the request. If you choose Allow or Deny there, Rafu presses one number key in that terminal, only when the terminal, the hook and the screen show the same request. Options that save a rule are never offered. The Antigravity desktop app and editor read the same hooks file, so the hook also runs there and answers \"allow\" there too; their normal questions still appear. If you remove Rafu without Disconnect, Antigravity may block every tool until this entry is removed from the file. Disconnect first."
+            )
+        } else if !change.removing, change.scope == .answers {
             parts.append(
                 "For each permission request, the hook runs Rafu's helper. While Rafu runs and the switch is on, the helper shows the request in Up next and waits up to five minutes. If you answer there, Rafu tells Claude Code to allow or deny the tool. Claude Code still shows its own dialog in the terminal, and an answer there works as before. When Rafu is not running, the helper exits at once without output."
             )
-        } else if change.removing, change.scope == .activity, change.provider == .claude,
+        } else if change.removing, change.scope == .activity,
+            change.provider == .claude || change.provider == .agy,
             change.preview.contains(AgentHookConfiguration.answerFlag)
         {
             parts.append("This also removes the answer hook, which needs activity tracking.")
         }
         if !change.removing, change.scope == .activity, change.provider == .agy {
             parts.append(
-                "The hook runs Rafu's helper from Rafu's Application Support folder. It reads the event, writes one small private file for Rafu, and always exits within one second. This file is read by each Antigravity product on this Mac. Rafu ignores events that are not from the command line program. The helper prints an empty JSON object, so it never changes what Antigravity does."
+                "The hook runs Rafu's helper from Rafu's Application Support folder. It reads the event, writes one small private file for Rafu, and always exits within one second. This file is read by each Antigravity product on this Mac. Rafu ignores events that are not from the command line program. For these events the helper prints an empty JSON object, so it never changes what Antigravity does."
             )
         } else if !change.removing, change.scope == .activity {
             parts.append(
