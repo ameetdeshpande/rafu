@@ -177,6 +177,20 @@ struct MeetingWorkerLiveAndEngineTests {
 
     @Test("Two tracks that start at once share one live helper")
     func concurrentSessionsShareOneHelper() async throws {
+        try await Self.runConcurrentStart()
+    }
+
+    /// Regression: the hub starts its helper in a task after `openSession`
+    /// returns, so a session can exist before the helper has its request.
+    /// The test must wait for the request line, not read it at once. The
+    /// loop runs the scenario many times, so a missing wait fails here
+    /// with high probability.
+    @Test("The request line is awaited, in each of many concurrent starts")
+    func concurrentStartRequestIsAwaited() async throws {
+        for _ in 0..<50 { try await Self.runConcurrentStart() }
+    }
+
+    static func runConcurrentStart() async throws {
         let launcher = FakeWorkerLauncher(scripts: [nil, nil])
         let folder = URL(fileURLWithPath: "/Models/nemotron-en-1120ms/0651794", isDirectory: true)
         let engine = NemotronTextEngine(
@@ -185,6 +199,9 @@ struct MeetingWorkerLiveAndEngineTests {
         async let them = engine.makeLiveSession(for: .them)
         let sessions = try await [me, them]
         let connection = await launcher.connection(0)
+        // The connection exists once the process actor launches it; the
+        // request line is written a moment later, on that actor.
+        await connection.waitForRequest()
         #expect(connection.request?.modelFolder == folder.path)
         for session in sessions { await session.finish() }
         // The model still loads: the input closes after `ready`.
