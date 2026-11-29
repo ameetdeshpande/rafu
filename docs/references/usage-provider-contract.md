@@ -4,7 +4,9 @@
   `UsageSupport.swift`, `UsageSQLite.swift`, `UsageStores.swift`,
   `UsageProviderRegistry.swift`, `UsageRegistryReader.swift`,
   `Sources/RafuApp/Usage/Providers/*Provider.swift`)
-- Last verified: Swift 6.2, macOS 26, 2026-07-27 (connect-affordance split:
+- Last verified: Swift 6.2, macOS 26, 2026-11-30 for rule 14 (usage for each
+  profile; source read, no test counts in the handoff); 2026-07-27 for rules
+  1-13 (connect-affordance split:
   `.localSessionPiggyback`/`.unavailable` + Cursor headless probe; supersedes
   the CodexBar de-brand + Antigravity `state.vscdb` + strip-order follow-up)
 
@@ -169,6 +171,50 @@
     `WorkosCursorSessionToken` cookie for `cursor.com/api/usage-summary` —
     which `CursorVSCDBStrategy` already implements. Do not add a
     `cursor-agent` probe to the usage path expecting numbers from it.
+
+14. **A usage account is a provider plus an optional profile id
+    (2026-11-29, built 2026-11-30; macOS 26 / Swift 6.2, Claude Code 2.1.332).**
+    Claude Code and Codex profiles (the decision about agent profiles, 0053)
+    each have their own consent, credential, memory copy and gates. Decisions:
+    the usage decisions 0017 (consent for one account) and 0027 (one Keychain
+    item for each connected account). Rules for code that touches it:
+    - Consent key `usageProviderNetworkConsent.<provider>.<profile UUID>`
+      (the default account keeps `usageProviderNetworkConsent.<provider>`).
+      Disconnect and the removal of a profile delete it
+      (`disconnectRemovedProfiles`).
+    - **At most 6 connected accounts** (`UsageOAuthConnector.maximumConnectedAccounts`;
+      the two default accounts count). A profile Connect is refused at the
+      limit, and the count is made again right before consent is recorded,
+      under one `Mutex`, so two Connects at once cannot both pass.
+      `UsageAccountReader` also reads at most that many connected accounts
+      in one refresh.
+    - **One credential for one request.** `UsageAccountReader.connectedContext`
+      gives the credential closure only for that account's provider and `nil`
+      for every other id, uses that account's own `UsageHTTPClient` (so its own
+      429 gate), and reads no file in the profile folder through the context
+      (`readFile: { _ in nil }`). The host is the one fixed in the provider's
+      strategy; nothing from the profile folder's settings is read. Disconnect
+      drops the account's HTTP client and its gate (`forget`).
+    - **Credential sources** and the Keychain name rule:
+      [`claude-keychain-usage-credential.md`](claude-keychain-usage-credential.md).
+      Only the status check's "subscription" (Claude Code) or "ChatGPT" (Codex)
+      sign-in may Connect; eligibility is the caller's check
+      (`UsageAccountReader` and the pane), not the connector's.
+    - **Four read outcomes for a connected profile** (`ConnectedOutcome`): a
+      reading; a failure (the caller keeps the last exact numbers as stale);
+      "use local files" (an authentication rejection or no usable credential);
+      "no limit windows" (the service answered with no 5-hour or weekly
+      limit: the local numbers show, with a plain note, never 0%); and
+      "credential missing" (Settings says "Connect again…").
+    - **Local numbers need no consent.** For a profile folder Rafu reads only
+      `<folder>/sessions` (Codex, newest rollout file) or `<folder>/projects`
+      (Claude Code transcripts) and refuses either when it is a symbolic link
+      (`childFolder`). At most 16 profiles.
+    - **A turn-end hook refreshes only that node's account.**
+    - **Scan speed.** Transcript timestamps use one shared date reader
+      behind a lock; the commit title states a Claude Code profile scan is
+      about three times faster. No measurement is in the
+      handoff.
 
 ## Why it matters
 

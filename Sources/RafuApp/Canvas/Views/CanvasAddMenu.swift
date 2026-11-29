@@ -152,6 +152,7 @@ struct CanvasAddMenuItems: View {
     var body: some View {
         item(.note)
         item(.terminal)
+        Menu("Agent") { CanvasAgentAddMenuItems(board: board, session: session) }
         let shells = session.availableTerminalShells
         if shells.count >= 2 {
             Menu("Terminal with Shell") {
@@ -203,12 +204,13 @@ struct CanvasAddCardMenu: View {
     }
 }
 
-/// One cell of the Add palette: a card-type tile, the icon-library tile, or
-/// a shell chip. Tiles come first, then chips; that is also the keyboard
-/// order.
+/// One cell of the Add palette: a card-type tile, the icon-library tile, an
+/// agent row (an agent kind with an account), or a shell chip. Tiles come
+/// first, then agent rows, then chips; that is also the keyboard order.
 enum CanvasAddPaletteEntry: Equatable, Identifiable {
     case item(CanvasAddItem)
     case serviceIcon
+    case agent(CanvasAgentStartCatalog.Entry)
 
     static let serviceIconTitle = "Service Icon…"
 
@@ -216,6 +218,7 @@ enum CanvasAddPaletteEntry: Equatable, Identifiable {
         switch self {
         case .item(let item): item.id
         case .serviceIcon: "serviceIcon"
+        case .agent(let entry): entry.id
         }
     }
 
@@ -224,24 +227,35 @@ enum CanvasAddPaletteEntry: Equatable, Identifiable {
         return false
     }
 
-    /// Tiles (every matching card kind, then the icon library) followed by
-    /// chips (the matching shells, only on a machine with two or more).
-    /// Same type-ahead as `CanvasAddItem.matches`.
-    static func entries(matching query: String, shells: [TerminalShell]) -> [Self] {
+    var isAgent: Bool {
+        if case .agent = self { return true }
+        return false
+    }
+
+    /// Tiles (every matching card kind, then the icon library), then the
+    /// matching agent rows, then chips (the matching shells, only on a
+    /// machine with two or more). Same type-ahead as `CanvasAddItem.matches`
+    /// and `CanvasAgentStartCatalog.matches`.
+    static func entries(
+        matching query: String, shells: [TerminalShell],
+        agents: [CanvasAgentStartCatalog.Entry] = []
+    ) -> [Self] {
         let items = CanvasAddItem.matches(query, shells: shells)
         let text = query.trimmingCharacters(in: .whitespaces)
         let tiles = items.filter { if case .kind = $0 { true } else { false } }.map(Self.item)
         let library: [Self] =
             text.isEmpty || serviceIconTitle.localizedCaseInsensitiveContains(text)
             ? [.serviceIcon] : []
+        let agentRows = CanvasAgentStartCatalog.matches(query, in: agents).map(Self.agent)
         let chips = items.filter { if case .terminalShell = $0 { true } else { false } }
             .map(Self.item)
-        return tiles + library + chips
+        return tiles + library + agentRows + chips
     }
 }
 
-/// Arrow-key movement over the Add palette: a 3-column tile grid followed by
-/// a 2-column chip grid, row-major. Pure, so it is unit-tested.
+/// Arrow-key movement over the Add palette: a 3-column tile grid, then a
+/// one-column list of agent rows, then a 2-column chip grid, row-major.
+/// Pure, so it is unit-tested.
 nonisolated enum CanvasAddPaletteNavigation {
     static let tileColumns = 3
     static let chipColumns = 2
@@ -249,12 +263,16 @@ nonisolated enum CanvasAddPaletteNavigation {
     enum Direction { case left, right, up, down }
 
     static func move(
-        _ index: Int, _ direction: Direction, tileCount: Int, chipCount: Int
+        _ index: Int, _ direction: Direction, tileCount: Int, agentCount: Int = 0,
+        chipCount: Int
     ) -> Int {
-        let total = tileCount + chipCount
+        let total = tileCount + agentCount + chipCount
         guard total > 0 else { return 0 }
         let index = min(max(index, 0), total - 1)
-        let inChips = index >= tileCount
+        let chipStart = tileCount + agentCount
+        let inAgents = index >= tileCount && index < chipStart
+        let inChips = index >= chipStart
+        let lastRowStart = tileCount > 0 ? ((tileCount - 1) / tileColumns) * tileColumns : 0
         switch direction {
         case .left:
             return max(index - 1, 0)
@@ -265,20 +283,29 @@ nonisolated enum CanvasAddPaletteNavigation {
                 let next = index + chipColumns
                 return next < total ? next : index
             }
+            if inAgents {
+                if index + 1 < chipStart { return index + 1 }
+                return chipCount > 0 ? chipStart : index
+            }
             if index + tileColumns < tileCount { return index + tileColumns }
             // A short last row with no tile in this column: its last tile.
             let lastRow = (tileCount - 1) / tileColumns
             if index / tileColumns < lastRow { return tileCount - 1 }
+            if agentCount > 0 { return tileCount }
             guard chipCount > 0 else { return index }
-            return tileCount + min(index % tileColumns, chipColumns - 1, chipCount - 1)
+            return chipStart + min(index % tileColumns, chipColumns - 1, chipCount - 1)
         case .up:
+            if inAgents {
+                if index > tileCount { return index - 1 }
+                return tileCount > 0 ? lastRowStart : index
+            }
             if !inChips {
                 return index - tileColumns >= 0 ? index - tileColumns : index
             }
-            let chip = index - tileCount
+            let chip = index - chipStart
             if chip - chipColumns >= 0 { return index - chipColumns }
+            if agentCount > 0 { return chipStart - 1 }
             guard tileCount > 0 else { return index }
-            let lastRowStart = ((tileCount - 1) / tileColumns) * tileColumns
             return min(lastRowStart + chip % chipColumns, tileCount - 1)
         }
     }
@@ -305,12 +332,16 @@ struct CanvasAddPopover: View {
     private var shells: [TerminalShell] { session.availableTerminalShells }
 
     var body: some View {
-        let entries = CanvasAddPaletteEntry.entries(matching: query, shells: shells)
-        let tiles = entries.filter { !$0.isChip }
+        let entries = CanvasAddPaletteEntry.entries(
+            matching: query, shells: shells, agents: CanvasAgentStartCatalog.live())
+        let tiles = entries.filter { !$0.isChip && !$0.isAgent }
+        let agents = entries.filter(\.isAgent)
         let chips = entries.filter(\.isChip)
         let current = entries.indices.contains(highlighted) ? entries[highlighted] : nil
         VStack(alignment: .leading, spacing: 10) {
-            searchField(entries, tileCount: tiles.count, chipCount: chips.count)
+            searchField(
+                entries,
+                counts: Counts(tiles: tiles.count, agents: agents.count, chips: chips.count))
             if !tiles.isEmpty {
                 LazyVGrid(
                     columns: Array(
@@ -322,6 +353,9 @@ struct CanvasAddPopover: View {
                         tile(entry, isHighlighted: entry == current)
                     }
                 }
+            }
+            if !agents.isEmpty {
+                agentSection(agents, current: current)
             }
             if !chips.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
@@ -351,42 +385,90 @@ struct CanvasAddPopover: View {
         .padding(10)
         .frame(width: 300, alignment: .topLeading)
         .onAppear { queryFocused = true }
+        .task { await AgentAvailabilityStore.shared.refreshIfStale() }
         .onChange(of: query) { _, _ in highlighted = 0 }
         .onExitCommand { dismiss() }
     }
 
     static let tileSize = CGSize(width: 88, height: 64)
+    /// The Agents section shows at most this many rows, then scrolls.
+    static let visibleAgentRows = 6
+    static let agentRowSpacing: CGFloat = 2
 
-    private func searchField(
-        _ entries: [CanvasAddPaletteEntry], tileCount: Int, chipCount: Int
+    private struct Counts {
+        let tiles: Int
+        let agents: Int
+        let chips: Int
+    }
+
+    /// "Agents": one row per agent and account, in a list capped at
+    /// `visibleAgentRows` rows that scrolls to the highlighted row at once.
+    private func agentSection(
+        _ agents: [CanvasAddPaletteEntry], current: CanvasAddPaletteEntry?
     ) -> some View {
+        let shown = CGFloat(min(agents.count, Self.visibleAgentRows))
+        let height =
+            shown * CanvasAddPaletteAgentRow.height + max(shown - 1, 0) * Self.agentRowSpacing
+        return VStack(alignment: .leading, spacing: 6) {
+            Text("Agents")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(theme.palette.textSecondary)
+                .accessibilityAddTraits(.isHeader)
+            ScrollViewReader { proxy in
+                ScrollView(.vertical) {
+                    VStack(alignment: .leading, spacing: Self.agentRowSpacing) {
+                        ForEach(agents) { entry in
+                            if case .agent(let agent) = entry {
+                                CanvasAddPaletteAgentRow(
+                                    entry: agent, isHighlighted: entry == current,
+                                    isHovered: hovered == entry.id,
+                                    choose: { choose(entry) },
+                                    hover: { hover(entry, inside: $0) }
+                                )
+                                .id(entry.id)
+                            }
+                        }
+                    }
+                }
+                .scrollIndicators(agents.count > Self.visibleAgentRows ? .automatic : .never)
+                .frame(height: height)
+                .onChange(of: current?.id) { _, id in
+                    // Immediate, never animated: a keyboard move.
+                    if let id, current?.isAgent == true { proxy.scrollTo(id) }
+                }
+            }
+        }
+    }
+
+    private func searchField(_ entries: [CanvasAddPaletteEntry], counts: Counts) -> some View {
         RafuPopupSearchField(prompt: "Add a card", text: $query, hint: "↩", focus: $queryFocused)
             .onSubmit {
                 if entries.indices.contains(highlighted) { choose(entries[highlighted]) }
             }
             .onKeyPress(.downArrow) {
-                move(.down, tileCount: tileCount, chipCount: chipCount)
+                move(.down, counts)
             }
             .onKeyPress(.upArrow) {
-                move(.up, tileCount: tileCount, chipCount: chipCount)
+                move(.up, counts)
             }
             // Left and Right move the highlight only while the field is
             // empty; once there is text they edit it as usual.
             .onKeyPress(.leftArrow) {
                 guard query.isEmpty else { return .ignored }
-                return move(.left, tileCount: tileCount, chipCount: chipCount)
+                return move(.left, counts)
             }
             .onKeyPress(.rightArrow) {
                 guard query.isEmpty else { return .ignored }
-                return move(.right, tileCount: tileCount, chipCount: chipCount)
+                return move(.right, counts)
             }
     }
 
-    private func move(
-        _ direction: CanvasAddPaletteNavigation.Direction, tileCount: Int, chipCount: Int
-    ) -> KeyPress.Result {
+    private func move(_ direction: CanvasAddPaletteNavigation.Direction, _ counts: Counts)
+        -> KeyPress.Result
+    {
         highlighted = CanvasAddPaletteNavigation.move(
-            highlighted, direction, tileCount: tileCount, chipCount: chipCount)
+            highlighted, direction, tileCount: counts.tiles, agentCount: counts.agents,
+            chipCount: counts.chips)
         return .handled
     }
 
@@ -444,7 +526,7 @@ struct CanvasAddPopover: View {
     static func key(of entry: CanvasAddPaletteEntry) -> Character? {
         switch entry {
         case .item(.kind(let kind)): kind.key
-        case .item(.terminalShell): nil
+        case .item(.terminalShell), .agent: nil
         case .serviceIcon: CanvasBoardKeyMap.serviceIconKey
         }
     }
@@ -529,6 +611,7 @@ struct CanvasAddPopover: View {
         switch entry {
         case .item(let item): item.title(amongShells: shells)
         case .serviceIcon: CanvasAddPaletteEntry.serviceIconTitle
+        case .agent(let agent): agent.title
         }
     }
 
@@ -536,6 +619,7 @@ struct CanvasAddPopover: View {
         switch entry {
         case .item(let item): item.symbol
         case .serviceIcon: "square.grid.3x3"
+        case .agent: "apple.terminal"
         }
     }
 
@@ -559,12 +643,17 @@ struct CanvasAddPopover: View {
     }
 
     private func choose(_ entry: CanvasAddPaletteEntry) {
+        // A row that cannot start (signed out) keeps the palette open.
+        if case .agent(let agent) = entry, !agent.isEnabled { return }
         dismiss()
         switch entry {
         case .item(let item):
             item.perform(on: board, session: session, center: boardPoint)
         case .serviceIcon:
             CanvasDiagramPanels.showLibrary(board: board, session: session)
+        case .agent(let agent):
+            CanvasAgentProfiles.current.addAgentNode(
+                agent, board: board, session: session, center: boardPoint)
         }
     }
 }

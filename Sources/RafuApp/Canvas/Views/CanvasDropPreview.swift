@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import RafuCore
 
 /// A drop target's "what happens if you let go here" preview: a tinted
 /// highlight and a one-line label. Pure and `Sendable` so it can be computed
@@ -112,6 +113,10 @@ nonisolated enum CanvasDropAction {
                 context: context)
         case .terminalGroup:
             return terminalMovePreview(at: boardPoint, context: context)
+        case .agentStart(let kind, _):
+            return cardOrFullPreview(
+                label: "Start \(kind.displayName) in a new terminal", name: kind.displayName,
+                at: boardPoint, context: context)
         case .tab:
             return tabPreview(
                 at: location, surface: surface, boardPoint: boardPoint, context: context)

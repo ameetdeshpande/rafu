@@ -132,7 +132,8 @@ above.
 ## Amendment 2026-11-29: consent is for one account
 
 The decision about agent profiles ([`0053-agent-profiles.md`](0053-agent-profiles.md)) gives Claude Code and Codex
-more than one account. On the user's direction (accepted; **not built**):
+more than one account. On the user's direction (accepted; **built on `main`**, 2026-11-30; see
+[`usage-provider-contract.md`](../references/usage-provider-contract.md)):
 
 1. **Enablement stays for a provider. Network consent is for one account.** An account is the provider plus an
    optional profile id; no profile id is the default account. Connect and Disconnect are for one account. Consent
@@ -150,11 +151,14 @@ more than one account. On the user's direction (accepted; **not built**):
    answer has no 5-hour or weekly limit, the card shows the local numbers and says so; no credit amount is shown,
    because the raw answer was not seen. Hand test H17, the Keychain item of a profile folder, passed on 2026-11-29;
    see the amendment to the decision record about connected usage refresh, ADR 0027.
-4. **At most 6 connected accounts.** Each one is a request at each refresh.
+4. **At most 6 connected accounts.** Each one is a request at each refresh. Built as: the default accounts count, a
+   profile Connect is refused at the limit, and the count is made again right before consent is recorded, under one
+   lock, so two Connects at the same time cannot pass the limit together.
 5. **No credential for the local numbers.** The Codex percent from the newest rollout file of a profile folder and
    the Claude Code token totals from the transcripts of a profile folder need no consent, as for the default account.
 6. The consent key for the default account does not change (`usageProviderNetworkConsent.<provider>`), so no user
-   loses a connection. A profile account uses `usageProviderNetworkConsent.<provider>.<profile id>`.
+   loses a connection. A profile account uses `usageProviderNetworkConsent.<provider>.<profile id>`. Disconnect, and
+   the removal of a profile, delete that key. Disconnect also drops the account's HTTP client and its 429 gate.
 
 ## Related plan and implementation paths
 

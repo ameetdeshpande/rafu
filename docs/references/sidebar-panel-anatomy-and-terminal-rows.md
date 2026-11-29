@@ -1,7 +1,8 @@
 # Sidebar panel anatomy, segmented picker, Terminals row naming, and the Ensembles panel
 
-- Applies to: the six navigator panels (Files, Search, Source Control,
-  Terminals, Ensembles, History) and their shared components in
+- Applies to: the navigator panels (Files, Search, Source Control,
+  Terminals, Ensembles, Agents, History, Meetings; the Agents pane was added
+  2026-11-30, see below) and their shared components in
   `Sources/RafuApp/Support/RafuWorkbenchStyles.swift`
   (`RafuUtilityPanelHeader`, `RafuPanelHeaderCount`,
   `RafuPanelHeaderOverflowMenu`, `RafuSidebarSectionHeader`,
@@ -224,6 +225,24 @@ shipped in four places. Shared names live in
 `AgentSymbols.agentTerminal = "sparkles"`, and `AgentSymbolsTests` resolves them
 with `NSImage(systemSymbolName:)` on the running OS. Add any new symbol name to
 that test.
+
+### The Agents pane and the start glyph (2026-11-30)
+
+Last verified: macOS 26 / Swift 6.2, source read on `main`; no GUI pass and no
+test counts in the handoff.
+
+- The Agents pane is the eighth navigator mode (⌘6; History ⌘7, Meetings ⌘8)
+  in the same rail and the same sidebar. It adds a mode, not a surface; the
+  one-toggle rule holds. Its container follows the top-alignment rule
+  (`alignment: .top`). Details: [`agents-pane-and-connect.md`](agents-pane-and-connect.md).
+- **A primary start control is always visible; only secondary controls are
+  quiet until hover.** The Agents pane rows carry a Start glyph (and the profile
+  rows a play button) that is always on screen. An always-present primary
+  start glyph is allowed. The earlier "hover overlay" rule above (the `⋯`
+  menu, the drag grip) stays for secondary controls.
+- A custom Rafu mark (agent head with thread, darn diamond) in a menu or a
+  `TabView` item needs the explicit-size image path; see
+  [`agent-icon-assets.md`](agent-icon-assets.md), "Rafu's own marks".
 
 ## Why it matters
 

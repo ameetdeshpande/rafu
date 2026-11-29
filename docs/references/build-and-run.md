@@ -110,6 +110,21 @@ An agent ran `pkill -f "swift test"` to stop its own test run. The pattern match
 - **Evidence.** One incident; the "Terminated: 15" text was seen in the coordinator's serial run. No measurement.
 - **The launch script follows the same rule (2026-11-29).** `script/build_and_run.sh` used `pkill -x RafuLightning` before each launch, and `--verify` used `pgrep -x`. Each worktree stages its own `dist/Rafu Lightning.app` with the same process name, so a launch check in a worktree stopped the user's Rafu Lightning from the main checkout. The script now stops and checks only processes whose executable path (`ps -o comm=`) is this checkout's `$APP_BINARY` (`own_app_pids`). Check: start Rafu Lightning from `main`, run `./script/build_and_run.sh --verify` in a worktree, and `pgrep -x RafuLightning` still lists the `main` copy.
 
+## Launching from a Rafu terminal (2026-11-29)
+
+Last verified: macOS 26 / Swift 6.2, script and source read on `main`; the handoff gives no test counts.
+
+`/usr/bin/open -n` passes the caller's environment to the launched app. When `./script/build_and_run.sh` runs inside a Rafu Ensemble terminal (an agent session), that environment holds the other Rafu's `RAFU_CANVAS_*` board variables and its `rafu-canvas-shell-<id>` launcher folder first on `PATH`. Rafu Lightning then handed them to its own terminals, `claude` ran the other app's wrapper ("Rafu did not answer", exit 127), and the agent probe resolved the wrapper.
+
+- **The script.** `open_app` runs `env -u RAFU_CANVAS_BRIDGE_CLI -u RAFU_CANVAS_WRAPPER_DIR -u RAFU_CANVAS_SOCKET -u RAFU_CANVAS_LAUNCH_PID -u RAFU_CANVAS_TOKEN PATH="$(clean_launch_path)" /usr/bin/open -n "$APP_BUNDLE"`. `clean_launch_path` drops every `PATH` entry whose last name starts with `rafu-canvas-shell-`.
+- **The app.** It no longer trusts its inherited environment either: `TerminalChildEnvironment.sanitizeOwnEnvironment()` runs first at launch, so a Rafu started by hand (`open -n`, a different script) is also clean. Full account and the other three fixes: [`agent-terminals.md`](agent-terminals.md), "Starting Rafu from a Rafu terminal leaks the other app's board environment".
+- **Own process only.** `own_app_pids` stops and checks only processes whose executable is this checkout's `$APP_BINARY` (see the section above). It does not stop another checkout's Lightning.
+- **Check.** From a Rafu Ensemble terminal run `./script/build_and_run.sh --verify`, then in a new Rafu Lightning terminal run `echo $PATH | tr : '\n' | grep rafu-canvas-shell` (it should print nothing) and start Claude Code. Verified 2026-11-30: after the fix, `ps eww` of the launched Rafu Lightning showed no `RAFU_CANVAS_*` variable, and `claude` started normally in its board terminal.
+
+## Parallel test gate on a busy machine (2026-11-30)
+
+With several worktrees building at once (load average about 40 to 50), the parallel suite (`./script/test.sh`) fails a different set of time-based tests on each run: remote image redirects, the launcher listener cap, the language-server transport, the meeting process group and the sidebar single click. Each of those passes when run alone. This is scheduler starvation, not a code failure and not a passing run; change nothing. Judge the parallel gate only on a quiet machine, and re-run a failing test alone first (`swift test --filter "<exact test name>"`). The suite names and the earlier cases are in [`time-sensitive-tests.md`](time-sensitive-tests.md).
+
 ## Reclaiming worktree build caches (verified 2026-07-26)
 
 Each `.build` is 2-5 GB. Phase fan-outs accumulate them: this repository

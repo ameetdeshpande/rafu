@@ -54,6 +54,9 @@ struct AgentsPanelView: View {
             await profiles.refreshInstalled()
         }
         .task { await integration.refreshIfStale() }
+        // The rings in the rows read the usage pipeline. One read when the data
+        // is old (the same open-time rule as the notch); no timer, no process.
+        .task { _ = NotchCompanionModel.shared.refreshUsage() }
         .onChange(of: profiles.pendingCreateRequest, initial: true) { _, requested in
             // The palette's "New Agent Profile…" asks the key window.
             guard requested, appearsActive else { return }
@@ -296,7 +299,38 @@ struct AgentsPanelView: View {
             row: row, isSelected: isSelected,
             hasFolder: session.rootURL != nil,
             hasEnsemble: session.selectedCanvas != nil,
-            actions: rosterActions(row))
+            showsUsage: AgentRowUsage.agentRowShowsRings(
+                account: AgentRowUsage.account(for: row.id),
+                isExpanded: row.hasChildren
+                    && expanded.contains(AgentsPanelModel.agentExpansionID(row.id))),
+            actions: rosterActions(row)
+        )
+        // Claude Code and Codex rows drag onto a board: the Default account.
+        .modifier(
+            AgentStartDrag(
+                session: session, kind: row.profileKind ?? .claude, profile: nil,
+                isEnabled: row.profileKind != nil
+                    && AgentsPanelModel.ensembleDisabledReason(row: row, hasEnsemble: true) == nil))
+    }
+
+    /// The agent row's Start button and Return: on the selected Ensemble
+    /// with the Default account, else in a new terminal. False when neither
+    /// can start now.
+    private func startPrimary(_ row: AgentsPanelModel.AgentRow) -> Bool {
+        switch AgentsPanelModel.primaryStart(
+            row: row, hasFolder: session.rootURL != nil,
+            hasEnsemble: session.selectedCanvas != nil)
+        {
+        case .ensemble:
+            guard let kind = row.profileKind else { return false }
+            startOnEnsemble(AgentProfilesModel.Row(target: .default(kind)))
+            return true
+        case .terminal:
+            startInTerminal(row.id)
+            return true
+        case nil:
+            return false
+        }
     }
 
     @ViewBuilder
@@ -359,14 +393,29 @@ struct AgentsPanelView: View {
         let startReason = AgentsPanelModel.profileStartDisabledReason(
             row: agent, hasFolder: session.rootURL != nil, status: state.status?.state)
         return AgentProfileListRow(isSelected: reveals) { showsButton in
-            AgentProfileRow(
-                name: profileRow.name, kind: profileRow.kind, icon: profileRow.icon,
-                folderPath: profileSheets.folder(of: profileRow), state: state,
-                email: showsEmail ? state.status?.email : nil,
-                expectedSignIn: profileRow.profile?.expectedSignIn, home: profiles.home,
-                style: .compact, showsPrimaryAction: showsButton,
-                perform: { profileSheets.perform($0, on: profileRow) })
+            AgentRowUsageReader(
+                account: .agent(profileRow.kind, profileID: profileRow.profile?.id)
+            ) { usage in
+                HStack(spacing: RafuMetrics.space1) {
+                    AgentProfileRow(
+                        name: profileRow.name, kind: profileRow.kind, icon: profileRow.icon,
+                        folderPath: profileSheets.folder(of: profileRow), state: state,
+                        email: showsEmail ? state.status?.email : nil,
+                        expectedSignIn: profileRow.profile?.expectedSignIn, home: profiles.home,
+                        style: .compact, showsPrimaryAction: showsButton, usage: usage,
+                        perform: { profileSheets.perform($0, on: profileRow) })
+                    AgentProfileStartButton(name: profileRow.name, reason: ensembleReason) {
+                        startOnEnsemble(profileRow)
+                    }
+                }
+            }
         }
+        .modifier(
+            AgentStartDrag(
+                session: session, kind: profileRow.kind, profile: profileRow.profile,
+                isEnabled: AgentsPanelModel.profileEnsembleReason(
+                    agent: agent, hasEnsemble: true, status: state.status?.state) == nil)
+        )
         .tag(tag)
         .contextMenu {
             Button("Start in Terminal") { startInTerminal(agent.id, profile: profileRow.profile) }
@@ -469,6 +518,7 @@ struct AgentsPanelView: View {
 
     private func rosterActions(_ row: AgentsPanelModel.AgentRow) -> AgentRosterListRow.Actions {
         AgentRosterListRow.Actions(
+            startPrimary: { _ = startPrimary(row) },
             startInTerminal: { startInTerminal(row.id) },
             startOnEnsemble: row.profileKind.map { kind in
                 { startOnEnsemble(AgentProfilesModel.Row(target: .default(kind))) }
@@ -509,15 +559,8 @@ struct AgentsPanelView: View {
         _ row: AgentProfilesModel.Row, state: AgentProfileCheckState,
         agent: AgentsPanelModel.AgentRow
     ) -> String? {
-        if let reason = AgentsPanelModel.ensembleDisabledReason(
-            row: agent, hasEnsemble: session.selectedCanvas != nil)
-        {
-            return reason
-        }
-        if let status = state.status?.state, status == .signedOut || status == .expired {
-            return "Sign in first"
-        }
-        return nil
+        AgentsPanelModel.profileEnsembleReason(
+            agent: agent, hasEnsemble: session.selectedCanvas != nil, status: state.status?.state)
     }
 
     private func connectFromCard(_ cli: ConductorCLIID) {
@@ -532,16 +575,21 @@ struct AgentsPanelView: View {
         guard let tag, let target = AgentsPanelSelection(tag: tag) else { return false }
         switch target {
         case .agent(let cli):
-            guard let row = rows.first(where: { $0.id == cli }),
-                AgentsPanelModel.startDisabledReason(row: row, hasFolder: session.rootURL != nil)
-                    == nil
-            else { return false }
-            startInTerminal(cli)
-            return true
+            guard let row = rows.first(where: { $0.id == cli }) else { return false }
+            return startPrimary(row)
         case .profile(let id):
-            guard let row = profiles.allRows.first(where: { $0.id == id }) else { return false }
-            profileSheets.perform(
-                AgentProfileRow.primaryAction(for: profiles.state(of: row)), on: row)
+            guard let row = profiles.allRows.first(where: { $0.id == id }),
+                let agent = rows.first(where: { $0.profileKind == row.kind })
+            else { return false }
+            let state = profiles.state(of: row)
+            switch AgentsPanelModel.profileReturn(
+                ensembleReason: profileEnsembleReason(row, state: state, agent: agent))
+            {
+            case .startOnEnsemble:
+                startOnEnsemble(row)
+            case .rowAction:
+                profileSheets.perform(AgentProfileRow.primaryAction(for: state), on: row)
+            }
             return true
         case .newProfile(let kind):
             profileSheets.openCreate(AgentProfileCreatePrefill(kind: kind))
@@ -609,6 +657,9 @@ enum AgentsPanelSelection: Equatable {
 /// action is also in the context menu and is an accessibility action.
 private struct AgentRosterListRow: View {
     struct Actions {
+        /// The Start button's main click: on the selected Ensemble, else in
+        /// a new terminal (`AgentsPanelModel.primaryStart`).
+        let startPrimary: () -> Void
         let startInTerminal: () -> Void
         /// Claude Code and Codex only.
         let startOnEnsemble: (() -> Void)?
@@ -625,6 +676,8 @@ private struct AgentRosterListRow: View {
     let isSelected: Bool
     let hasFolder: Bool
     let hasEnsemble: Bool
+    /// False while the open row hands its rings to the Default child.
+    let showsUsage: Bool
     let actions: Actions
 
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
@@ -637,22 +690,35 @@ private struct AgentRosterListRow: View {
     private var ensembleReason: String? {
         AgentsPanelModel.ensembleDisabledReason(row: row, hasEnsemble: hasEnsemble)
     }
+    private var primaryStart: AgentsPanelModel.StartTarget? {
+        AgentsPanelModel.primaryStart(row: row, hasFolder: hasFolder, hasEnsemble: hasEnsemble)
+    }
     private var isSignedOut: Bool {
         if case .unavailable = row.launcher.state, !row.launcher.isNotInstalled { return true }
         return false
     }
 
     var body: some View {
+        AgentRowUsageReader(account: showsUsage ? AgentRowUsage.account(for: row.id) : nil) {
+            usage in
+            rowContent(usage: usage)
+        }
+    }
+
+    private func rowContent(usage: TerminalTitleUsageRingsValue?) -> some View {
         AgentRosterRowContent(
             row: row.launcher, needsSetup: row.needsSetup,
-            showsStateWord: !(revealsControl && row.launcher.isLaunchable)
+            showsStateWord: !(revealsControl && row.launcher.isLaunchable), usage: usage
         ) {
-            if revealsControl { trailingControl }
+            // Start is always there; Sign In… shows on hover, on selection
+            // and for VoiceOver.
+            if row.launcher.isLaunchable || revealsControl { trailingControl }
         }
         .onHover { isHovering = $0 }
         .help(row.tooltip)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(row.accessibilityLabel)
+        .accessibilityValue(usage.map(AgentRowUsage.spokenValue) ?? "")
         .contextMenu { menuItems }
         .accessibilityActions {
             if startReason == nil {
@@ -677,17 +743,19 @@ private struct AgentRosterListRow: View {
                 Label("Start", systemImage: "play")
                     .labelStyle(.iconOnly)
             } primaryAction: {
-                actions.startInTerminal()
+                actions.startPrimary()
             }
             .menuStyle(.borderlessButton)
             .controlSize(.small)
             .fixedSize()
-            .disabled(startReason != nil && ensembleReason != nil)
+            .disabled(primaryStart == nil)
             .help(
-                startReason.map { "Start: \($0)" }
-                    ?? "Start \(row.launcher.displayName) in a new terminal. Use the arrow for other ways to start."
+                AgentsPanelModel.startHelp(row: row, hasFolder: hasFolder, hasEnsemble: hasEnsemble)
             )
-            .accessibilityLabel("Start \(row.launcher.displayName)")
+            .accessibilityLabel(
+                primaryStart == .ensemble
+                    ? "Start \(row.launcher.displayName) on Ensemble"
+                    : "Start \(row.launcher.displayName)")
         } else if isSignedOut, let signIn = actions.signIn {
             Button("Sign In…", action: signIn)
                 .controlSize(.small)
@@ -741,6 +809,62 @@ private struct AgentProfileListRow<Content: View>: View {
     var body: some View {
         content(isHovering || isSelected || voiceOver)
             .onHover { isHovering = $0 }
+    }
+}
+
+/// Drags an agent or profile row onto an Ensemble board, where it starts
+/// that agent with that account in a new terminal node at the drop point.
+/// The payload holds the agent kind and the profile id only. Rows that
+/// cannot start (agent not ready, signed out) do not drag.
+private struct AgentStartDrag: ViewModifier {
+    let session: WorkspaceSession
+    let kind: AgentProfileKind
+    let profile: AgentProfile?
+    let isEnabled: Bool
+
+    @State private var dragToken = RafuDragSourceToken()
+
+    func body(content: Content) -> some View {
+        if isEnabled {
+            content
+                .opacity(session.dragInFlight == dragToken ? 0.4 : 1)
+                .onDrag(
+                    {
+                        session.beginDragSourceTracking(dragToken)
+                        session.activeEnsembleDragHint = .agentStart(
+                            kind: kind, profile: profile?.id)
+                        return CanvasBoardDragPayload.agentStart(kind: kind, profile: profile?.id)
+                            .makeItemProvider()
+                    },
+                    preview: {
+                        RafuDragPreviewLabel(
+                            icon: AgentIconView(cli: kind.cli, size: 13),
+                            title: "\(kind.displayName) · \(profile?.name ?? "Default")")
+                    }
+                )
+        } else {
+            content
+        }
+    }
+}
+
+/// The always-present play glyph of a profile row: start this account on
+/// the selected Ensemble. Disabled with its reason as the help ("Open an
+/// Ensemble first", "Sign in first").
+private struct AgentProfileStartButton: View {
+    let name: String
+    let reason: String?
+    let start: () -> Void
+
+    var body: some View {
+        Button(action: start) {
+            Label("Start \(name) on Ensemble", systemImage: "play")
+                .labelStyle(.iconOnly)
+        }
+        .buttonStyle(RafuIconButtonStyle(size: 20, iconSize: 11))
+        .disabled(reason != nil)
+        .help(reason.map { "Start on Ensemble: \($0)" } ?? "Start \(name) on this Ensemble")
+        .accessibilityLabel("Start \(name) on Ensemble")
     }
 }
 

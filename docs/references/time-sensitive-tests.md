@@ -98,6 +98,11 @@ Mac17,13): 3 parallel runs with 30 `yes` processes plus ambient load of about 70
 - **Meetings live-helper test: a test race, product code correct.** The test "Two tracks that start at once share one live helper" (`MeetingWorkerLiveAndEngineTests`, concurrent start) did not wait for the helper's request line before it checked. The test now awaits the request line. The product code did not change.
 - **Launcher IPC listener tests (time-sensitive, not changed).** Tests that use the launcher IPC listener fail **only under heavy parallel load** and pass alone and serially. They recurred across rounds with no code change between them, so they are time-sensitive tests and not code bugs. Nothing was changed. Test files: `Tests/RafuAppTests/LauncherRequestRouterTests.swift` and `Tests/RafuAppTests/Canvas/CanvasBridgeIPCTests.swift` (the handoff did not give the exact test names). The rule stays: re-run the single test alone, then serial; do not edit the test to make a gate green. This is scheduler starvation, so it is not recorded as a failing run or as a passing run.
 
+## Later cases (2026-11-30)
+
+- **A different set fails on each parallel run under load.** With several worktrees building (load average about 40 to 50), the parallel suite failed a different set of time-based tests on each run: remote image redirects, the launcher listener cap, the language-server transport, the meeting process group and the sidebar single click. Each passed alone. The handoff names the groups, not exact test names or counts, and no code changed between the runs. Verdict by the triage table: scheduler starvation. Nothing was changed, and none of it is recorded as a failing or a passing run. Judge only on a quiet machine. The launcher listener cap is the same family as the launcher IPC listener tests in "Later cases (2026-11-29)".
+- **A test must not read `NSEvent.modifierFlags`.** It is the live keyboard of the whole login session, so the result depends on the keys held on the machine. The sidebar activation tests now pass their own flags to `activateRow(flags:)`.
+
 ## Why it matters
 
 CI runs serial, but a parallel run under load is the only mode that exposes a
