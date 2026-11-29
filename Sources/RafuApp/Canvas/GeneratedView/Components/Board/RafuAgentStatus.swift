@@ -19,7 +19,7 @@ nonisolated struct RafuAgentStatus: View {
         let status = card.flatMap { board?.agentStatus($0) }
         let name = agent ?? card.flatMap { board?.agentName($0) } ?? "Agent"
         HStack(spacing: theme.space.s2) {
-            Image(systemName: "sparkles")
+            RafuGlyphImage(AgentSymbols.agentTerminal)
                 .foregroundStyle(theme.color.textSecondary)
             VStack(alignment: .leading, spacing: 1) {
                 Text(name)

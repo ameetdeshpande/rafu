@@ -9,7 +9,7 @@ struct CanvasNavigatorPanelContractTests {
     func modeIdentity() throws {
         let mode = WorkspaceNavigatorMode.ensemble
         #expect(mode.title == "Ensembles")
-        #expect(mode.symbolName == CanvasBoardState.ensembleSymbol)
+        #expect(mode.glyph == CanvasBoardState.ensembleSymbol)
         #expect(mode.rawValue == "ensemble")
         let encoded = try JSONEncoder().encode(mode)
         #expect(try JSONDecoder().decode(WorkspaceNavigatorMode.self, from: encoded) == mode)

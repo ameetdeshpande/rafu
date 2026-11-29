@@ -56,7 +56,7 @@ struct CanvasEditorTabItem: View {
         ) {
             HStack(spacing: 6) {
                 HStack(spacing: 6) {
-                    Image(systemName: CanvasBoardState.ensembleSymbol).accessibilityHidden(true)
+                    RafuGlyphImage(CanvasBoardState.ensembleSymbol).accessibilityHidden(true)
                     Text(board.title).lineLimit(1)
                 }
                 .workbenchTabLabel(
@@ -112,7 +112,7 @@ struct CanvasEditorTabItem: View {
             },
             preview: {
                 RafuDragPreviewLabel(
-                    icon: Image(systemName: CanvasBoardState.ensembleSymbol), title: board.title)
+                    icon: RafuGlyphImage(CanvasBoardState.ensembleSymbol), title: board.title)
             }
         )
         .contextMenu {

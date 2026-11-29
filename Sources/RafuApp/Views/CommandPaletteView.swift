@@ -279,7 +279,7 @@ struct CommandPaletteView: View {
                     } else if let fileIcon = row.fileIcon {
                         FileIconView(icon: fileIcon, size: 16)
                     } else {
-                        Image(systemName: row.symbolName)
+                        RafuGlyphImage(row.symbolName)
                             .font(.system(size: 13))
                             .foregroundStyle(iconColor(for: row, isSelected: isSelected))
                     }
@@ -431,7 +431,7 @@ struct CommandPaletteView: View {
             let icon = FileIconProvider.fileIcon(named: name)
             var row = PaletteRow(
                 id: "file:\(match.id)",
-                symbolName: icon.symbol,
+                symbolName: .system(icon.symbol),
                 iconTint: icon.tint,
                 fileIcon: icon,
                 title: name,
@@ -499,7 +499,7 @@ struct CommandPaletteView: View {
         workspaceSymbolMatches.map { match in
             PaletteRow(
                 id: "wsymbol:\(match.relativePath):\(match.range.location):\(match.name)",
-                symbolName: Self.symbolIcon(for: match.kind),
+                symbolName: .system(Self.symbolIcon(for: match.kind)),
                 iconTint: nil,
                 title: match.name,
                 detail: "\(match.relativePath) · \(match.kind)"
@@ -577,7 +577,7 @@ struct CommandPaletteView: View {
             let symbol = symbols[index]
             return PaletteRow(
                 id: "symbol:\(symbol.range.location):\(symbol.name)",
-                symbolName: symbol.kind.symbolName,
+                symbolName: .system(symbol.kind.symbolName),
                 iconTint: nil,
                 title: symbol.name,
                 detail: symbol.detail
@@ -717,7 +717,7 @@ struct CommandPaletteView: View {
                 session.showNavigator(.sourceControl)
             },
             .init(
-                title: "Show Ensembles", symbolName: WorkspaceNavigatorMode.ensemble.symbolName,
+                title: "Show Ensembles", symbolName: WorkspaceNavigatorMode.ensemble.glyph,
                 keywords: ["board", "nodes", "panel"], shortcut: "⌘⇧E",
                 isEnabled: session.rootURL != nil
             ) {
@@ -1074,7 +1074,7 @@ struct CommandPaletteView: View {
                             id: "git.\(action.verb.lowercased())-hunk.\(hunk.id)",
                             title: title,
                             detail: hunk.header,
-                            symbolName: action.symbol,
+                            symbolName: .system(action.symbol),
                             keywords: ["git", "index", "patch"]
                         ) {
                             dismiss()
@@ -1394,7 +1394,7 @@ struct CommandPaletteView: View {
 /// files, commands, and symbols never collide.
 private struct PaletteRow: Identifiable {
     let id: String
-    let symbolName: String
+    let symbolName: RafuGlyph
     let iconTint: FileIconProvider.Tint?
     var fileIcon: FileIconProvider.Icon? = nil
     /// Set for rows that start or name an agent CLI; drawn with the shared
@@ -1422,7 +1422,7 @@ private struct PaletteCommand {
     var id: String?
     let title: String
     var detail: String?
-    let symbolName: String
+    let symbolName: RafuGlyph
     var keywords: [String]
     var shortcut: String? = nil
     var isEnabled = true

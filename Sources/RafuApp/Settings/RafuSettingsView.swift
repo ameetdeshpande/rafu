@@ -27,7 +27,7 @@ struct RafuSettingsView: View {
             ForEach(SettingsPane.allCases) { candidate in
                 paneHost(candidate)
                     .tabItem {
-                        Label(candidate.title, systemImage: candidate.systemImage)
+                        Label(candidate.title, menuGlyph: candidate.systemImage)
                     }
                     .tag(candidate)
             }

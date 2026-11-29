@@ -188,7 +188,7 @@ struct TerminalManagerSourceContractTests {
         #expect(panel.contains("agentStartControl(style: .headerIcon)"))
         #expect(panel.contains("agentStartControl(style: .emptyStateButton)"))
         #expect(panel.contains(".popover(isPresented: $isPresented, arrowEdge: .bottom)"))
-        #expect(panel.contains(#"Label("Start Agent", systemImage: AgentSymbols.agentTerminal)"#))
+        #expect(panel.contains(#"Label("Start Agent", glyph: AgentSymbols.agentTerminal)"#))
         #expect(panel.contains(#"Text("Start Agent")"#))
         #expect(panel.contains("AgentLauncherModel.checkingLine(agentCount: rows.count)"))
         #expect(!panel.contains("LazyVGrid"))

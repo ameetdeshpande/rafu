@@ -19,7 +19,7 @@ struct EnsembleBarRedesignTests {
         #expect(canvas.contains("CanvasSeedLayer(board: board, session: session"))
         #expect(!canvas.contains("emptyBoardTip"))
         #expect(!canvas.contains("canvasEmptyBoardTipDismissed"))
-        #expect(CanvasBoardState.ensembleSymbol == "circle.hexagongrid")
+        #expect(CanvasBoardState.ensembleSymbol == .ensemble)
         let bar = try Self.source("Sources/RafuApp/Canvas/Views/CanvasBar.swift")
         #expect(!bar.contains("CanvasModeControl"))
         let commands = try Self.source("Sources/RafuApp/Canvas/Views/CanvasCommands.swift")
