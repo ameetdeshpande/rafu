@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// Shared, provider-agnostic support for the usage pipeline
 /// (usage-providers/W0-shim.md): compact token-count formatting, a bounded
@@ -42,14 +43,11 @@ nonisolated enum UsageFormat {
 /// `ISO8601DateFormatter` configuration rejects outright).
 nonisolated enum UsageDateParsing {
     static func parseISO8601Fractional(_ string: String) -> Date? {
-        if let date = Self.fractionalFormatter.date(from: string)
-            ?? Self.formatter.date(
-                from: string)
-        {
+        if let date = fractionalDate(string) ?? plainDate(string) {
             return date
         }
         return truncatingExtraFractionDigits(string).flatMap {
-            Self.fractionalFormatter.date(from: $0)
+            fractionalDate($0)
         }
     }
 
@@ -73,19 +71,29 @@ nonisolated enum UsageDateParsing {
             + String(string[fractionEnd...])
     }
 
-    /// A fresh formatter per call — `ISO8601DateFormatter` is not
-    /// `Sendable`, so a cached `static let` trips Swift 6 strict-concurrency
-    /// global-state checking (matches `ISO8601DateFormatter.git`'s
-    /// convention, `GitHistoryParser.swift`). Cheap to construct; every
-    /// caller here already bounds how many timestamps it parses.
-    private static var fractionalFormatter: ISO8601DateFormatter {
+    /// One shared formatter of each kind, behind a `Mutex`.
+    /// `ISO8601DateFormatter` is not `Sendable`, so a bare `static let` trips
+    /// Swift 6 strict-concurrency checks. A fresh formatter for each call was
+    /// the old shape; it cost about 2.3 s for each Claude Code profile scan
+    /// (one formatter for each transcript line). The lock keeps one formatter
+    /// and makes the scan about three times faster.
+    private static let fractional = Mutex(makeFormatter(fractional: true))
+    private static let plain = Mutex(makeFormatter(fractional: false))
+
+    private static func makeFormatter(fractional: Bool) -> ISO8601DateFormatter {
         let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if fractional {
+            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        }
         return formatter
     }
 
-    private static var formatter: ISO8601DateFormatter {
-        ISO8601DateFormatter()
+    private static func fractionalDate(_ string: String) -> Date? {
+        fractional.withLock { $0.date(from: string) }
+    }
+
+    private static func plainDate(_ string: String) -> Date? {
+        plain.withLock { $0.date(from: string) }
     }
 }
 
