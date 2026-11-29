@@ -4,6 +4,9 @@ import Foundation
 struct PendingTerminalLine: Equatable {
     let text: String
     let queuedAt: Date
+    /// The line starts `agy`, built by Rafu from an Ensemble tool call. Typing
+    /// it is the launch record for the `agy` folder-trust watch.
+    var startsAntigravity = false
 }
 
 extension CanvasBoardState {
@@ -16,11 +19,14 @@ extension CanvasBoardState {
 
     /// Adds a line behind the ones already waiting. False when the node
     /// already holds `pendingTerminalLineLimit` lines.
-    func queueTerminalLine(_ text: String, for card: CanvasCardID, now: Date = Date()) -> Bool {
+    func queueTerminalLine(
+        _ text: String, for card: CanvasCardID, now: Date = Date(), startsAntigravity: Bool = false
+    ) -> Bool {
         dropExpiredTerminalLines(now: now)
         var lines = pendingTerminalLines[card] ?? []
         guard lines.count < Self.pendingTerminalLineLimit else { return false }
-        lines.append(PendingTerminalLine(text: text, queuedAt: now))
+        lines.append(
+            PendingTerminalLine(text: text, queuedAt: now, startsAntigravity: startsAntigravity))
         pendingTerminalLines[card] = lines
         return true
     }
@@ -35,12 +41,12 @@ extension CanvasBoardState {
 
     /// Hands up to `limit` waiting lines to `send`, oldest first. A line leaves
     /// the queue before it is sent, so two callers never type the same line; a
-    /// line that `send` refuses goes back to the front. Returns how many were
-    /// typed.
+    /// line that `send` refuses goes back to the front. `typed` sees each line
+    /// that `send` took. Returns how many were typed.
     @discardableResult
     func drainPendingTerminalLines(
         for card: CanvasCardID, now: Date = Date(), limit: Int = .max,
-        send: (String) -> Bool
+        send: (String) -> Bool, typed typedLine: (PendingTerminalLine) -> Void = { _ in }
     ) -> Int {
         dropExpiredTerminalLines(now: now)
         var typed = 0
@@ -51,6 +57,7 @@ extension CanvasBoardState {
                 pendingTerminalLines[card, default: []].insert(next, at: 0)
                 break
             }
+            typedLine(next)
             typed += 1
         }
         return typed
@@ -143,11 +150,15 @@ enum CanvasTerminalStarter {
     /// card that the user shows later reuses the same view.
     static func start(
         card: CanvasCard, groupID: TerminalGroupID, line: String?, board: CanvasBoardState,
-        session: WorkspaceSession, onGiveUp: @escaping @MainActor () -> Void
+        session: WorkspaceSession, lineStartsAntigravity: Bool = false,
+        onGiveUp: @escaping @MainActor () -> Void
     ) async throws -> CanvasTerminalStartReport {
         guard let first = pane(groupID, session) else { throw CanvasError.unavailable }
         var report = CanvasTerminalStartReport()
-        if let line, !board.queueTerminalLine(line, for: card.id) {
+        if let line,
+            !board.queueTerminalLine(
+                line, for: card.id, startsAntigravity: lineStartsAntigravity)
+        {
             report.queueFull = true
             report.running = first.status == .live
             count(&report, card: card.id, board: board)
@@ -200,6 +211,8 @@ enum CanvasTerminalStarter {
     /// One line per step, and never while the previous line's Return is still
     /// owed (`isReturnPending`): `sendReply` writes the Return 250 ms after the
     /// text, so the next line's text never comes right after an early Return.
+    /// A typed line that starts `agy` calls `antigravityLaunched` for the
+    /// terminal (the launch record for the `agy` folder-trust watch).
     @discardableResult
     static func drain(
         card: CanvasCardID, groupID: TerminalGroupID, board: CanvasBoardState,
@@ -210,7 +223,10 @@ enum CanvasTerminalStarter {
         isQuiet: (WorkspaceTerminalController) -> Bool = {
             ($0.secondsSinceLastOutput ?? 0) >= quietInterval
         },
-        send: (WorkspaceTerminalController, String) -> Bool = { $0.sendReply($1) }
+        send: (WorkspaceTerminalController, String) -> Bool = { $0.sendReply($1) },
+        antigravityLaunched: (WorkspaceTerminalController) -> Void = {
+            CanvasLiveBridge.shared.recordAntigravityLaunch($0)
+        }
     ) async -> Bool {
         guard board.terminalLineDrains.insert(card).inserted else { return false }
         defer { board.terminalLineDrains.remove(card) }
@@ -232,7 +248,9 @@ enum CanvasTerminalStarter {
                 runningSince = since
                 let running = step - since
                 if running >= quietWait || (running >= settle && isQuiet(controller)) {
-                    board.drainPendingTerminalLines(for: card, limit: 1) { send(controller, $0) }
+                    board.drainPendingTerminalLines(
+                        for: card, limit: 1, send: { send(controller, $0) },
+                        typed: { if $0.startsAntigravity { antigravityLaunched(controller) } })
                     if board.pendingTerminalLines[card] == nil { return true }
                 }
             } else {

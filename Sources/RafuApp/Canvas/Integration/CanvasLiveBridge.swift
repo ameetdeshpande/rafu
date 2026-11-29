@@ -1150,6 +1150,39 @@ final class CanvasLiveBridge {
         return .init()
     }
 
+    /// Rafu's own code started `agy` in this terminal: an Agent Terminal spec
+    /// with provider Antigravity, or an `agy` launch line that an Ensemble
+    /// tool typed. This is the only trigger for the `agy` folder-trust watch;
+    /// a hand-typed `agy` never calls it. `remove(_:)` ends the watch when the
+    /// terminal closes or its process ends.
+    func recordAntigravityLaunch(_ controller: WorkspaceTerminalController) {
+        let id = controller.id
+        let io =
+            terminalIO?(controller)
+            ?? CanvasChannelPromptConfirmer.TerminalIO(
+                read: { [weak controller] in
+                    controller?.recentOutputLines(maxLines: 40, fullViewport: true)
+                },
+                sendReturn: { [weak controller] in controller?.sendReturn() ?? false })
+        channelPrompt.recordLaunch(
+            controllerID: id,
+            hooks: .init(
+                // Looked up at every sample. `nil` (no board) is an Agent
+                // Terminal tab; a released bridge reads as Off.
+                mode: { [weak self] in
+                    guard let self else { return .off }
+                    return self.location(of: id)?.board.agentControlMode
+                },
+                settingOn: { AntigravityFolderTrustPreference.isOn() },
+                read: io.read, sendReturn: io.sendReturn,
+                // A terminal with no board has no notice surface; the
+                // confirmer still logs the state.
+                notice: { [weak self] message, tone in
+                    self?.location(of: id)?.board.showNotice(message, tone: tone)
+                },
+                kind: .antigravityTrust))
+    }
+
     /// True when a Live message link connects the caller's node to `cardID`.
     func hasLiveRoute(from controllerID: UUID, to cardID: String) -> Bool {
         guard let target = liveTarget(from: controllerID, cardID: cardID) else { return false }

@@ -207,10 +207,22 @@ public nonisolated struct CanvasChannelPromptWatch: Sendable {
     private var deadline: TimeInterval
     private var sentAt: TimeInterval?
     private var finished = false
+    /// The dialog this watch answers. Claude Code's channel dialog by default;
+    /// `AntigravityTrustPrompt.matches` for the `agy` folder-trust dialog.
+    private let matches: @Sendable ([String]) -> Bool
+    /// A dialog the user answers first; while it shows, the window restarts.
+    /// Claude Code's folder trust by default; never for the `agy` watch.
+    private let keepsWaiting: @Sendable ([String]) -> Bool
 
-    public init(startedAt: TimeInterval) {
+    public init(
+        startedAt: TimeInterval,
+        matches: @escaping @Sendable ([String]) -> Bool = CanvasChannelPrompt.matches,
+        keepsWaiting: @escaping @Sendable ([String]) -> Bool = CanvasChannelPrompt.isFolderTrust
+    ) {
         self.startedAt = startedAt
         deadline = startedAt + Self.window
+        self.matches = matches
+        self.keepsWaiting = keepsWaiting
     }
 
     public var isFinished: Bool { finished }
@@ -225,7 +237,7 @@ public nonisolated struct CanvasChannelPromptWatch: Sendable {
     public mutating func advance(now: TimeInterval, lines: [String]?, eligible: Bool) -> Action {
         guard !finished else { return .stop }
         if let sentAt {
-            let visible = lines.map(CanvasChannelPrompt.matches) ?? false
+            let visible = lines.map(matches) ?? false
             if lines != nil, !visible { return finish(.confirmed) }
             if now - sentAt >= Self.confirmGrace {
                 return finish(visible ? .couldNotConfirm : .stop)
@@ -234,12 +246,12 @@ public nonisolated struct CanvasChannelPromptWatch: Sendable {
         }
         guard now < deadline else { return finish(.stop) }
         guard eligible, let lines else { return .wait }
-        if CanvasChannelPrompt.isFolderTrust(lines) {
+        if keepsWaiting(lines) {
             // The user is answering Claude's own dialog; keep waiting for ours.
             deadline = min(startedAt + Self.maxWindow, max(deadline, now + Self.window))
             return .wait
         }
-        guard CanvasChannelPrompt.matches(lines) else { return .wait }
+        guard matches(lines) else { return .wait }
         sentAt = now
         return .sendReturn
     }

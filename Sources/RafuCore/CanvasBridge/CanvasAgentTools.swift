@@ -1112,6 +1112,17 @@ public nonisolated enum CanvasAgentLaunch {
     /// The Antigravity CLI executable. Its first task goes after `-i`.
     public static let antigravityExecutable = "agy"
 
+    /// True when the line Rafu types for this `terminal_create` or
+    /// `terminal_send` call starts `agy`: the agent name `agy` or
+    /// `antigravity`, or a command whose program is `agy`. Typing such a line
+    /// is the launch record for the `agy` folder-trust watch.
+    public static func startsAntigravity(agent: String?, command: [String]?) -> Bool {
+        if let agent, executable(for: agent) == antigravityExecutable { return true }
+        guard let first = command?.first else { return false }
+        let program = first.split(separator: "/").last.map(String.init) ?? first
+        return program == antigravityExecutable
+    }
+
     /// The argument vector that starts the agent with an optional first task.
     /// Control characters in the task become spaces so it stays one line.
     public static func argv(agent: String, prompt: String?) -> [String]? {
