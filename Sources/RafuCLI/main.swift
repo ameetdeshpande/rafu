@@ -62,6 +62,17 @@ if commandArguments.first == "_canvas-agent", commandArguments.count >= 2 {
 }
 if commandArguments.first == "_canvas-mcp", commandArguments.count == 2 {
     let environment = ProcessInfo.processInfo.environment
+    // The Antigravity entry is global, so `agy` starts this server everywhere.
+    // Outside Rafu's own `agy` start in an Ensemble terminal of this app it is
+    // inert: an empty tool list, no socket, and no error.
+    if commandArguments[1] == "agy",
+        !AntigravityToolServerConfiguration.isActive(
+            environment: environment,
+            executablePath: AntigravityToolServerConfiguration.currentExecutablePath())
+    {
+        CanvasBridgeMCPServer.runInert()
+        exit(0)
+    }
     guard let token = environment["RAFU_CANVAS_TOKEN"], let path = environment["RAFU_CANVAS_SOCKET"]
     else { exit(EX_USAGE) }
     let client = LauncherIPCClient(

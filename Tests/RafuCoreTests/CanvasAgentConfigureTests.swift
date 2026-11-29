@@ -44,7 +44,7 @@ struct CanvasAgentConfigureTests {
             CanvasAgentLaunch.argv(agent: "gemini", prompt: nil, model: "x", effort: nil) == nil)
     }
 
-    @Test("terminal_create accepts model and effort only with claude or codex")
+    @Test("terminal_create accepts model and effort only with claude, codex or agy")
     func terminalCreateParsesModelAndEffort() throws {
         let call = try CanvasAgentToolCall.parse(
             tool: "terminal_create",
@@ -251,6 +251,8 @@ struct CanvasAgentConfigureTests {
                     case .shellCommand(let argv):
                         #expect(CanvasAgentShell.refusal(for: argv) == nil)
                         #expect(argv.allSatisfy { !$0.contains(" ") && !$0.contains(";") })
+                    case .resumeFromExitHint(let flags):
+                        #expect(CanvasAgentShell.refusal(for: ["agy"] + flags) == nil)
                     case .waitForAgent, .readback: break
                     }
                 }
@@ -341,5 +343,169 @@ struct CanvasAgentConfigureTests {
         #expect(
             Set(properties.keys) == ["node_id", "model", "effort", "mode", "strategy", "queue"])
         #expect(schema["required"] as? [String] == ["node_id"])
+    }
+
+    // MARK: Antigravity (agy)
+
+    @Test("Antigravity names, allowlists and history mapping")
+    func antigravityAllowlists() {
+        #expect(CanvasAgentConfigureAgent(agent: "agy") == .agy)
+        #expect(CanvasAgentConfigureAgent(agent: "antigravity") == .agy)
+        #expect(CanvasAgentConfigureAgent(agent: "gemini") == nil)
+        let agy = CanvasAgentConfigureAgent.agy
+        #expect(agy.displayName == "Antigravity")
+        #expect(agy.efforts == ["low", "medium", "high", "xhigh", "max"])
+        #expect(agy.modes.isEmpty)
+        #expect(agy.exitLine == "/exit")
+        #expect(agy.historyProvider == .antigravity)
+        #expect(CanvasAgentConfigureAgent(historyProvider: .antigravity) == .agy)
+        #expect(
+            agy.flags(model: "m", effort: "high", resume: true) == [
+                "--model", "m", "--effort", "high",
+            ])
+        #expect(agy.flags(model: "m", effort: nil, resume: false) == ["--model", "m"])
+        #expect(agy.modeFlags("plan").isEmpty)
+    }
+
+    @Test("Antigravity effort runs in place with one line and a readback")
+    func antigravityEffortInPlace() throws {
+        let plan = try CanvasAgentConfigurePlan.make(
+            agent: .agy, request: .init(effort: "high"), strategy: nil, sessionID: nil)
+        #expect(plan.strategy == .inPlace)
+        #expect(!plan.restartsAgent)
+        #expect(plan.steps.count == 2)
+        #expect(plan.steps.first == .agentLine("/effort high"))
+        guard case .readback(let matcher) = plan.steps.last else {
+            Issue.record("The last step is not a readback")
+            return
+        }
+        #expect(matcher.tokens == ["high"])
+        #expect(matcher.ignoredLineMarkers.contains("/effort"))
+        // The CHECKED answer of agy 1.5.20.
+        #expect(matcher.matches(before: [], after: ["> /effort high", "Effort set to high"]))
+        #expect(!matcher.matches(before: [], after: ["> /effort high"]))
+    }
+
+    @Test("Antigravity model resumes with the session id, then waits for the agent")
+    func antigravityModelResumeWithSession() throws {
+        let plan = try CanvasAgentConfigurePlan.make(
+            agent: .agy, request: .init(model: "gemini-4-neon-high", effort: "low"),
+            strategy: nil, sessionID: "8f2e0c1a-1111-4222-8333-444455556666")
+        #expect(plan.strategy == .resume)
+        #expect(plan.restartsAgent)
+        #expect(
+            plan.steps == [
+                .exitAgent("/exit"),
+                .shellCommand([
+                    "agy", "--conversation=8f2e0c1a-1111-4222-8333-444455556666", "--model",
+                    "gemini-4-neon-high", "--effort", "low",
+                ]),
+                .waitForAgent,
+            ])
+    }
+
+    @Test("Antigravity model with no session id reads the exit hint")
+    func antigravityModelResumeFromHint() throws {
+        let plan = try CanvasAgentConfigurePlan.make(
+            agent: .agy, request: .init(model: "gemini-4-neon-high"), strategy: .resume,
+            sessionID: nil)
+        #expect(
+            plan.steps == [
+                .exitAgent("/exit"),
+                .resumeFromExitHint(flags: ["--model", "gemini-4-neon-high"]),
+                .waitForAgent,
+            ])
+        // An unsafe id is still refused, not read from the screen.
+        #expect(throws: CanvasAgentConfigureRefusal.noSession(agent: .agy)) {
+            try CanvasAgentConfigurePlan.make(
+                agent: .agy, request: .init(model: "m"), strategy: nil, sessionID: "bad id")
+        }
+    }
+
+    @Test("Antigravity refuses a model in place and every mode")
+    func antigravityRefusals() {
+        #expect(throws: CanvasAgentConfigureRefusal.unsupportedInPlace(agent: .agy)) {
+            try CanvasAgentConfigurePlan.make(
+                agent: .agy, request: .init(model: "m"), strategy: .inPlace, sessionID: "s")
+        }
+        #expect(
+            CanvasAgentConfigureRefusal.unsupportedInPlace(agent: .agy).message.contains(
+                "/model opens a picker"))
+        #expect(throws: CanvasAgentConfigureRefusal.invalidMode(agent: .agy)) {
+            try CanvasAgentConfigurePlan.make(
+                agent: .agy, request: .init(mode: "plan"), strategy: .resume, sessionID: "s")
+        }
+        #expect(
+            CanvasAgentConfigureRefusal.invalidMode(agent: .agy).message
+                == "Rafu does not change the Antigravity mode. Change it in the terminal with Shift+Tab."
+        )
+        #expect(throws: CanvasAgentConfigureRefusal.invalidEffort(agent: .agy)) {
+            try CanvasAgentConfigurePlan.make(
+                agent: .agy, request: .init(effort: "auto"), strategy: nil, sessionID: nil)
+        }
+    }
+
+    @Test("No Antigravity plan holds a mode, skip-permissions or remote-control flag")
+    func antigravityPlansHoldNoDangerousFlag() {
+        let forbidden = ["--dangerously-skip-permissions", "--mode", "--remote-control"]
+        for strategy in [nil] + CanvasAgentConfigureStrategy.allCases.map(Optional.some) {
+            for session in [nil, "s-1"] {
+                for request in [
+                    CanvasAgentConfigureRequest(model: "m"),
+                    CanvasAgentConfigureRequest(effort: "max"),
+                    CanvasAgentConfigureRequest(model: "m", effort: "high"),
+                ] {
+                    guard
+                        let plan = try? CanvasAgentConfigurePlan.make(
+                            agent: .agy, request: request, strategy: strategy, sessionID: session)
+                    else { continue }
+                    for step in plan.steps {
+                        let words: [String]
+                        switch step {
+                        case .agentLine(let line), .exitAgent(let line): words = [line]
+                        case .shellCommand(let argv): words = argv
+                        case .resumeFromExitHint(let flags): words = flags
+                        case .waitForAgent, .readback: words = []
+                        }
+                        for word in words {
+                            #expect(!forbidden.contains { word == $0 || word.hasPrefix($0 + "=") })
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: Exit hint
+
+    @Test("The exit hint gives the one fresh, safe conversation id")
+    func exitHint() {
+        let id = "8f2e0c1a-1111-4222-8333-444455556666"
+        #expect(
+            CanvasAgentExitHint.conversationID(freshLines: [
+                "Goodbye.", "Resume this conversation with: agy --conversation=\(id)", "$",
+            ]) == id)
+        #expect(CanvasAgentExitHint.conversationID(freshLines: ["agy --conversation=\(id)."]) == id)
+        // The same id twice is one id.
+        #expect(
+            CanvasAgentExitHint.conversationID(freshLines: [
+                "agy --conversation=\(id)", "agy --conversation=\(id)",
+            ]) == id)
+        #expect(
+            CanvasAgentExitHint.conversationID(freshLines: [
+                "agy --conversation=aaa", "agy --conversation=bbb",
+            ]) == nil)
+        #expect(CanvasAgentExitHint.conversationID(freshLines: ["agy --conversation=-rm"]) == nil)
+        #expect(CanvasAgentExitHint.conversationID(freshLines: ["agy --conversation="]) == nil)
+        #expect(CanvasAgentExitHint.conversationID(freshLines: ["Goodbye.", "$"]) == nil)
+        #expect(CanvasAgentExitHint.conversationID(freshLines: []) == nil)
+    }
+
+    @Test("An old exit hint that is not fresh is never used")
+    func exitHintOnlyFromFreshLines() {
+        let old = "agy --conversation=old-id"
+        let fresh = CanvasAgentReadbackMatcher(tokens: [], ignoredLineMarkers: [])
+            .freshLines(before: [old, "$"], after: [old, "$", "> /exit", "$"])
+        #expect(CanvasAgentExitHint.conversationID(freshLines: fresh) == nil)
     }
 }

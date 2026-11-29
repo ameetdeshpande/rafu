@@ -27,14 +27,15 @@ extension CanvasAgentActions {
     static let configureCreatorMessage =
         "Change only agents in terminals you created. Ask the user to change the model in that agent."
     static let configureUnknownAgentMessage =
-        "That terminal runs no claude or codex agent that Rafu knows of."
+        "That terminal runs no claude, codex or agy agent that Rafu knows of."
 
     /// Checks one `agent_configure` call without changing anything: the node,
     /// the creator rule for MCP callers (voice acts for the user, ADR 0035),
     /// the agent, whether it can take the change now, and the plan.
     static func prepareConfigure(
         _ call: CanvasAgentToolCall, caller: CanvasAgentCaller,
-        terminal given: CanvasAgentConfigureTerminal? = nil
+        terminal given: CanvasAgentConfigureTerminal? = nil,
+        models: ConductorDiscoveredModelCache = .shared
     ) -> Result<CanvasAgentConfigurePrepared, CanvasAgentConfigureFailure> {
         func fail(_ code: String, _ message: String) -> Result<
             CanvasAgentConfigurePrepared, CanvasAgentConfigureFailure
@@ -80,6 +81,9 @@ extension CanvasAgentActions {
         } catch {
             return fail(error.code, error.message)
         }
+        if let unknown = unknownAntigravityModel(plan: plan, request: request, models: models) {
+            return fail("invalid_arguments", unknown)
+        }
         var prepared = call
         prepared.strategy = plan.strategy.rawValue
         prepared.agent = agent.rawValue
@@ -91,6 +95,21 @@ extension CanvasAgentActions {
             CanvasAgentConfigurePrepared(
                 call: prepared, card: card, request: request, plan: plan, readiness: readiness,
                 terminal: terminal))
+    }
+
+    /// An unknown `--model` makes `agy` exit, and the conversation is then
+    /// closed with no agent. So, before Rafu quits Antigravity for a model
+    /// change, the slug must be one that `agy models` listed. An empty cache
+    /// (discovery never ran) does not block. Names at most six known slugs.
+    static func unknownAntigravityModel(
+        plan: CanvasAgentConfigurePlan, request: CanvasAgentConfigureRequest,
+        models: ConductorDiscoveredModelCache
+    ) -> String? {
+        guard plan.agent == .agy, let model = request.model else { return nil }
+        let known = models.models(for: .antigravity).map(\.id)
+        guard !known.isEmpty, !known.contains(model) else { return nil }
+        return
+            "Antigravity does not list model \(model), and an unknown model makes it quit. Known models include: \(known.prefix(6).joined(separator: ", "))."
     }
 
     /// The agent CLI in the node: the bridge client, the process in front,

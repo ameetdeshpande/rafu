@@ -18,7 +18,7 @@ nonisolated enum CanvasLinkDisconnectReason: Equatable, Sendable {
         case .sessionEnded: "This session ended. Start the terminal again to reconnect."
         case .conversationChanged: "The conversation changed. Start a new terminal to link it."
         case .connectionLost: "The connection was lost. Start a new terminal to link it."
-        case .agentNotRunning: "Run claude or codex in both terminals to use this link."
+        case .agentNotRunning: "Run claude, codex or agy in both terminals to use this link."
         }
     }
 }

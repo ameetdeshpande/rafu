@@ -40,6 +40,7 @@ nonisolated struct CanvasAgentProvenanceRecord: Equatable, Sendable {
         switch provider {
         case "voice": nil
         case "codex": .codex
+        case "agy": .antigravity
         default: .claudeCode
         }
     }
@@ -53,11 +54,12 @@ nonisolated struct CanvasAgentProvenanceRecord: Equatable, Sendable {
 
 /// The words of an agent-edit notice. Names only.
 nonisolated enum CanvasAgentNoticeText {
-    /// "Claude", "Codex" or "Rafu (voice)", from the caller's provider id.
+    /// "Claude", "Codex", "Antigravity" or "Rafu (voice)", from the caller's provider id.
     static func vendor(provider: String) -> String {
         switch provider {
         case "voice": "Rafu (voice)"
         case "codex": "Codex"
+        case "agy": "Antigravity"
         default: "Claude"
         }
     }

@@ -363,7 +363,7 @@ struct AntigravityResumeTests {
         }
     }
 
-    @Test("Resume with model flags fails closed for Antigravity only")
+    @Test("Resume with model and effort flags for Antigravity; a mode fails closed")
     func resumeWithFlags() {
         let agy = AgentHistorySessionKey(provider: .antigravity, sessionID: "abc-123")
         #expect(
@@ -371,9 +371,12 @@ struct AntigravityResumeTests {
                 == ["agy", "--conversation=abc-123"])
         #expect(
             AgentHistoryResumeCommand.arguments(for: agy, model: "m", effort: nil, mode: nil)
-                == nil)
+                == ["agy", "--conversation=abc-123", "--model", "m"])
         #expect(
             AgentHistoryResumeCommand.arguments(for: agy, model: nil, effort: "high", mode: nil)
+                == ["agy", "--conversation=abc-123", "--effort", "high"])
+        #expect(
+            AgentHistoryResumeCommand.arguments(for: agy, model: nil, effort: nil, mode: "plan")
                 == nil)
         let claude = AgentHistorySessionKey(provider: .claudeCode, sessionID: "abc-123")
         #expect(

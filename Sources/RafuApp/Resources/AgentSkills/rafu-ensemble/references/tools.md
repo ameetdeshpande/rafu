@@ -12,7 +12,7 @@ Off blocks edit and sensitive tools.
 |---|---|---|
 | `list_connections` | read | — |
 | `send_message` | Live link | `destination` (@mention or node ID), `text` (≤ 16 KiB) |
-| `receive_messages` | read | — (Claude Code only; Codex has no inbox: its messages arrive as new turns) |
+| `receive_messages` | read | — (Claude Code and Antigravity only; Antigravity gets one message for each call and must call it to read; Codex has no inbox: its messages arrive as new turns) |
 | `ensemble_describe` | read | — |
 | `note_read` | read | `node_id`, `offset`?, `length`? (≤ 4000 scalars) |
 | `note_write` | edit | `node_id`, `text` (≤ 16 KiB), `mode` (append, prepend, replace, insert_after_heading), `heading`? |
@@ -20,8 +20,8 @@ Off blocks edit and sensitive tools.
 | `node_create` | edit | `kind` (note, terminal, file, image, web, mermaid, shape, text, service_icon, frame) and per kind: `text`, `path`, `url`, `shape`, `pack_id`+`icon_id`+`label`, `member_ids`; `title`?, `width`?, `height`?, `near`?, `x`?, `y`? |
 | `node_update` | edit | `node_id`, `title`?, `x`?, `y`?, `width`? (96–2000), `height`? (64–2000) |
 | `node_remove` | sensitive | `node_id` (not your own node) |
-| `terminal_create` | edit; sensitive with `agent` or `command` | `title`?, `cwd`? (workspace-relative folder), `agent`?, `command`? (argument array, ≤ 32 items, ≤ 1,024 bytes each), `prompt`? (claude, codex or agy, ≤ 1,024 bytes; only claude and codex join message links), `model`? and `effort`? (claude or codex only), `access`? (codex only: `default` or `full`), `link`? (true adds a message link, returns `edge_id` and `mention`), `near`?, `x`?, `y`? |
-| `agent_configure` | sensitive; a resume always asks | `node_id` (a terminal you created), and `model`?, `effort`?, `mode`?; `strategy`? (`in_place` for Claude Code, `resume`), `queue`? |
+| `terminal_create` | edit; sensitive with `agent` or `command` | `title`?, `cwd`? (workspace-relative folder), `agent`?, `command`? (argument array, ≤ 32 items, ≤ 1,024 bytes each), `prompt`? (claude, codex or agy, ≤ 1,024 bytes; claude, codex and agy join message links; agy only after the user connects Antigravity Tools in Settings), `model`? and `effort`? (claude, codex or agy), `access`? (codex only: `default` or `full`), `link`? (true adds a message link, returns `edge_id` and `mention`), `near`?, `x`?, `y`? |
+| `agent_configure` | sensitive; a resume always asks | `node_id` (a terminal you created), and `model`?, `effort`?, `mode`?; `strategy`? (`in_place` for Claude Code and for an agy effort, `resume`), `queue`? |
 | `terminal_start` | sensitive | `node_id` |
 | `terminal_send` | Live link, else sensitive | `node_id`, and `text` (≤ 4 KiB) or `command` (argument array) |
 | `edge_create` | edit | `from`, `to`, `kind` (relationship, message), `label`? |
@@ -101,7 +101,7 @@ work, send the result to the sender, unless the message says not to reply.
 
 ## Changing a running agent
 
-`agent_configure` changes the model, effort or mode of a claude or codex
+`agent_configure` changes the model, effort or mode of a claude, codex or agy
 agent in a terminal you created, also in the middle of its conversation.
 
 - **Claude Code, in place (default):** Rafu types `/model <model>` and
@@ -110,6 +110,11 @@ agent in a terminal you created, also in the middle of its conversation.
 - **Codex, resume (default):** Codex quits and resumes the same conversation
   with `-c` config. Efforts: low, medium, high. Modes: read_only,
   workspace_write, full (see Full access below).
+- **Antigravity (`agy`):** an effort change runs in place (Rafu types
+  `/effort <effort>`). A model change uses `strategy: resume`: Antigravity
+  quits with `/exit` and resumes the same conversation in the same folder with
+  `--model`. Efforts: low, medium, high, xhigh, max. No modes: Rafu does not
+  change the Antigravity mode.
 - **Busy:** while the agent is mid-turn, or waits on an approval or a
   question, the call fails with `agent_busy`. Pass `queue: true` to run it
   when the turn ends (needs agent hooks; one change per node; 15 minutes).
@@ -119,7 +124,7 @@ agent in a terminal you created, also in the middle of its conversation.
   not retry.
 - To start an agent with a model, use `terminal_create` with `model` and
   `effort` (claude `--model`/`--effort`; codex `-m` and
-  `model_reasoning_effort`).
+  `model_reasoning_effort`; agy `--model`/`--effort`).
 
 ## Full access (Codex only)
 

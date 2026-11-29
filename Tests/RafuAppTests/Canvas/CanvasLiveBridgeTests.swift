@@ -541,7 +541,7 @@ struct CanvasLiveBridgeTests {
         #expect(await fixture.bridge.handle(bind).error == nil)
         #expect(
             fixture.bridge.status(for: fixture.controllers[0].id)
-                == "Run claude or codex to connect")
+                == "Run claude, codex or agy to connect")
         #expect(
             await fixture.bridge.handle(
                 fixture.request(0, "list", client: supervisorClient, provider: "codex")
@@ -1043,7 +1043,7 @@ struct CanvasLiveBridgeTests {
         #expect(await fixture.bridge.handle(fixture.release(route: first)).error == nil)
         #expect(
             fixture.bridge.status(for: fixture.controllers[0].id)
-                == "Run claude or codex to connect")
+                == "Run claude, codex or agy to connect")
 
         let secondThread = UUID().uuidString
         #expect(
@@ -1716,5 +1716,109 @@ struct CanvasHeldMessageTests {
         #expect(await fixture.bridge.handle(fixture.request(1, "register")).error == nil)
         await quiet()
         #expect(await fixture.bridge.handle(fixture.request(1, "receive")).messages.isEmpty)
+    }
+}
+
+/// Antigravity (`agy`) is a tools-only peer: its messages wait in the inbox
+/// until it calls `receive_messages`; its heartbeat never takes one.
+@Suite("Canvas messages to an Antigravity peer")
+@MainActor
+struct CanvasAntigravityPeerTests {
+    private func registerAntigravity(_ fixture: CanvasLiveBridgeFixture) async {
+        #expect(await fixture.bridge.handle(fixture.request(0, "register")).error == nil)
+        #expect(
+            await fixture.bridge.handle(fixture.request(1, "register", provider: "agy")).error
+                == nil)
+        fixture.bridge.enable(fixture.edge, in: fixture.board)
+    }
+
+    @Test("An agy peer registers, takes a message only with receive, never with heartbeat")
+    func inboxAndHeartbeat() async throws {
+        let fixture = try CanvasLiveBridgeFixture()
+        await registerAntigravity(fixture)
+        #expect(fixture.bridge.status(for: fixture.controllers[1].id) == "Antigravity connected")
+        let sent = await fixture.bridge.handle(
+            fixture.request(0, "send", destination: 1, text: "work"))
+        #expect(sent.toolResult?.delivered == true)
+        #expect(sent.toolResult?.message?.contains("receive_messages") == true)
+        #expect(sent.toolResult?.message?.contains("terminal_send") == true)
+        #expect(sent.toolResult?.message?.contains("Codex") == false)
+
+        let beat = await fixture.bridge.handle(fixture.request(1, "heartbeat", provider: "agy"))
+        #expect(beat.error == nil)
+        #expect(beat.messages.isEmpty)
+        let received = await fixture.bridge.handle(fixture.request(1, "receive", provider: "agy"))
+        #expect(received.messages.map(\.text) == ["work"])
+        #expect(received.messages.first?.sourceMention == "@terminal-0")
+        #expect(
+            await fixture.bridge.handle(fixture.request(1, "receive", provider: "agy")).messages
+                .isEmpty)
+        // The peer list names the provider.
+        let list = await fixture.bridge.handle(fixture.request(0, "list"))
+        #expect(
+            list.peers.first { $0.id == fixture.cards[1].id.rawValue.uuidString }?.provider
+                == "agy")
+    }
+
+    @Test("Sixteen messages fill an agy inbox")
+    func inboxBound() async throws {
+        let fixture = try CanvasLiveBridgeFixture()
+        await registerAntigravity(fixture)
+        for index in 0..<16 {
+            let sent = await fixture.bridge.handle(
+                fixture.request(0, "send", destination: 1, text: "m\(index)"))
+            #expect(sent.error == nil)
+        }
+        let full = await fixture.bridge.handle(
+            fixture.request(0, "send", destination: 1, text: "one more"))
+        #expect(full.error == "The destination inbox is full.")
+    }
+
+    @Test("The agy heartbeat keeps the route live past the freshness window")
+    func heartbeatKeepsTheRouteLive() async throws {
+        let fixture = try CanvasLiveBridgeFixture()
+        await registerAntigravity(fixture)
+        for _ in 0..<3 {
+            fixture.clock.date.addTimeInterval(10)
+            _ = await fixture.bridge.handle(fixture.request(0, "heartbeat"))
+            #expect(
+                await fixture.bridge.handle(fixture.request(1, "heartbeat", provider: "agy")).error
+                    == nil)
+        }
+        #expect(fixture.bridge.status(for: fixture.controllers[1].id) == "Antigravity connected")
+        fixture.clock.date.addTimeInterval(16)
+        #expect(
+            fixture.bridge.status(for: fixture.controllers[1].id)
+                == "Run claude, codex or agy to connect")
+    }
+
+    @Test("A message held while agy starts is sent when it registers")
+    func heldUntilAntigravityConnects() async throws {
+        let fixture = try CanvasLiveBridgeFixture()
+        fixture.hints.cards = [fixture.cards[1].id]
+        #expect(await fixture.bridge.handle(fixture.request(0, "register")).error == nil)
+        fixture.bridge.enable(fixture.edge, in: fixture.board)
+        let held = await fixture.bridge.handle(
+            fixture.request(0, "send", destination: 1, text: "first"))
+        #expect(held.toolResult?.delivered == false)
+        #expect(
+            await fixture.bridge.handle(fixture.request(1, "register", provider: "agy")).error
+                == nil)
+        _ = await waitUntil {
+            fixture.bridge.heldMessageCount(for: fixture.controllers[1].id) == 0
+        }
+        let received = await fixture.bridge.handle(fixture.request(1, "receive", provider: "agy"))
+        #expect(received.messages.map(\.text) == ["first"])
+    }
+
+    @Test("An agy client cannot change its provider")
+    func providerChangeRefused() async throws {
+        let fixture = try CanvasLiveBridgeFixture()
+        await registerAntigravity(fixture)
+        let changed = await fixture.bridge.handle(
+            fixture.request(1, "register", provider: "claude"))
+        #expect(changed.error == "The session provider cannot change.")
+        let other = await fixture.bridge.handle(fixture.request(1, "register", provider: "gemini"))
+        #expect(other.error != nil)
     }
 }

@@ -16,7 +16,7 @@ nonisolated struct CanvasTerminalBootstrap: Sendable {
     /// True only for `environmentOnly`: the wrapper directory is prepended
     /// to `PATH` in the environment alone, so a shell startup file that
     /// rewrites `PATH` afterward can still move the agent CLI wrappers
-    /// behind the user's own `claude`/`codex`, if any.
+    /// behind the user's own `claude`/`codex`/`agy`, if any.
     let pathMayBeReordered: Bool
 
     enum BootstrapError: Error, Equatable {
@@ -26,7 +26,7 @@ nonisolated struct CanvasTerminalBootstrap: Sendable {
 
     /// One shell's bridge mechanism: a startup hook this type can use to
     /// install the wrapper directory ahead of the user's own `claude`/
-    /// `codex`, if any, on `PATH`. `environmentOnly` is the catch-all for
+    /// `codex`/`agy`, if any, on `PATH`. `environmentOnly` is the catch-all for
     /// every other shell (elvish, an unknown basename): `PATH` is still
     /// prepended in the environment, but nothing guarantees it survives a
     /// startup file that rewrites `PATH` afterward.
@@ -97,7 +97,7 @@ nonisolated struct CanvasTerminalBootstrap: Sendable {
             attributes: [.posixPermissions: 0o700]
         )
         do {
-            for provider in ["claude", "codex"] {
+            for provider in CanvasBridgeLaunch.wrapperProviders {
                 try write(
                     CanvasBridgeLaunch.wrapperScript(provider: provider), name: provider,
                     directory: directory, permissions: 0o700)

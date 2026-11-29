@@ -130,7 +130,7 @@ struct CanvasTerminalBootstrapTests {
         #expect(environment["RAFU_CANVAS_WRAPPER_DIR"] == launch.directory.path)
         #expect(environment["ZDOTDIR"] == nil)
         #expect(environment["RAFU_CANVAS_USER_ZDOTDIR"] == nil)
-        for provider in ["claude", "codex"] {
+        for provider in ["claude", "codex", "agy"] {
             let url = launch.directory.appendingPathComponent(provider)
             #expect(FileManager.default.isExecutableFile(atPath: url.path))
             let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
@@ -179,7 +179,7 @@ struct CanvasTerminalBootstrapTests {
         defer { try? FileManager.default.removeItem(at: launch.directory) }
         #expect(
             launch.directory.lastPathComponent.hasPrefix(CanvasBridgeLaunch.wrapperDirectoryPrefix))
-        for provider in ["claude", "codex"] {
+        for provider in ["claude", "codex", "agy"] {
             let url = launch.directory.appendingPathComponent(provider)
             let text = try String(contentsOf: url, encoding: .utf8)
             #expect(text == CanvasBridgeLaunch.wrapperScript(provider: provider) + "\n")
@@ -237,7 +237,7 @@ struct CanvasTerminalBootstrapTests {
         let environment = Self.dictionary(launch.environment)
         #expect(environment["PATH"] == "\(launch.directory.path):/usr/bin:/bin")
         let entries = try FileManager.default.contentsOfDirectory(atPath: launch.directory.path)
-        #expect(Set(entries) == ["claude", "codex"])
+        #expect(Set(entries) == ["claude", "codex", "agy"])
     }
 
     @Test(
