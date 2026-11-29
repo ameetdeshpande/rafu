@@ -157,6 +157,11 @@ final class MeetingsSessionModel {
     /// The lists write it after each read; titles only, never text.
     var meetingTitles: [MeetingID: String] = [:]
 
+    /// A question that Voice put for a meeting, until that meeting's view
+    /// takes it into its Ask box. Memory only, never stored. It never sends
+    /// itself: the user presses Ask. A deleted meeting loses its draft.
+    private(set) var askDrafts: [MeetingID: String] = [:]
+
     /// True after the pipeline package installed its handlers.
     var isDriverInstalled = false
     @ObservationIgnored var handlers = MeetingsSessionHandlers()
@@ -188,7 +193,19 @@ final class MeetingsSessionModel {
     func remakeText(_ meeting: MeetingID, with engine: MeetingTextEngineID) {
         handlers.remakeText(meeting, engine)
     }
-    func deleteMeeting(_ meeting: MeetingID) { handlers.deleteMeeting(meeting) }
+    func deleteMeeting(_ meeting: MeetingID) {
+        askDrafts[meeting] = nil
+        handlers.deleteMeeting(meeting)
+    }
+
+    /// Voice puts a question for `meeting`. The view of that meeting takes it
+    /// into its Ask box with `takeAskDraft`.
+    func setAskDraft(_ text: String, for meeting: MeetingID) { askDrafts[meeting] = text }
+
+    /// Gives the waiting question of `meeting` once, and forgets it.
+    func takeAskDraft(_ meeting: MeetingID) -> String? {
+        askDrafts.removeValue(forKey: meeting)
+    }
     func noteLibraryChanged() { libraryRevision += 1 }
 
     // MARK: Hidden agent runs and the summary (owned by the meeting agent package)

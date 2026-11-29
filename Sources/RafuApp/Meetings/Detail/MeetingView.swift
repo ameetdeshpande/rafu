@@ -137,6 +137,11 @@ private struct MeetingViewContent: View {
             if session.summaryStates[meeting] == nil { session.refreshSummaryState(meeting) }
         }
         .task(id: session.summaryStates[meeting]) { await model.loadSummaryNotes() }
+        // A question from Voice: taken once, when the view appears or the
+        // session gets a new one for this meeting.
+        .task(id: session.askDrafts[meeting]) {
+            model.adoptVoiceDraft(session.takeAskDraft(meeting))
+        }
         .task(id: shareResult) {
             guard shareResult != nil else { return }
             try? await Task.sleep(for: MeetingDetailPresentation.shareResultSeconds)

@@ -7,6 +7,8 @@ public enum MeetingPreferenceKeys {
     public static let microphone = "meetings.microphone"
     public static let audioRetention = "meetings.audioRetention"
     public static let agentAccess = "meetings.agentAccess"
+    /// Settings ▸ Meetings ▸ "Allow Voice to read your meetings".
+    public static let voiceAccess = "meetings.voiceAccess"
     /// True after the first-use download sheet was shown one time.
     public static let firstUseSheetShown = "meetings.firstUseSheetShown"
 }
@@ -89,6 +91,17 @@ public enum MeetingAgentAccess: String, Codable, Sendable, CaseIterable {
     public static let defaultValue: MeetingAgentAccess = .off
 }
 
+/// Settings ▸ Meetings ▸ "Allow Voice to read your meetings". Off by default.
+/// A switch of its own: it never turns on `MeetingAgentAccess`, and that one
+/// never turns this on. With it on, meeting titles and transcript text go to
+/// the voice service when the user asks voice about a meeting.
+public enum MeetingVoiceAccess: String, Codable, Sendable, CaseIterable {
+    case off
+    case on
+
+    public static let defaultValue: MeetingVoiceAccess = .off
+}
+
 /// Reads the Meetings settings. Tests inject values; the app reads
 /// `UserDefaults`.
 public protocol MeetingPreferencesReading: Sendable {
@@ -96,6 +109,12 @@ public protocol MeetingPreferencesReading: Sendable {
     func microphoneChoice() -> MeetingMicrophoneChoice
     func audioRetention() -> MeetingAudioRetention
     func agentAccess() -> MeetingAgentAccess
+    func voiceAccess() -> MeetingVoiceAccess
+}
+
+extension MeetingPreferencesReading {
+    /// A reader that does not know the voice switch says off.
+    public func voiceAccess() -> MeetingVoiceAccess { .off }
 }
 
 /// Reads the Meetings settings from a `UserDefaults` suite. An unknown or
@@ -136,5 +155,10 @@ public struct UserDefaultsMeetingPreferences: MeetingPreferencesReading {
     public func agentAccess() -> MeetingAgentAccess {
         defaults.string(forKey: MeetingPreferenceKeys.agentAccess)
             .flatMap(MeetingAgentAccess.init(rawValue:)) ?? .defaultValue
+    }
+
+    public func voiceAccess() -> MeetingVoiceAccess {
+        defaults.string(forKey: MeetingPreferenceKeys.voiceAccess)
+            .flatMap(MeetingVoiceAccess.init(rawValue:)) ?? .defaultValue
     }
 }
