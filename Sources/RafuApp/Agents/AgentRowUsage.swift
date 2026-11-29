@@ -27,6 +27,90 @@ nonisolated enum AgentRowUsage {
         return providerSnapshots.first { $0.providerID == provider && $0.accountID == nil }
     }
 
+    /// The account a row shows rings for.
+    enum Account: Equatable, Sendable {
+        /// Claude Code or Codex: a profile (`profileID`), or the default account.
+        case agent(AgentProfileKind, profileID: UUID?)
+        /// The opt-in Antigravity usage card.
+        case antigravity
+    }
+
+    /// The account of an agent row (the default account of Claude Code or
+    /// Codex, or Antigravity), or `nil` for an agent with no usage rings.
+    static func account(for cli: ConductorCLIID) -> Account? {
+        switch cli {
+        case .claudeCode: .agent(.claude, profileID: nil)
+        case .codex: .agent(.codex, profileID: nil)
+        case .antigravity: .antigravity
+        case .openCode, .cline, .kimi, .geminiCLI, .cursor: nil
+        }
+    }
+
+    /// The rings show on an agent row, or on the Default child instead: a
+    /// Claude Code or Codex row shows them only while it is collapsed (open,
+    /// its Default child shows the same account). Antigravity has no
+    /// children for an account, so its row always shows them.
+    static func agentRowShowsRings(account: Account?, isExpanded: Bool) -> Bool {
+        guard let account else { return false }
+        switch account {
+        case .agent: return !isExpanded
+        case .antigravity: return true
+        }
+    }
+
+    /// The snapshot of an account from the last usage read, or `nil`. A
+    /// provider that the user has not turned on has no snapshot.
+    static func snapshot(
+        account: Account, providerSnapshots: [UsageSnapshot], accountSnapshots: [UsageSnapshot]
+    ) -> UsageSnapshot? {
+        switch account {
+        case .agent(let kind, let profileID):
+            snapshot(
+                kind: kind, profileID: profileID, providerSnapshots: providerSnapshots,
+                accountSnapshots: accountSnapshots)
+        case .antigravity:
+            providerSnapshots.first { $0.providerID == .antigravity && $0.accountID == nil }
+        }
+    }
+
+    /// The Antigravity usage card's rings. The `agy -p /usage` report has one
+    /// 5-hour and one weekly window for each model group, labelled
+    /// "<group> 5h" and "<group> 7d", already as the USED part (the parser
+    /// turns the report's "remaining" into used). Only when the report has
+    /// exactly one group is there a clear pair; with several groups the card
+    /// itself has no headline (it lists every window in order), so no ring
+    /// shows rather than a guess. The desktop-app read has no 5-hour or weekly
+    /// windows (one window for each model group), so it shows no ring.
+    static func antigravityValue(snapshot: UsageSnapshot?) -> TerminalTitleUsageRingsValue? {
+        guard let snapshot else { return nil }
+        var groups: [String: (fiveHour: Double?, weekly: Double?)] = [:]
+        for window in snapshot.windows {
+            guard let percent = UsageWindowPresentation.usedPercent(window) else { continue }
+            if window.label.hasSuffix(" 5h"), window.windowMinutes == 300 {
+                groups[String(window.label.dropLast(3)), default: (nil, nil)].fiveHour = percent
+            } else if window.label.hasSuffix(" 7d"), window.windowMinutes == 10_080 {
+                groups[String(window.label.dropLast(3)), default: (nil, nil)].weekly = percent
+            }
+        }
+        guard groups.count == 1, let only = groups.values.first else { return nil }
+        let value = TerminalTitleUsageRingsValue(
+            fiveHourUsedPercent: only.fiveHour, weeklyUsedPercent: only.weekly)
+        return value.hasAccountRings ? value : nil
+    }
+
+    /// The ring numbers for an account.
+    static func value(
+        account: Account, providerSnapshots: [UsageSnapshot], accountSnapshots: [UsageSnapshot]
+    ) -> TerminalTitleUsageRingsValue? {
+        let found = snapshot(
+            account: account, providerSnapshots: providerSnapshots,
+            accountSnapshots: accountSnapshots)
+        switch account {
+        case .agent: return value(snapshot: found)
+        case .antigravity: return antigravityValue(snapshot: found)
+        }
+    }
+
     /// The ring numbers, or `nil` when the snapshot has no 5-hour or weekly
     /// percent. The terminal share is never set: it needs a terminal.
     static func value(snapshot: UsageSnapshot?) -> TerminalTitleUsageRingsValue? {
@@ -47,9 +131,8 @@ nonisolated enum AgentRowUsage {
 /// numbers to a row. Only this view's body reads the usage arrays, so a new
 /// read redraws the row and not the whole pane.
 struct AgentRowUsageReader<Content: View>: View {
-    let kind: AgentProfileKind?
-    /// `nil` for the default account.
-    var profileID: UUID?
+    /// `nil`: no ring for this row.
+    let account: AgentRowUsage.Account?
     @ViewBuilder let content: (TerminalTitleUsageRingsValue?) -> Content
 
     var body: some View {
@@ -57,13 +140,11 @@ struct AgentRowUsageReader<Content: View>: View {
     }
 
     private var value: TerminalTitleUsageRingsValue? {
-        guard let kind else { return nil }
+        guard let account else { return nil }
         let companion = NotchCompanionModel.shared
         return AgentRowUsage.value(
-            snapshot: AgentRowUsage.snapshot(
-                kind: kind, profileID: profileID,
-                providerSnapshots: companion.usageSnapshots,
-                accountSnapshots: companion.usageAccountSnapshots))
+            account: account, providerSnapshots: companion.usageSnapshots,
+            accountSnapshots: companion.usageAccountSnapshots)
     }
 }
 
