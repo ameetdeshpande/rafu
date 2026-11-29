@@ -76,26 +76,57 @@ nonisolated enum AgentRowUsage {
     /// The Antigravity usage card's rings. The `agy -p /usage` report has one
     /// 5-hour and one weekly window for each model group, labelled
     /// "<group> 5h" and "<group> 7d", already as the USED part (the parser
-    /// turns the report's "remaining" into used). Only when the report has
-    /// exactly one group is there a clear pair; with several groups the card
-    /// itself has no headline (it lists every window in order), so no ring
-    /// shows rather than a guess. The desktop-app read has no 5-hour or weekly
-    /// windows (one window for each model group), so it shows no ring.
+    /// turns the report's "remaining" into used). The row shows the MOST USED
+    /// group: the one with the highest used percent in either window. A tie
+    /// goes to the higher 5-hour percent, then to the group listed first. The
+    /// value names the group (`accountName`), so the tooltip and the spoken
+    /// value say which group the rings are of. The desktop-app read has no
+    /// 5-hour or weekly windows (one window for each model group), so it
+    /// shows no ring.
     static func antigravityValue(snapshot: UsageSnapshot?) -> TerminalTitleUsageRingsValue? {
         guard let snapshot else { return nil }
-        var groups: [String: (fiveHour: Double?, weekly: Double?)] = [:]
+        // Groups in the order of first sight.
+        var groups: [AntigravityGroup] = []
+        func index(of name: String) -> Int {
+            if let found = groups.firstIndex(where: { $0.name == name }) { return found }
+            groups.append(AntigravityGroup(name: name))
+            return groups.count - 1
+        }
         for window in snapshot.windows {
             guard let percent = UsageWindowPresentation.usedPercent(window) else { continue }
             if window.label.hasSuffix(" 5h"), window.windowMinutes == 300 {
-                groups[String(window.label.dropLast(3)), default: (nil, nil)].fiveHour = percent
+                groups[index(of: String(window.label.dropLast(3)))].fiveHour = percent
             } else if window.label.hasSuffix(" 7d"), window.windowMinutes == 10_080 {
-                groups[String(window.label.dropLast(3)), default: (nil, nil)].weekly = percent
+                groups[index(of: String(window.label.dropLast(3)))].weekly = percent
             }
         }
-        guard groups.count == 1, let only = groups.values.first else { return nil }
+        var best: AntigravityGroup?
+        for group in groups {
+            guard let current = best else {
+                best = group
+                continue
+            }
+            if group.peak > current.peak
+                || (group.peak == current.peak
+                    && (group.fiveHour ?? -1) > (current.fiveHour ?? -1))
+            {
+                best = group
+            }
+        }
+        guard let best else { return nil }
         let value = TerminalTitleUsageRingsValue(
-            fiveHourUsedPercent: only.fiveHour, weeklyUsedPercent: only.weekly)
+            accountName: best.name, fiveHourUsedPercent: best.fiveHour,
+            weeklyUsedPercent: best.weekly)
         return value.hasAccountRings ? value : nil
+    }
+
+    private struct AntigravityGroup {
+        let name: String
+        var fiveHour: Double?
+        var weekly: Double?
+
+        /// The highest used percent of the two windows; `-1` when none.
+        var peak: Double { max(fiveHour ?? -1, weekly ?? -1) }
     }
 
     /// The ring numbers for an account.
@@ -120,10 +151,16 @@ nonisolated enum AgentRowUsage {
 
     /// "5-hour limit 42 percent used. Weekly limit 18 percent used." The
     /// row's accessibility value and the ring's tooltip. The row's own label
-    /// names the account, so the text has no name. At 80 percent or more it
-    /// ends with "Warning." (the shape and the words carry it, not colour).
+    /// names the account, so the text has no name. A value with a name (the
+    /// Antigravity model group) starts with it: "Gemini: 5-hour limit …". At
+    /// 80 percent or more it ends with "Warning." (the words carry it, not
+    /// colour).
     static func spokenValue(_ value: TerminalTitleUsageRingsValue) -> String {
-        TerminalTitleRingsLayout.accessibilityValue(for: value)
+        var unnamed = value
+        unnamed.accountName = nil
+        let text = TerminalTitleRingsLayout.accessibilityValue(for: unnamed)
+        guard let name = value.accountName, !name.isEmpty else { return text }
+        return "\(name): \(text)"
     }
 }
 
