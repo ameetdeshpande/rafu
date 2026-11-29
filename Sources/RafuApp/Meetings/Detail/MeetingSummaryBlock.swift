@@ -94,7 +94,7 @@ private struct MeetingSummaryWritingCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: RafuMetrics.space3) {
             HStack(spacing: RafuMetrics.space2) {
-                ProgressView().controlSize(.small)
+                MeetingWorkingDots()
                 Text(MeetingDetailPresentation.summaryWritingText(cli: cli))
                     .font(.system(size: 13))
                     .foregroundStyle(theme.palette.textSecondary)
@@ -145,15 +145,20 @@ private struct MeetingSummaryNotesCard: View {
                         in: notes.summaryMarkdown, verified: verified, refs: model.turnRefs,
                         names: model.names)
                     if !chips.isEmpty {
-                        MeetingCitationChips(chips: chips, isActive: true, onCite: cite)
+                        MeetingCitationChips(
+                            chips: chips, isActive: true, model: model, onCite: cite)
                     }
                 }
             }
             if !notes.decisions.isEmpty {
-                section("DECISIONS") { items(notes.decisions, verified: verified) }
+                section("DECISIONS") {
+                    items(notes.decisions, kind: .decision, verified: verified)
+                }
             }
             if !notes.actionItems.isEmpty {
-                section("ACTION ITEMS") { items(notes.actionItems, verified: verified) }
+                section("ACTION ITEMS") {
+                    items(notes.actionItems, kind: .action, verified: verified)
+                }
             }
             HStack(spacing: RafuMetrics.space2) {
                 Text(MeetingDetailPresentation.agentMeta(cli: notes.cli, date: notes.date))
@@ -179,20 +184,26 @@ private struct MeetingSummaryNotesCard: View {
         -> some View
     {
         VStack(alignment: .leading, spacing: RafuMetrics.space2) {
-            Text(title)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(theme.palette.textMuted)
-                .accessibilityAddTraits(.isHeader)
+            MeetingSectionLabel(title: title)
             content()
         }
     }
 
-    private func items(_ items: [MeetingSummaryItem], verified: Set<MeetingTurnID>) -> some View {
-        VStack(alignment: .leading, spacing: RafuMetrics.space2) {
+    /// The rows of one list. Each row starts with the mark of its kind (a
+    /// diamond for a decision, a circle for an action item): the same mark
+    /// that the conversation map shows at the time of the cited line.
+    private func items(
+        _ items: [MeetingSummaryItem], kind: MeetingMoment.Kind, verified: Set<MeetingTurnID>
+    ) -> some View {
+        VStack(alignment: .leading, spacing: RafuMetrics.space3) {
             ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                 HStack(alignment: .firstTextBaseline, spacing: RafuMetrics.space2) {
-                    Text("•")
-                        .foregroundStyle(theme.palette.textMuted)
+                    Image(systemName: kind.symbol)
+                        .font(.system(size: kind == .decision ? 8 : 7))
+                        .foregroundStyle(
+                            kind == .decision ? theme.palette.accent : theme.palette.textSecondary
+                        )
+                        .frame(width: 12)
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: RafuMetrics.space1) {
                         MeetingAnswerMarkdown(
@@ -200,7 +211,8 @@ private struct MeetingSummaryNotesCard: View {
                         let chips = MeetingDetailPresentation.chips(
                             for: item.citations, refs: model.turnRefs, names: model.names)
                         if !chips.isEmpty {
-                            MeetingCitationChips(chips: chips, isActive: true, onCite: cite)
+                            MeetingCitationChips(
+                                chips: chips, isActive: true, model: model, onCite: cite)
                         }
                     }
                 }

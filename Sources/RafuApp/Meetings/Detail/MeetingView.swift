@@ -2,9 +2,9 @@ import RafuCore
 import SwiftUI
 
 /// The view of one ready meeting, the same in the Meetings window and in a
-/// workspace tab: the header (title, one meta line, Share and More), then
-/// the Notes column and the Ask column side by side at 860 pt or more, or a
-/// Notes | Ask picker below that. The window and the tab show the live,
+/// workspace tab: the header (title, one meta line, Share and More, and the
+/// conversation map), then the Notes column and the Ask column side by side
+/// at 860 pt or more, or a Notes | Ask picker below that. The window and the tab show the live,
 /// processing and failed states with the status views of this package.
 struct MeetingView: View {
     let feature: MeetingsFeature
@@ -112,7 +112,8 @@ private struct MeetingViewContent: View {
                 canDelete: commands.canDelete(meeting),
                 shareResult: shareResult,
                 onShareResult: { shareResult = $0 },
-                onPopup: { popup = $0 })
+                onPopup: { popup = $0 },
+                onJump: openCitation)
             Divider()
             if model.summary == nil {
                 emptyState
@@ -129,7 +130,10 @@ private struct MeetingViewContent: View {
         } action: {
             layout = $0
         }
-        .background { searchShortcut }
+        .background {
+            searchShortcut
+            askShortcut
+        }
         .task(id: session.libraryRevision) { await model.reload() }
         .task { await model.refreshEngines() }
         .task { await model.refreshAgents() }
@@ -217,6 +221,20 @@ private struct MeetingViewContent: View {
         .accessibilityHidden(true)
     }
 
+    /// Command-L: shows Ask (in a narrow layout) and puts the cursor in the
+    /// question field.
+    private var askShortcut: some View {
+        Button("Ask About This Meeting") {
+            pane = .ask
+            model.requestAskFocus()
+        }
+        .keyboardShortcut("l", modifiers: .command)
+        .disabled(model.summary == nil)
+        .opacity(0)
+        .frame(width: 0, height: 0)
+        .accessibilityHidden(true)
+    }
+
     /// A citation shows Notes (in a narrow layout), loads the page,
     /// scrolls the transcript and marks the line for two seconds.
     private func openCitation(_ turn: MeetingTurnID) {
@@ -276,7 +294,7 @@ private struct MeetingViewContent: View {
 }
 
 /// The header: the title (selectable, two lines at most), one meta line,
-/// the Share menu and the More menu.
+/// the Share menu and the More menu, and under them the conversation map.
 struct MeetingHeaderView: View {
     let feature: MeetingsFeature
     let model: MeetingDetailModel
@@ -286,41 +304,53 @@ struct MeetingHeaderView: View {
     let shareResult: String?
     let onShareResult: (String) -> Void
     fileprivate let onPopup: (MeetingViewPopup) -> Void
+    /// A click on the conversation map or on one of its moments.
+    let onJump: (MeetingTurnID) -> Void
 
     @Environment(\.rafuTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        HStack(alignment: .top, spacing: RafuMetrics.space3) {
-            VStack(alignment: .leading, spacing: RafuMetrics.space1) {
-                Text(title)
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(theme.palette.textPrimary)
-                    .lineLimit(2)
-                    .textSelection(.enabled)
-                    .accessibilityAddTraits(.isHeader)
-                if let meta {
-                    HStack(spacing: RafuMetrics.space2) {
-                        Text(meta)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                        if let shareResult {
-                            Text("· \(shareResult)")
-                                .foregroundStyle(theme.palette.textSecondary)
+        VStack(alignment: .leading, spacing: RafuMetrics.space3) {
+            HStack(alignment: .top, spacing: RafuMetrics.space3) {
+                VStack(alignment: .leading, spacing: RafuMetrics.space1) {
+                    Text(title)
+                        .font(.system(size: 22, weight: .semibold))
+                        .foregroundStyle(theme.palette.textPrimary)
+                        .lineLimit(2)
+                        .textSelection(.enabled)
+                        .accessibilityAddTraits(.isHeader)
+                    if let meta {
+                        HStack(spacing: RafuMetrics.space2) {
+                            Text(meta)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                            if let shareResult {
+                                Text("· \(shareResult)")
+                                    .foregroundStyle(theme.palette.textSecondary)
+                            }
                         }
+                        .font(.system(size: 12).monospacedDigit())
+                        .foregroundStyle(theme.palette.textMuted)
                     }
-                    .font(.system(size: 11).monospacedDigit())
-                    .foregroundStyle(theme.palette.textMuted)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if model.summary != nil {
+                    MeetingShareMenu(
+                        feature: feature, meeting: model.meeting, onResult: onShareResult)
+                    moreMenu
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            if model.summary != nil {
-                MeetingShareMenu(feature: feature, meeting: model.meeting, onResult: onShareResult)
-                moreMenu
+            if let timeline = model.overview?.timeline, !timeline.isEmpty {
+                MeetingTimelineRibbon(model: model, timeline: timeline, onJump: onJump)
+                    .transition(.opacity)
             }
         }
         .padding(.horizontal, RafuMetrics.space5)
         .padding(.top, RafuMetrics.space4)
         .padding(.bottom, RafuMetrics.space3)
+        .animation(
+            reduceMotion ? nil : .easeOut(duration: 0.2), value: model.overview?.timeline.isEmpty)
     }
 
     private var title: String {

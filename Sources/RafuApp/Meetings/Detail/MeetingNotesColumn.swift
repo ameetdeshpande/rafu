@@ -1,7 +1,7 @@
 import RafuCore
 import SwiftUI
 
-/// The Notes column: the summary block, the speakers strip, and the
+/// The Notes column: the people row, the summary block, and the
 /// transcript under its pinned bar. The text column is at most 680 pt
 /// wide and leading aligned.
 struct MeetingNotesColumn: View {
@@ -19,9 +19,11 @@ struct MeetingNotesColumn: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
-                    VStack(alignment: .leading, spacing: RafuMetrics.space4) {
-                        MeetingSummaryBlock(model: model, context: summary)
+                    VStack(alignment: .leading, spacing: RafuMetrics.space5) {
+                        // The people come first: their pills are the legend
+                        // of the conversation map above.
                         MeetingSpeakerStrip(model: model)
+                        MeetingSummaryBlock(model: model, context: summary)
                     }
                     .frame(maxWidth: Self.textColumnWidth, alignment: .leading)
                     .padding(.horizontal, RafuMetrics.space5)
@@ -74,11 +76,27 @@ struct MeetingSummaryContext {
     var cancel: () -> Void
 }
 
-// MARK: - Speakers
+/// A small upper-case label over a part of the Notes column: "SUMMARY",
+/// "PEOPLE", "TRANSCRIPT".
+struct MeetingSectionLabel: View {
+    let title: String
 
-/// The speakers: a wrapped row of pills (shape, name, talk share) and
-/// "Suggest names". A pill opens the rename popover. A speaker with no
-/// name has a dashed border.
+    @Environment(\.rafuTheme) private var theme
+
+    var body: some View {
+        Text(title)
+            .font(.system(size: 11, weight: .semibold))
+            .kerning(0.4)
+            .foregroundStyle(theme.palette.textMuted)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+// MARK: - People
+
+/// The people of the meeting: a wrapped row of pills (avatar, name, talk
+/// share) and "Suggest names". A pill opens the rename popover. A speaker
+/// with no name has a dashed avatar.
 struct MeetingSpeakerStrip: View {
     let model: MeetingDetailModel
 
@@ -86,21 +104,20 @@ struct MeetingSpeakerStrip: View {
 
     var body: some View {
         if let overview = model.overview, !overview.shownSpeakers.isEmpty {
+            let badges = model.badges
             VStack(alignment: .leading, spacing: RafuMetrics.space2) {
+                MeetingSectionLabel(title: "PEOPLE")
                 MeetingFlowLayout(spacing: RafuMetrics.space2) {
                     ForEach(overview.shownSpeakers) { speaker in
                         MeetingSpeakerPill(
                             model: model, speaker: speaker,
-                            shape: MeetingDetailPresentation.shape(
-                                for: speaker.speaker, in: overview.speakerLabels))
+                            badge: badges[speaker.speaker] ?? model.badge(for: speaker.speaker))
                     }
                     if model.canAsk, !model.namesToCheck.isEmpty {
                         Button {
                             model.requestNameSuggestions()
                         } label: {
-                            Label(
-                                "Suggest names",
-                                systemImage: "person.crop.circle.badge.questionmark")
+                            Label("Suggest names", systemImage: "sparkles")
                         }
                         .buttonStyle(RafuSecondaryButtonStyle(compact: true))
                         .disabled(model.suggestState.isRunning)
@@ -110,8 +127,8 @@ struct MeetingSpeakerStrip: View {
                     }
                 }
                 suggestionState
-                ForEach(model.suggestions, id: \.label) { suggestion in
-                    MeetingNameSuggestionRow(suggestion: suggestion, model: model)
+                if !model.suggestions.isEmpty {
+                    MeetingNameSuggestionList(model: model, badges: badges)
                 }
                 if let error = model.renameError {
                     Label(error, systemImage: "exclamationmark.triangle")
@@ -127,7 +144,7 @@ struct MeetingSpeakerStrip: View {
         switch model.suggestState {
         case .running(let cli):
             HStack(spacing: RafuMetrics.space2) {
-                ProgressView().controlSize(.small)
+                MeetingWorkingDots()
                 Text(MeetingDetailPresentation.runningText(cli: cli))
                     .foregroundStyle(theme.palette.textSecondary)
                 Button("Cancel") { model.cancelSuggestions() }
@@ -161,48 +178,54 @@ struct MeetingSpeakerStrip: View {
 
 }
 
-/// One speaker pill: "◆ Shilpa 57%". It opens the rename popover.
+/// One speaker pill: the avatar, "Shilpa" and "57%". It opens the rename
+/// popover.
 private struct MeetingSpeakerPill: View {
     let model: MeetingDetailModel
     let speaker: MeetingSpeakerStats
-    let shape: String
+    let badge: MeetingSpeakerBadge
 
     @Environment(\.rafuTheme) private var theme
+    @Environment(\.colorSchemeContrast) private var contrast
     @State private var isRenaming = false
-
-    private var name: String { model.displayName(for: speaker.speaker) }
-    private var isUnnamed: Bool {
-        speaker.speaker != .me && model.names.name(for: speaker.speaker) == nil
-    }
+    @State private var isHovering = false
 
     var body: some View {
         Button {
             isRenaming = true
         } label: {
-            HStack(spacing: RafuMetrics.space1) {
-                Text(shape).accessibilityHidden(true)
-                Text(name)
+            HStack(spacing: RafuMetrics.space2) {
+                MeetingSpeakerAvatar(badge: badge, size: 22)
+                Text(badge.name)
+                    .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(theme.palette.textPrimary)
                     .lineLimit(1)
                 Text(MeetingDetailPresentation.shareText(speaker.share))
-                    .monospacedDigit()
+                    .font(.system(size: 11).monospacedDigit())
                     .foregroundStyle(theme.palette.textMuted)
             }
-            .font(.system(size: 12))
-            .padding(.horizontal, RafuMetrics.space2)
+            .padding(.leading, 3)
+            .padding(.trailing, RafuMetrics.space3)
             .padding(.vertical, 3)
-            .background(Capsule().fill(theme.palette.chipBackground))
+            .background(
+                Capsule().fill(isHovering ? theme.palette.hover : theme.palette.chipBackground)
+            )
             .overlay(
-                Capsule().strokeBorder(
-                    isUnnamed ? theme.palette.textMuted : theme.palette.borderSubtle,
-                    style: StrokeStyle(lineWidth: 1, dash: isUnnamed ? [3, 2] : []))
+                // The circular style: a stroked capsule of the default
+                // (continuous) style draws a small mark at each end.
+                Capsule(style: .circular).strokeBorder(
+                    contrast == .increased
+                        ? theme.palette.borderStrong : theme.palette.borderSubtle,
+                    lineWidth: RafuMetrics.hairline)
             )
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .help("Rename \(name)")
+        .onHover { isHovering = $0 }
+        .help(badge.isUnnamed ? "Give \(badge.name) a name" : "Rename \(badge.name)")
         .accessibilityLabel(
-            MeetingDetailPresentation.speakerAccessibilityLabel(name: name, share: speaker.share)
+            MeetingDetailPresentation.speakerAccessibilityLabel(
+                name: badge.name, share: speaker.share)
         )
         .popover(isPresented: $isRenaming, arrowEdge: .bottom) {
             MeetingSpeakerRenamePopover(model: model, label: speaker.speaker) {
@@ -212,8 +235,9 @@ private struct MeetingSpeakerPill: View {
     }
 }
 
-/// The rename popover: "Name for Speaker 1", Save and Cancel. An empty
-/// name clears the name.
+/// The rename popover: the avatar, "Name for Speaker 1", the field, the
+/// name that the agent suggested (one click puts it in the field), Save
+/// and Cancel. An empty name clears the name.
 struct MeetingSpeakerRenamePopover: View {
     let model: MeetingDetailModel
     let label: MeetingSpeakerLabel
@@ -227,9 +251,12 @@ struct MeetingSpeakerRenamePopover: View {
     var body: some View {
         let defaultName = MeetingSpeakerNames.defaultName(for: label)
         VStack(alignment: .leading, spacing: RafuMetrics.space3) {
-            Text("Name for \(defaultName)")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(theme.palette.textPrimary)
+            HStack(spacing: RafuMetrics.space2) {
+                MeetingSpeakerAvatar(badge: model.badge(for: label), size: 28)
+                Text("Name for \(defaultName)")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(theme.palette.textPrimary)
+            }
             TextField("Name", text: $text)
                 .textFieldStyle(.plain)
                 .rafuField(isFocused: fieldFocused)
@@ -241,12 +268,27 @@ struct MeetingSpeakerRenamePopover: View {
                     }
                 }
                 .accessibilityLabel("Name for \(defaultName)")
+            if let suggested = model.suggestions.first(where: { $0.label == label })?.name,
+                suggested != text
+            {
+                Button {
+                    text = suggested
+                } label: {
+                    Label("Use “\(suggested)”", systemImage: "sparkles")
+                        .lineLimit(1)
+                }
+                .buttonStyle(RafuSecondaryButtonStyle(compact: true))
+                .help("Put the suggested name in the field. Save keeps it.")
+            }
             if let error = model.renameError {
                 Text(error)
                     .font(.system(size: 12))
                     .foregroundStyle(theme.palette.textSecondary)
             }
             HStack(spacing: RafuMetrics.space2) {
+                Text("An empty name clears it.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(theme.palette.textMuted)
                 Spacer()
                 Button("Cancel", action: onClose)
                     .buttonStyle(RafuSecondaryButtonStyle(compact: true))
@@ -258,7 +300,7 @@ struct MeetingSpeakerRenamePopover: View {
             }
         }
         .padding(RafuMetrics.space4)
-        .frame(width: 280)
+        .frame(width: 320)
         .onAppear {
             text = model.names.name(for: label) ?? ""
             fieldFocused = true
@@ -276,25 +318,112 @@ struct MeetingSpeakerRenamePopover: View {
     }
 }
 
-/// "Speaker 1 → Priya" with Accept and Dismiss.
+/// The names that the agent suggested, as a small card: one row for each
+/// name, and "Accept All" for two or more. Nothing changes until the user
+/// accepts.
+private struct MeetingNameSuggestionList: View {
+    let model: MeetingDetailModel
+    let badges: [MeetingSpeakerLabel: MeetingSpeakerBadge]
+
+    @Environment(\.rafuTheme) private var theme
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: RafuMetrics.space2) {
+            HStack(spacing: RafuMetrics.space2) {
+                Text("Suggested names")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(theme.palette.textSecondary)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: RafuMetrics.space2)
+                if model.suggestions.count > 1 {
+                    Button("Accept All") { Task { await model.acceptAllSuggestions() } }
+                        .buttonStyle(RafuSecondaryButtonStyle(compact: true))
+                        .help("Accept each suggested name")
+                }
+            }
+            ForEach(model.suggestions, id: \.label) { suggestion in
+                MeetingNameSuggestionRow(
+                    suggestion: suggestion, model: model,
+                    badge: badges[suggestion.label] ?? model.badge(for: suggestion.label))
+            }
+        }
+        .padding(RafuMetrics.space3)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            theme.palette.cardBackground,
+            in: RoundedRectangle(cornerRadius: RafuMetrics.radiusDenseCard, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: RafuMetrics.radiusDenseCard, style: .continuous)
+                .strokeBorder(
+                    contrast == .increased
+                        ? theme.palette.borderStrong : theme.palette.borderSubtle,
+                    lineWidth: RafuMetrics.hairline)
+        )
+    }
+}
+
+/// The avatar, "Speaker 1 → Priya", Accept and Dismiss.
 struct MeetingNameSuggestionRow: View {
     let suggestion: MeetingSpeakerNameSuggestion
     let model: MeetingDetailModel
+    let badge: MeetingSpeakerBadge
 
     @Environment(\.rafuTheme) private var theme
 
     var body: some View {
         HStack(spacing: RafuMetrics.space2) {
-            Text("\(model.displayName(for: suggestion.label)) → \(suggestion.name)")
-                .font(.system(size: 12))
+            MeetingSpeakerAvatar(badge: badge, size: 20)
+            Text(badge.name)
+                .foregroundStyle(theme.palette.textSecondary)
+                .lineLimit(1)
+            Image(systemName: "arrow.right")
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundStyle(theme.palette.textMuted)
+                .accessibilityHidden(true)
+            Text(suggestion.name)
+                .fontWeight(.semibold)
                 .foregroundStyle(theme.palette.textPrimary)
                 .lineLimit(1)
             Spacer(minLength: RafuMetrics.space2)
             Button("Accept") { Task { await model.accept(suggestion) } }
                 .buttonStyle(RafuSecondaryButtonStyle(compact: true))
+                .accessibilityLabel("Accept \(suggestion.name) for \(badge.name)")
             Button("Dismiss") { model.dismiss(suggestion) }
                 .buttonStyle(RafuSecondaryButtonStyle(compact: true))
+                .accessibilityLabel("Dismiss \(suggestion.name) for \(badge.name)")
         }
+        .font(.system(size: 12))
         .accessibilityElement(children: .contain)
+    }
+}
+
+/// Three small dots that show an agent at work. One dot after the other is
+/// bright; with Reduce Motion they stand still.
+struct MeetingWorkingDots: View {
+    @Environment(\.rafuTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        if reduceMotion {
+            dots(phase: nil)
+        } else {
+            TimelineView(.periodic(from: .now, by: 0.3)) { context in
+                dots(phase: Int(context.date.timeIntervalSinceReferenceDate / 0.3) % 3)
+            }
+        }
+    }
+
+    private func dots(phase: Int?) -> some View {
+        HStack(spacing: 3) {
+            ForEach(0..<3, id: \.self) { index in
+                Circle()
+                    .fill(theme.palette.textSecondary)
+                    .frame(width: 4, height: 4)
+                    .opacity(phase == nil || phase == index ? 1 : 0.35)
+            }
+        }
+        .accessibilityHidden(true)
     }
 }

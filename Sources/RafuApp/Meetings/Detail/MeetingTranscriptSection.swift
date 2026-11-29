@@ -20,10 +20,7 @@ struct MeetingTranscriptBar: View {
     var body: some View {
         VStack(alignment: .leading, spacing: RafuMetrics.space1) {
             HStack(spacing: RafuMetrics.space2) {
-                Text("TRANSCRIPT")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(theme.palette.textMuted)
-                    .accessibilityAddTraits(.isHeader)
+                MeetingSectionLabel(title: "TRANSCRIPT")
                 Spacer(minLength: RafuMetrics.space2)
                 searchField
                 if !model.searchQuery.isEmpty {
@@ -131,19 +128,16 @@ struct MeetingTranscriptSection: View {
 
     var body: some View {
         let groups = model.groups
-        let order = model.speakerOrder
+        let badges = model.badges
         let matches = Set(model.searchMatches)
-        VStack(alignment: .leading, spacing: RafuMetrics.space4) {
+        VStack(alignment: .leading, spacing: RafuMetrics.space5) {
             if model.isReady, groups.isEmpty, !model.hasMoreTurns {
-                Text("This meeting has no text.")
-                    .font(.system(size: 13))
-                    .foregroundStyle(theme.palette.textSecondary)
+                MeetingTranscriptEmptyNote()
             }
             ForEach(groups) { group in
                 MeetingTurnGroupView(
                     model: model, group: group,
-                    shape: MeetingDetailPresentation.shape(for: group.speaker, in: order),
-                    name: model.displayName(for: group.speaker),
+                    badge: badges[group.speaker] ?? model.badge(for: group.speaker),
                     matches: matches
                 )
                 .id(group.id)
@@ -152,63 +146,94 @@ struct MeetingTranscriptSection: View {
                 Button("Load More") { Task { await model.loadMoreTurns() } }
                     .buttonStyle(RafuSecondaryButtonStyle(compact: true))
                     .frame(maxWidth: .infinity)
+                    .help("Show the next lines of the transcript")
             }
         }
         .padding(.top, RafuMetrics.space4)
     }
 }
 
-/// One group: the speaker row (shape, name, start time) and the lines.
-/// The speaker row opens the rename popover.
+/// A ready meeting with no line: a quiet note in place of the transcript.
+private struct MeetingTranscriptEmptyNote: View {
+    @Environment(\.rafuTheme) private var theme
+
+    var body: some View {
+        Label {
+            Text("This meeting has no text.")
+                .foregroundStyle(theme.palette.textSecondary)
+        } icon: {
+            Image(systemName: "text.badge.xmark")
+                .foregroundStyle(theme.palette.textMuted)
+        }
+        .font(.system(size: 13))
+    }
+}
+
+/// One group, like a paragraph of a document: the speaker's avatar in the
+/// margin, the name and the start time, then the lines. The name and the
+/// avatar open the rename popover.
 struct MeetingTurnGroupView: View {
     let model: MeetingDetailModel
     let group: MeetingTurnGroup
-    let shape: String
-    let name: String
+    let badge: MeetingSpeakerBadge
     let matches: Set<MeetingTurnID>
 
     @Environment(\.rafuTheme) private var theme
     @State private var isRenaming = false
 
+    static let avatarSize: CGFloat = 28
+
     var body: some View {
-        VStack(alignment: .leading, spacing: RafuMetrics.space2) {
-            HStack(alignment: .firstTextBaseline, spacing: RafuMetrics.space2) {
-                Button {
-                    isRenaming = true
-                } label: {
-                    Text("\(shape) \(name)")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(theme.palette.textPrimary)
-                }
-                .buttonStyle(.plain)
-                .help("Rename \(name)")
-                .accessibilityLabel("\(name). Rename")
-                .popover(isPresented: $isRenaming, arrowEdge: .bottom) {
-                    MeetingSpeakerRenamePopover(model: model, label: group.speaker) {
-                        isRenaming = false
+        HStack(alignment: .top, spacing: RafuMetrics.space2) {
+            MeetingSpeakerAvatar(badge: badge, size: Self.avatarSize)
+                .contentShape(Circle())
+                .onTapGesture { isRenaming = true }
+                .help(renameHelp)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .firstTextBaseline, spacing: RafuMetrics.space2) {
+                    Button {
+                        isRenaming = true
+                    } label: {
+                        Text(badge.name)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(MeetingSpeakerInk.color(badge.tone, theme: theme))
                     }
+                    .buttonStyle(.plain)
+                    .help(renameHelp)
+                    .accessibilityLabel("\(badge.name). Rename")
+                    .popover(isPresented: $isRenaming, arrowEdge: .bottom) {
+                        MeetingSpeakerRenamePopover(model: model, label: group.speaker) {
+                            isRenaming = false
+                        }
+                    }
+                    Text(MeetingsFormat.clock(group.start))
+                        .font(.system(size: 11).monospacedDigit())
+                        .foregroundStyle(theme.palette.textMuted)
+                        .accessibilityLabel(MeetingsFormat.spokenDuration(group.start))
                 }
-                Text(MeetingsFormat.clock(group.start))
-                    .font(.system(size: 11).monospacedDigit())
-                    .foregroundStyle(theme.palette.textMuted)
-                    .accessibilityLabel(MeetingsFormat.spokenDuration(group.start))
-            }
-            .padding(.leading, MeetingTurnLine.gutterWidth)
-            ForEach(group.turns) { turn in
-                MeetingTurnLine(
-                    turn: turn,
-                    query: matches.contains(turn.id) ? model.searchQuery : nil,
-                    isMarked: model.highlightedTurn == turn.id
-                        || model.currentSearchMatch == turn.id,
-                    onRename: { isRenaming = true })
+                .padding(.leading, MeetingTurnLine.leadingInset)
+                // The avatar is 28 pt; the name row sits on its middle.
+                .frame(minHeight: Self.avatarSize, alignment: .center)
+                ForEach(group.turns) { turn in
+                    MeetingTurnLine(
+                        turn: turn,
+                        query: matches.contains(turn.id) ? model.searchQuery : nil,
+                        isMarked: model.highlightedTurn == turn.id
+                            || model.currentSearchMatch == turn.id,
+                        onRename: { isRenaming = true })
+                }
             }
         }
     }
+
+    private var renameHelp: String {
+        badge.isUnnamed ? "Give \(badge.name) a name" : "Rename \(badge.name)"
+    }
 }
 
-/// One line: the time in the left margin on hover, the text (14 pt, line
-/// spacing 4), the "Repeated" chip, the search marks, and the mark of the
-/// current line (a fill and a 2 pt accent bar).
+/// One line: the text (14 pt, line spacing 5), the time in the right
+/// margin while the pointer is on the line, the "Repeated" chip, the search
+/// marks, and the mark of the current line (a fill and a 2 pt accent bar).
 private struct MeetingTurnLine: View {
     let turn: MeetingTurn
     /// The search query when this line matches it.
@@ -216,23 +241,19 @@ private struct MeetingTurnLine: View {
     let isMarked: Bool
     let onRename: () -> Void
 
-    static let gutterWidth: CGFloat = 44
+    /// The room for the accent bar of a marked line.
+    static let leadingInset: CGFloat = 8
+    static let timeWidth: CGFloat = 48
 
     @Environment(\.rafuTheme) private var theme
     @State private var isHovering = false
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 0) {
-            Text(MeetingsFormat.clock(turn.start))
-                .font(.system(size: 11).monospacedDigit())
-                .foregroundStyle(theme.palette.textMuted)
-                .opacity(isHovering || isMarked ? 1 : 0)
-                .frame(width: Self.gutterWidth, alignment: .leading)
-                .accessibilityHidden(true)
+        HStack(alignment: .firstTextBaseline, spacing: RafuMetrics.space2) {
             VStack(alignment: .leading, spacing: RafuMetrics.space1) {
                 Text(attributedText)
                     .font(.system(size: 14))
-                    .lineSpacing(4)
+                    .lineSpacing(5)
                     .foregroundStyle(
                         turn.isEcho ? theme.palette.textSecondary : theme.palette.textPrimary
                     )
@@ -243,8 +264,15 @@ private struct MeetingTurnLine: View {
                         .help(MeetingDetailPresentation.repeatedHelp)
                 }
             }
+            Text(MeetingsFormat.clock(turn.start))
+                .font(.system(size: 11).monospacedDigit())
+                .foregroundStyle(theme.palette.textMuted)
+                .opacity(isHovering || isMarked ? 1 : 0)
+                .frame(width: Self.timeWidth, alignment: .trailing)
+                .accessibilityHidden(true)
         }
-        .padding(.vertical, 2)
+        .padding(.leading, Self.leadingInset)
+        .padding(.vertical, 3)
         .background(alignment: .leading) {
             if isMarked {
                 ZStack(alignment: .leading) {
