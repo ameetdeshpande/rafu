@@ -115,6 +115,35 @@ shorter default audio retention.
 
 Nothing is open. The six items of 2026-11-22 are answered in the Decision list (decisions 10 to 15).
 
+## Amendment: voice may read meetings with its own switch (2026-11-29)
+
+On the user's direction (voice decisions 2 and 5 of 2026-11-29). Accepted; **not built**. Decision 5 gives one switch
+for agents in Ensemble terminals. Voice is a different receiver: the text goes to the provider of the voice service,
+not to the user's own CLI agent.
+
+1. **A second switch.** Settings ▸ Meetings ▸ "Allow Voice to read your meetings", off by default, key
+   `meetings.voiceAccess`. It is independent of "Allow agents to read your meetings": one does not turn on the
+   other. The Settings text names the receiver: "Meeting titles and transcript text go to the voice service."
+2. **Read at each call.** The app reads the switch for each voice tool call, never a cached value. With the switch
+   off a voice call gets no title, no count and no text, and does not make the Meetings feature (the same rule as
+   the agent tools).
+3. **What voice may do with the switch on.** Find meetings (titles and dates), read one meeting in bounded parts
+   (the bounds of the agent tools), copy the Markdown of one meeting to the clipboard (a user action by voice; no
+   save panel), and set a speaker name. A speaker name shows the Confirm card each time, because a name is
+   user-confirmed data and the model can mishear.
+4. **Ask about a meeting.** Voice opens the meeting and puts the question in the Ask box. The user presses Ask. No
+   hidden agent run starts from voice. So the decision about a meeting agent with no visible terminal (0046) needs no
+   change: "one explicit user action for each run" holds.
+5. **Open by title** needs the switch (a title is meeting data). "Open Meetings" with no title does not.
+6. **Diagnostics.** The Meetings diagnostics log records that a voice read happened and its sizes, never text.
+
+Alternatives considered: reuse the agent switch (rejected: a different provider gets the text); a confirmed spoken
+request as the user action for a hidden agent run (rejected for now: option (b) of voice decision 5).
+
+Consequences: with the switch on, meeting text leaves the Mac to the voice service. This is the first flow of
+meeting text to a provider that the user did not select as a meeting agent. Until this is built, voice does not read
+meetings (the rule was in code comments only).
+
 ## Related paths
 
 - `Sources/RafuCore/RafuAppIdentity.swift`

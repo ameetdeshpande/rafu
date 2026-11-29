@@ -1,6 +1,7 @@
 # ADR 0042: Answer agent requests from the Up next row
 
-- **Status:** Amended 2026-11-22 (every prompt shows; question sets answer in Rafu; lasting grants pending the
+- **Status:** Amended 2026-11-29 (Antigravity answers by a checked key press, and answers by voice; both accepted,
+  neither built; see the last two amendments). Amended 2026-11-22 (every prompt shows; question sets answer in Rafu; lasting grants pending the
   user's decision, see the last amendment). Accepted (2026-11-20) on the user's direction (answer an agent's approval request from the Up next row
   of the notch, the island card or the menu bar card, with no trip to the terminal). Amended the same day after a
   read-only review (the full command always shows, more terminal-only cases, file changes are terminal-only, and a
@@ -370,6 +371,111 @@ cause of the repeated gaps, because it shows no question, option or reason.
 Not verified live: the Claude generic tool card, the plan card, the notice rows; every Codex answer shape in item 5
 and 6 (source only; the Google Calendar terminal-only symptom was seen live). Test evidence: each group's parallel
 run passed in its worktree; counts were not supplied. Coordinator runs on `main`: Coordinator on `main` (2026-11-22, after the merge of the Needs-you hint follow-up): `./script/test.sh` and `./script/test.sh --no-parallel` both passed (4,174 tests in 339 suites and 795 tests in 54 suites); `./script/build_and_run.sh --verify` passed. Hand tests in Rafu Lightning are open.
+
+## Amendment: Antigravity requests answer from Up next by a checked key press (2026-11-29)
+
+On the user's direction: "we'd need the same approve, reject, other options in up next ... for AGY". Accepted;
+**not built**. The decision about Antigravity as a supported agent
+([`0050-antigravity-as-a-supported-agent.md`](0050-antigravity-as-a-supported-agent.md)) holds the agent facts.
+
+**Why this needs a decision.** Decision 2 says: "The answer goes on the agent's own channel, never as keystrokes."
+"Type keys into the terminal" is in the alternatives that were not chosen. For Antigravity there is no other channel
+(CHECKED, `agy` 1.5.20): a hook can hold and deny, never approve, and there is no permission-request event. This
+amendment makes **one exception to decision 2, for Antigravity only**. Claude Code and Codex do not change.
+
+1. **Three sources, and all three must agree.**
+   - *State:* OSC 7501 `state=blocked:kind=permission` opens a request for that terminal. `working`, `done`, `idle`
+     or a new `blocked` close it.
+   - *What runs:* a `PreToolUse` hook entry gives the tool name and the arguments (`toolCall{id,name,args}`). The
+     helper answers at once and never waits. The row shows this text under the same bounds and cleaning as a Claude
+     request. The label in the status message ("Bash") is a different word from `toolCall.name` (for example
+     `run_command`), so a checked table of name to label is necessary (hand test T-D6).
+   - *The options:* Rafu reads the visible option rows of the dialog from the terminal screen.
+2. **The helper never holds and never denies.** A hook that waits hides the `agy` question until it returns (CHECKED:
+   a 20 s wait held `agy`, then the question showed). That would break decision 3 ("the terminal stays in charge"),
+   the same reason for which the Claude `PreToolUse` path was rejected. Reject is the "No" option, typed as below.
+   The neutral hook output is not known: `allow` did not remove the question for a command. Hand test T-D3 must also
+   try an empty object `{}`. **If no output is neutral in all four modes, the answer hook is not built** and Up next
+   shows "Open terminal" only.
+3. **The answer is one digit, typed only after a check in the same main-actor turn:**
+   - the terminal has a launch record or a matched hook session for Antigravity, `agy` is the front process, and the
+     OSC state is still `blocked:kind=permission` with the same message as the request the row shows;
+   - the dialog is the tail of the visible screen, with no code fence in view;
+   - the option row with that number has the exact text that Rafu classed when it built the row;
+   - the hook tool call and the OSC message name the same tool.
+   If any check fails, Rafu types nothing and the row says "Open terminal".
+4. **Option classes.** Rafu classes an option only by its whole visible text against a table checked for one `agy`
+   version: allow once ("Yes, run command", "allow once"), deny once ("No, cancel", "deny"), and **lasting** (each
+   text with "always allow", "in this conversation", "Persist to settings.json", and the lasting deny forms). An
+   option with a text that Rafu does not know is not offered.
+5. **Buttons.** Allow (the allow-once option), Deny (the deny-once option) and "Open terminal". The vendor dialog has
+   one "No", so there is no "Deny and stop". The swipe and the primary button can only send allow once or deny once.
+6. **Lasting grants stay off.** This follows item 7 of the amendment of 2026-11-22. The user named "Persist to
+   settings.json" as off. "Always allow in this conversation" stays off too, through
+   `CanvasAgentRequest.PersistPolicy.current`, until the user decides lasting and session grants for all three agents
+   at one time. If the user later agrees, they go in the menu with their exact effect as text, never on the primary
+   button or the swipe.
+7. **Terminal-only cases.** No view mounted; the screen cannot be read; an unknown option list; a request text that
+   cleaning changed or that is over the bounds; a tool call that the hook did not report; more than one request
+   pending; `AGY_CLI_OSC7501_MESSAGES=brief`.
+8. **After the key.** The request closes on the next OSC state. If the state is still `blocked` with the same message
+   after 2 s, the row shows "Could not answer. Open the terminal." There is no second key.
+9. **Opt-in with a review.** A switch "Answers from Up next" for Antigravity, off by default, and an "Answer hook"
+   Connect that adds the `PreToolUse` entry (`rafu-answers`, and `rafu-lightning-answers` for Rafu Lightning), with
+   its own review and Disconnect. Its helper prints its answer before it reads the input, and exits within 1 s.
+   Connect is a trust transition: after it, Rafu can approve a tool for Antigravity by a key press.
+10. **Notifications and the peek** use the same request model as Claude Code. No new surface.
+
+Risks that the user accepted:
+
+- **A key press can reach a different dialog.** Between Rafu's check and the moment `agy` reads the byte, `agy` can
+  replace the dialog. A "1" can then approve a request that the user did not see. The checks and the single
+  main-actor turn make the window small. They do not make it zero. The hook channel of Claude Code and the proxy of
+  Codex do not have this risk.
+- Any program can print the status sequence. Rafu accepts it only while `agy` is the front process, a request needs a
+  hook event of that terminal, and the row shows the hook's command, never the screen text.
+- The option order and text are vendor interface details. A new `agy` version makes the rows "Open terminal" until
+  the table is checked again (the safe result).
+- A `PreToolUse` hook runs before every tool, also in `auto` mode where `agy` asks nothing, and adds up to the
+  helper's time to each tool call. UNVERIFIED: that the neutral output changes nothing in every mode.
+- In `auto` mode (the default) most requests never show, so the user sees fewer rows than with Claude Code.
+
+Alternatives considered: hold in `PreToolUse` and deny from Rafu (rejected: it hides the terminal question, and asks
+in Rafu for tools that `agy` would run with no question); screen read only, no hook (rejected: a long command wraps
+or is cut on the screen); OSC 7501 only, with "Needs you" and "Open terminal" (the safe fallback, and what ships
+until this amendment is built); `agy acp` (rejected for now: it is not a visible terminal).
+
+Open hand tests: T-D1 (does one digit answer at once, or is Return needed), T-D2 (the exact rows of the command,
+file-edit and tool-server dialogs at 80 and 120 columns), T-D3 (the neutral hook output in `default`, `accept-edits`,
+`auto` and `plan` mode), T-D4 (the OSC sequence between two requests in a row), T-D5 (the OSC message for a command of
+500 characters), T-D6 (the table of tool name to label).
+
+## Amendment: answers by voice (2026-11-29)
+
+On the user's direction (voice decision 6 of 2026-11-29: yes, Up next answers by voice now). Accepted; **not built**.
+This amends the decision about voice through the live voice service
+([`0035-voice-through-gpt-live.md`](0035-voice-through-gpt-live.md), amendment of the same date) and uses the answer
+path of this record with no change.
+
+1. **One tool, two answers.** Voice may send Allow (`accept`) or Deny (`decline`) for a request that Up next shows.
+   It never sends "Allow for this session", a remembered grant, "Deny and stop", or an answer to a question set.
+2. **The person sees exactly what is approved.** Each answer, also a Deny, shows the Confirm card first with the
+   agent, the terminal title and the whole request text. A request whose text does not fit the card (8 lines of 240
+   characters, the same idea as the fit rule of the peek) is refused: voice says "Look at the card" and nothing is
+   answered. A `terminalOnly` request is refused in the same way.
+3. **A confirmation is from a later user turn.** The existing Confirm rule holds: `voice_confirm` in the same
+   backend turn that asked is ignored.
+4. **Same store, same checks.** The answer goes through `AgentRequestStore.choose`, so a stale request, a request
+   with an answer, and an answer that the request does not permit are refused as in the row and the peek.
+5. **Which request.** The oldest request of one terminal (decision 4). With requests from two or more terminals,
+   voice must name the terminal, or the call is refused with the list of terminal titles.
+6. **What the voice backend gets.** The agent name, the terminal title and the request kind. It does not get the
+   command text, a file path, a diff or tool arguments. The spoken update stays "needs approval".
+7. **Agents.** Claude Code and Codex. Antigravity requests are not answered by voice until the key-press answers of
+   that agent (the amendment above) are built and hand-tested.
+
+Consequences: voice is a third answer surface (row, peek, voice) with a stricter rule than the peek (a card for each
+answer). The request text still never leaves the Mac.
 
 ## GUI checks pending
 

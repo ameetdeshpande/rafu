@@ -129,6 +129,27 @@ if a first-party endpoint changes its credential or response contract, or if a
 future cookie-import phase needs stricter lifecycle rules than the boundary
 above.
 
+## Amendment 2026-11-29: consent is for one account
+
+The decision about agent profiles ([`0053-agent-profiles.md`](0053-agent-profiles.md)) gives Claude Code and Codex
+more than one account. On the user's direction (accepted; **not built**):
+
+1. **Enablement stays for a provider. Network consent is for one account.** An account is the provider plus an
+   optional profile id; no profile id is the default account. Connect and Disconnect are for one account. Consent
+   for the default account gives no consent for a profile.
+2. **One credential for one request.** A token stays in process memory for its account. A request for account A
+   carries only the token of account A. Only the two fixed hosts are used (`api.anthropic.com`, `chatgpt.com`);
+   Rafu never sends a token to a gateway address from a profile's settings.
+3. **Which accounts may connect.** Exact percent is offered only for a profile whose status check says a
+   subscription sign-in (Claude Code) or ChatGPT (Codex). Other kinds show the local estimate and the text "Exact
+   percent is for a subscription sign-in." (What `/usage` shows for a gateway, Console or single sign-on profile is
+   UNVERIFIED; hand test H18.)
+4. **At most 6 connected accounts.** Each one is a request at each refresh.
+5. **No credential for the local numbers.** The Codex percent from the newest rollout file of a profile folder and
+   the Claude Code token totals from the transcripts of a profile folder need no consent, as for the default account.
+6. The consent key for the default account does not change (`usageProviderNetworkConsent.<provider>`), so no user
+   loses a connection. A profile account uses `usageProviderNetworkConsent.<provider>.<profile id>`.
+
 ## Related plan and implementation paths
 
 - Plan: [`../plans/phases/usage-providers/W2-exact-percent-oauth.md`](../plans/phases/usage-providers/W2-exact-percent-oauth.md)

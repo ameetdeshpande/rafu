@@ -234,3 +234,10 @@ This is a shared capacity limit, not a capability grant. ADR 0024 supersedes
 only the numeric value. The delegated-auth,
 file-handoff, Rafu-created-worktree, and explicit merge-back rules in this ADR
 are unchanged.
+
+## Amendment (2026-11-29): an eighth CLI, Antigravity
+
+The roster in the Decision section lists seven CLIs. Antigravity (`agy`) is now the eighth, the last case of
+`ConductorCLIID`. The delegated-auth, no-embedded-agent and no-Rafu-held-credential rules are unchanged. The agent
+facts and the lasting entries are in the decision about Antigravity as a supported agent
+([`0050-antigravity-as-a-supported-agent.md`](0050-antigravity-as-a-supported-agent.md)).

@@ -61,7 +61,7 @@ Labels: CHECKED = seen on this Mac. DOC = in the vendor documentation, not run. 
 
 ### Usage
 
-- `agy -p /usage` exits 0 and prints four tab-separated lines: `<model group>\t<Weekly|Five Hour> Limit Remaining\t<N>%\t<ISO-8601 reset time>`. Model groups: "Gemini Models" and "Claude and GPT models" (CHECKED by the coordinator). Running it on a timer is a hidden process and needs its own decision record (pending, not accepted).
+- `agy -p /usage` exits 0 and prints four tab-separated lines: `<model group>\t<Weekly|Five Hour> Limit Remaining\t<N>%\t<ISO-8601 reset time>`. Model groups: "Gemini Models" and "Claude and GPT models" (CHECKED by the coordinator). Running it on a timer is a hidden process; its decision record is accepted ([`0051`](../decisions/0051-hidden-antigravity-usage-run.md)).
 
 ### Files on disk (Agent History)
 
@@ -91,5 +91,5 @@ swift test --filter AntigravityAdapterTests
 
 - Code: `Sources/RafuApp/Conductor/Adapters/AntigravityAdapter.swift`, `Sources/RafuApp/Terminal/AgentTerminalLaunchService.swift`, `Sources/RafuCore/CanvasBridge/CanvasAgentTools.swift` (`CanvasAgentLaunch`), `Sources/RafuApp/Support/AgentIdentity.swift`.
 - Notes: [`antigravity-folder-trust-answer.md`](antigravity-folder-trust-answer.md), [`agent-history.md`](agent-history.md) (Antigravity section), [`conductor-cli-capability-matrix.md`](conductor-cli-capability-matrix.md), [`agent-cli-commands.md`](agent-cli-commands.md).
-- Decision records: the decision record that makes Antigravity a supported agent is pending (not accepted). The decision records about the hidden usage run, the Up next key press and Meetings are also pending. The roster decision (ADR 0018) still lists seven CLIs until the pending record lands.
+- Decision records (accepted 2026-11-29): Antigravity as a supported agent ([`0050`](../decisions/0050-antigravity-as-a-supported-agent.md), which also adds an eighth CLI to the roster of ADR 0018), the hidden usage run ([`0051`](../decisions/0051-hidden-antigravity-usage-run.md)), and the Up next key press (amendment to [`0042`](../decisions/0042-answer-agent-requests-from-up-next.md)). The record about Antigravity in Meetings is still a draft.
 - Phase: [`../plans/phases/ensemble-canvas.md`](../plans/phases/ensemble-canvas.md), status 2026-11-29.

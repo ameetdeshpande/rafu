@@ -118,7 +118,8 @@ Rules:
 - Match: the exact dialog for the single channel `server:rafu` with option 1
   selected. Any other channel, extra entry, selected option, or dialog gives no
   match. Folder trust, MCP consent, and tool permission prompts are never
-  answered.
+  answered. (One exception since 2026-11-29, for Antigravity folder trust only:
+  see the last amendment.)
 - Action: exactly one Return through the existing terminal input path, then a
   visible board notice. If the dialog stays 2 s, Rafu stops and tells the user
   to answer it.
@@ -258,3 +259,15 @@ The agent guidance (MCP instructions, `rafu-ensemble` skill) tells agents to
 start a peer, wait until `list_connections` shows it connected, and then send
 the next message. The start prompt is a launch argument typed with the launch
 line, so it is already ordered before any channel message.
+
+## Amendment (2026-11-29): Rafu answers the Antigravity folder-trust dialog
+
+On the user's direction. The rule "Folder trust ... prompts are never answered" and the sentence "Rafu never answers
+that dialog; the user does" stay true for **Claude Code**. For **Antigravity** (`agy`) there is one narrower
+exception, in the decision about Antigravity as a supported agent
+([`0050-antigravity-as-a-supported-agent.md`](0050-antigravity-as-a-supported-agent.md), decision 9). Rafu presses
+Return once on "Do you trust the contents of this project?" to choose "Yes, I trust this folder", only for an `agy`
+that Rafu's own code started (a launch record, never an inference from terminal text), only while the Settings
+switch is on (default on), and, on a board, only with Agent control Allow. It never answers this dialog for a
+hand-typed `agy`, and never answers the folder-trust dialog of another agent. It uses the same bounded watch as the
+channel prompt above. Details: [`../references/antigravity-folder-trust-answer.md`](../references/antigravity-folder-trust-answer.md).

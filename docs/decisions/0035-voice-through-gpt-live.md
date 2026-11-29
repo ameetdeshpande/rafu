@@ -306,6 +306,57 @@ The user approved the floating voice companion (the orb's exact look stays open)
   The Rafu menu keeps the words and shortcuts (Approve has no shortcut for a removal, per ADR 0033).
 - No protocol or state-machine change. Details: [`voice-presence.md`](../references/voice-presence.md).
 
+## Amendment (2026-11-29): app actions that are not board tools
+
+On the user's direction (the seven voice decisions of 2026-11-29; the user accepted every recommendation). Accepted;
+**not built**. Only the empty seam exists on `main` (three areas with no tool; see
+[`voice-app-tool-seam.md`](../references/voice-app-tool-seam.md)). Decision 4 said "every action is an existing board
+tool". That sentence now has an exception.
+
+1. **Voice may do a fixed list of app actions that are not board tools** (decision 1: yes). They live in three areas
+   (`VoiceAppToolAreas`): Meetings control, answers to agent requests from Up next, and small app actions. The
+   execution boundary of decision 4 holds: voice still gets no file tool and no command tool, and each action is one
+   that the user can do with a visible control in Rafu.
+2. **An app action has no board, so the board Agent control (Off / Ask / Allow) does not apply to it** (decision 4
+   for meeting controls). Each tool has its own fixed rule in the table below. A rule is in code, not a setting.
+3. **Meetings control.** "Open Meetings", the recording status, stop, pause and resume run at once. **Start recording
+   always shows the Confirm card, each time; there is no "Allow for This Session"** (decision 3). Reason: a recording
+   takes the voices of other people, and the model can mishear. After Allow the voice session closes before the
+   recording starts (the plan gives this reason: the voice engine uses voice processing, which stopped the call-audio
+   tap in the capture check; the documentor did not verify it). Replies hold state words only: no title, no count and
+   no text of a meeting.
+4. **Answers to agent requests from Up next** (decision 6). See the amendment of the same date in the decision about
+   answering agent requests from the Up next row (0042).
+5. **Small app actions** (decision 7). New Window and Now Playing (play or pause, next, previous) run at once. Resume
+   of the newest session of one agent from Agent History adds a visible terminal node to the visible Ensemble. It is
+   tied to a board, so it follows that board's Agent control like `terminal_create` by voice: Off refuses, Ask shows
+   the Confirm card, Allow runs. Voice gets no session title and no transcript text from Agent History.
+6. **Card with no workspace window.** The Confirm card needs a workspace window. With none, the action is refused
+   and voice says where the visible control is.
+7. **Meeting text to voice** (decision 2): voice does not read meetings until the user turns on the new switch of the
+   amendment of the same date in the decision about Meetings scope and agent access (0047). Ask about one meeting
+   (decision 5, option a): voice opens the meeting and fills the Ask box; the user presses Ask. No hidden agent run
+   starts from voice.
+
+| Tool | Rule |
+|---|---|
+| `meetings_open`, `meetings_status` | At once. No meeting data in the reply |
+| `meeting_record` start | Confirm card each time; the voice session closes first |
+| `meeting_record` stop, pause, resume | At once |
+| `agent_request_answer` | Confirm card each time with the exact request text; see 0042 |
+| `new_window`, `now_playing` | At once |
+| `agent_resume` | The Agent control of the visible Ensemble: Off refuses, Ask shows the Confirm card, Allow runs; a visible terminal node only |
+
+The tool names are the plan's names. They can change in the build; the code (`VoiceMeetingTools`,
+`VoiceRequestTools`, `VoiceAppTools`) is the source at each merge.
+
+Alternatives considered: route app actions through `CanvasAgentActions.perform` with a fake board (rejected: the
+board setting would then decide a recording); a Settings switch for each tool (rejected: more settings than
+actions).
+
+Consequences: the tool list that the voice backend gets is longer (cost per session rises a little). A misheard
+"start recording" is stopped by the card. The Confirm card cannot show when only the Meetings window is open.
+
 ## Related
 
 - Code: `Sources/RafuCore/Voice/`, `Sources/RafuApp/Voice/`,

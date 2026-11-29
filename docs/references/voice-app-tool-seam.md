@@ -17,7 +17,7 @@
 ## Why it matters
 
 - The tool list and backend instructions sent to the voice backend are byte-equal to before (tests hold the names and order). A silent change would alter cost and behavior.
-- Whether voice may do actions that are not board tools is an open user decision. If the answer is yes, the decision record about voice through the live voice service (ADR 0035) needs an amendment before any area gets a tool. If the answer is no, the six stub files are removed in one small change.
+- The user answered yes on 2026-11-29: voice may do actions that are not board tools. The amendment is in the decision record about voice through the live voice service (ADR 0035), dated 2026-11-29. The areas still have no tool; the amendment says the final tool names come from the code at each merge.
 
 ## Reproduction or evidence
 

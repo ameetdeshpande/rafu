@@ -5,7 +5,7 @@
 
 ## Rule or observed behavior
 
-- This reverses an earlier written rule for ONE agent. Before, the documents said Rafu never answers folder trust. For Claude Code that is still true (the Claude Code watch only waits longer while its trust dialog shows). For Antigravity, Rafu now presses Return once on "Do you trust the contents of this project?" to choose the preselected "Yes, I trust this folder". The user decided this on 2026-11-29. The decision record that makes Antigravity a supported agent is pending; this note does not replace it.
+- This reverses an earlier written rule for ONE agent. Before, the documents said Rafu never answers folder trust. For Claude Code that is still true (the Claude Code watch only waits longer while its trust dialog shows). For Antigravity, Rafu now presses Return once on "Do you trust the contents of this project?" to choose the preselected "Yes, I trust this folder". The user decided this on 2026-11-29. The decision record that makes Antigravity a supported agent is accepted ([`0050`](../decisions/0050-antigravity-as-a-supported-agent.md)); this note does not replace it.
 - Gates, all of them (`AntigravityTrustPrompt.mayConfirm`):
   1. Settings ▸ Ensemble "Trust the folder automatically when Rafu starts Antigravity" is on (`agents.antigravity.trustFolder`, default on).
   2. Rafu's own code started this `agy`: a launch record, never an inference from terminal text. Two triggers: an Agent Terminal specification whose provider is Antigravity, and an `agy` launch line that an Ensemble tool typed (`CanvasAgentLaunch.startsAntigravity`). A hand-typed `agy` is never answered.

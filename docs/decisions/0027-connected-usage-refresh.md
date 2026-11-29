@@ -55,6 +55,29 @@ popover open, and on manual refresh. See
 [Usage rings and pace](../references/usage-rings-and-pace.md) (Refresh
 schedule).
 
+## Amendment 2026-11-29: one Keychain item for each connected Claude Code account
+
+On the user's direction (accepted; **not built**). The base decision says "No other Keychain item is queried". That
+sentence changes for profiles (the decision about agent profiles,
+[`0053-agent-profiles.md`](0053-agent-profiles.md)):
+
+1. After an explicit Connect **for that profile**, usage refresh may read **one** more Keychain item: the service
+   `Claude Code-credentials-` plus the first 8 hex characters of the SHA-256 of the profile's folder text. This name
+   was read from the code of Claude Code 2.1.332; no Keychain item was read, and that the item exists after a sign-in
+   in a profile folder is UNVERIFIED (hand test H17). Rafu makes the name from the folder text of the profile record
+   and queries exactly that name. It never lists or searches Keychain items.
+2. The credential file of a profile is `<folder>/.credentials.json` (Claude Code) or `<folder>/auth.json` (Codex),
+   read before the Keychain as for the default account.
+3. The 15-minute read gate, the denial stop, the 429 gate, the six-hour stale rule and the memory copy are **for
+   each account**. macOS asks the user one time for each item (and again after an ad-hoc rebuild).
+4. If the item is not found (for example Claude Code changed its name rule), the account shows "Connect again".
+   Rafu does not try another name.
+5. A turn-end event refreshes only the account of the node whose turn ended.
+6. Disconnect of one account clears only its memory copy and its consent.
+
+Revisit trigger: a Claude Code release that changes the Keychain service name rule (check at each CLI update; the
+note [`claude-keychain-usage-credential.md`](../references/claude-keychain-usage-credential.md) records the version).
+
 ## Alternatives considered
 
 - Require Connect after each restart or expiry: keeps the previous access
