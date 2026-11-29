@@ -65,7 +65,6 @@ struct CompanionTrackingHintView: View {
     let model: NotchCompanionModel
     let host: CompanionHost
     @Environment(\.rafuTheme) private var theme
-    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         if host == .menuBar, AgentActivityStore.shared.connectedProviders.isEmpty {
@@ -75,12 +74,10 @@ struct CompanionTrackingHintView: View {
                     .foregroundStyle(NotchInk(theme: theme).muted)
                     .fixedSize(horizontal: false, vertical: true)
                 Button("Connect…") {
-                    SettingsPaneRouter.shared.request(.agents)
-                    NSApp.activate()
-                    openSettings()
+                    AgentsPaneRouter.showAgentsPane()
                 }
                 .buttonStyle(RafuSecondaryButtonStyle(compact: true))
-                .help("Open Settings ▸ Agents to connect Activity tracking")
+                .help("Show the Agents pane to connect your agents")
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }

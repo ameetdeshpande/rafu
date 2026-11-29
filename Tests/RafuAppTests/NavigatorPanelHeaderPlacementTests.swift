@@ -100,6 +100,7 @@ struct NavigatorPanelHeaderPlacementTests {
         case .sourceControl: "Sources/RafuApp/Views/GitInspectorView.swift"
         case .terminals: "Sources/RafuApp/Views/WorkspaceTerminalsPanelView.swift"
         case .ensemble: "Sources/RafuApp/Canvas/Views/CanvasNavigatorPanelView.swift"
+        case .agents: "Sources/RafuApp/Agents/AgentsPanelView.swift"
         case .history: "Sources/RafuApp/AgentHistory/AgentHistoryPanelView.swift"
         case .meetings: "Sources/RafuApp/Meetings/Placeholders/MeetingsHookHosts.swift"
         }
@@ -112,6 +113,7 @@ struct NavigatorPanelHeaderPlacementTests {
         case .sourceControl: "SourceControlPanelView"
         case .terminals: "WorkspaceTerminalsPanelView"
         case .ensemble: "CanvasNavigatorPanelView"
+        case .agents: "AgentsPanelView"
         case .history: "AgentHistoryPanelView"
         case .meetings: "MeetingsNavigatorPanelView"
         }

@@ -242,7 +242,8 @@ struct WorkbenchDeckPresentationTests {
         #expect(rail.contains("ForEach(WorkspaceNavigatorMode.allCases, id: \\.self)"))
         #expect(
             WorkspaceNavigatorMode.allCases == [
-                .files, .search, .sourceControl, .terminals, .ensemble, .history, .meetings,
+                .files, .search, .sourceControl, .terminals, .ensemble, .agents, .history,
+                .meetings,
             ])
     }
 

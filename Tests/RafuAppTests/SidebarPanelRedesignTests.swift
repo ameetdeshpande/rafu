@@ -86,7 +86,7 @@ struct SidebarPanelRedesignTests {
         let panel = try Self.source("Sources/RafuApp/Views/WorkspaceTerminalsPanelView.swift")
         let body = try Self.section(
             of: panel, from: "struct WorkspaceTerminalsPanelView: View",
-            to: "/// Pending rows until the probe resolves")
+            to: "private func header(count: Int) -> some View")
         #expect(!body.contains("Divider()"))
         #expect(!body.contains("AgentStartMenuView("))
         // The group row stays the Ensemble drag source.

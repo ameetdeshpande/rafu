@@ -64,13 +64,6 @@ struct WorkspaceTerminalsPanelView: View {
     /// be renaming at a time.
     @State private var renamingID: UUID?
     @State private var renameText = ""
-    /// `nil` means the probe has not resolved yet — the launcher shows pending
-    /// rows for that state rather than an empty list (UX-03). Resolved-empty
-    /// and still-probing must never look the same.
-    @State private var agentTerminalOptions: [AgentTerminalOption]?
-    /// Bumped by the launcher's explicit "Check Again": the probe spawns real
-    /// CLIs, so it runs once per `.task` identity and never per render.
-    @State private var agentProbeToken = 0
     @State private var renamingGroupID: TerminalGroupID?
     @State private var groupRenameText = ""
     @State private var renamingPaneID: TerminalPaneID?
@@ -110,9 +103,8 @@ struct WorkspaceTerminalsPanelView: View {
             collapsedGroupIDs: TerminalsPanelListModel.collapsedGroupIDs(
                 fromStored: storedCollapsedGroups))
         let currentRowID = TerminalsPanelListModel.currentRowID(listRows)
-        // No permanent Start Agent card and no divider: Start Agent is a
-        // header action (and a button in the empty state) that opens the
-        // same popover.
+        // No Start Agent control here: agents start from the Agents pane.
+        // The empty state's "Start Agent…" shows that pane.
         VStack(spacing: 0) {
             header(count: managerItemCount)
             if rows.isEmpty {
@@ -133,27 +125,6 @@ struct WorkspaceTerminalsPanelView: View {
             listSelection = TerminalsPanelListModel.selectionFollowingCurrent(
                 current, selection: listSelection, rows: listRows)
         }
-        .task(id: AgentProbeIdentity(root: session.rootURL, token: agentProbeToken)) {
-            guard let root = session.rootURL else {
-                agentTerminalOptions = []
-                return
-            }
-            // Back to pending so a refresh shows the probe honestly instead of
-            // leaving the previous answer on screen as if it were current.
-            agentTerminalOptions = nil
-            let loaded = await AgentTerminalLaunchService(
-                workspaceRoot: root
-            ).options()
-            guard !Task.isCancelled else { return }
-            agentTerminalOptions = loaded
-        }
-    }
-
-    /// Pending rows until the probe resolves — one per known provider, so the
-    /// section is never an empty list that later fills in silently.
-    private var agentLauncherRows: [AgentLauncherRow] {
-        guard let agentTerminalOptions else { return AgentLauncherModel.probingRows() }
-        return AgentLauncherModel.rows(options: agentTerminalOptions)
     }
 
     private func header(count: Int) -> some View {
@@ -165,22 +136,8 @@ struct WorkspaceTerminalsPanelView: View {
                     accessibilityLabel: TerminalNaming.terminalCountLabel(count))
             },
             actions: {
-                if session.rootURL != nil { agentStartControl(style: .headerIcon) }
                 newTerminalControl
             }
-        )
-    }
-
-    /// The Start Agent control. It stays a popover of SwiftUI rows, never a
-    /// `Menu`: vendor marks draw at 1 x 1 pt inside `NSMenu`
-    /// (`docs/references/agent-terminals.md`).
-    private func agentStartControl(style: AgentStartMenuView.Style) -> some View {
-        AgentStartMenuView(
-            rows: agentLauncherRows,
-            isProbing: agentTerminalOptions == nil,
-            style: style,
-            launch: launchAgent,
-            refresh: { agentProbeToken += 1 }
         )
     }
 
@@ -221,27 +178,6 @@ struct WorkspaceTerminalsPanelView: View {
         }
     }
 
-    /// The launcher's only path to a spawn: an unavailable row cannot reach the
-    /// launch service, because `launchableOption` gates on the row's state.
-    private func launchAgent(_ row: AgentLauncherRow) {
-        guard let options = agentTerminalOptions,
-            let option = AgentLauncherModel.launchableOption(for: row, in: options)
-        else { return }
-        launchAgentTerminal(option)
-    }
-
-    private func launchAgentTerminal(_ option: AgentTerminalOption) {
-        guard let root = session.rootURL,
-            let specification = try? AgentTerminalLaunchService(
-                workspaceRoot: root
-            ).specification(
-                option: option,
-                model: option.defaultModel,
-                startingDirectory: root)
-        else { return }
-        session.openAgentTerminal(spec: specification)
-    }
-
     /// Compact sidebar empty state with the two ways to start: a shell or an
     /// agent. The keyboard shortcuts stay in the message.
     private var emptyState: some View {
@@ -255,7 +191,9 @@ struct WorkspaceTerminalsPanelView: View {
                 Button("New Terminal") { session.newTerminalTab() }
                     .buttonStyle(RafuSecondaryButtonStyle(compact: true))
                     .help("New Terminal (⌃⇧`)")
-                if session.rootURL != nil { agentStartControl(style: .emptyStateButton) }
+                Button("Start Agent…") { session.showNavigator(.agents) }
+                    .buttonStyle(RafuSecondaryButtonStyle(compact: true))
+                    .help("Show the Agents pane (\(WorkspaceNavigatorMode.agents.shortcutLabel))")
             }
         }
     }
@@ -534,194 +472,6 @@ struct WorkspaceTerminalsPanelView: View {
     private func cancelRename() {
         renamingID = nil
         renameText = ""
-    }
-}
-
-/// `.task(id:)` identity for the agent probe: the workspace root plus a
-/// user-refresh counter. Any other change to the view must NOT re-probe —
-/// `options()` spawns one process per provider.
-private struct AgentProbeIdentity: Equatable {
-    let root: URL?
-    let token: Int
-}
-
-/// The agent launcher (macOS redesign T1): one "Start Agent" control in place
-/// of the old seven-tile grid. In a list it is a header icon button; with no
-/// terminal it is a labelled button in the empty state. Both open the same
-/// popover, whose first line says "Checking N agents…" or how many are ready.
-///
-/// The list is a popover of ordinary SwiftUI rows, not a `Menu`: menu content
-/// is bridged to `NSMenuItem`, which draws an image at its own size, and the
-/// vendored SVGs are authored `width="1em"` so `NSImage` reports 1×1 pt there
-/// and every mark drew as a dot (see `docs/references/agent-terminals.md`).
-/// Rows therefore use `AgentIconView` (the shared agent identity mark) for every provider.
-/// Opening the list starts nothing; only choosing a ready row launches.
-private struct AgentStartMenuView: View {
-    enum Style {
-        case headerIcon
-        case emptyStateButton
-    }
-
-    let rows: [AgentLauncherRow]
-    let isProbing: Bool
-    let style: Style
-    let launch: (AgentLauncherRow) -> Void
-    let refresh: () -> Void
-
-    @Environment(\.rafuTheme) private var theme
-    @State private var isPresented = false
-
-    var body: some View {
-        trigger
-            .help("Start Agent: choose an agent CLI to start in a new terminal. \(statusLine).")
-            .accessibilityLabel("Start Agent")
-            .accessibilityValue(statusLine)
-            .popover(isPresented: $isPresented, arrowEdge: .bottom) {
-                menu
-            }
-    }
-
-    @ViewBuilder
-    private var trigger: some View {
-        switch style {
-        case .headerIcon:
-            Button {
-                isPresented = true
-            } label: {
-                Label("Start Agent", glyph: AgentSymbols.agentTerminal)
-            }
-            .buttonStyle(RafuIconButtonStyle(size: 24))
-        case .emptyStateButton:
-            Button {
-                isPresented = true
-            } label: {
-                Text("Start Agent")
-            }
-            .buttonStyle(RafuSecondaryButtonStyle(compact: true))
-        }
-    }
-
-    /// "Checking 7 agents…" while probing, then how many are ready.
-    private var statusLine: String {
-        if isProbing { return AgentLauncherModel.checkingLine(agentCount: rows.count) }
-        let ready = rows.count { $0.isLaunchable }
-        return ready == 0 ? "No agent CLI found" : "\(ready) ready"
-    }
-
-    private var menu: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: RafuMetrics.space1) {
-                Text("Start Agent")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(theme.palette.textPrimary)
-                Spacer(minLength: RafuMetrics.space2)
-                if isProbing {
-                    ProgressView()
-                        .controlSize(.small)
-                        .scaleEffect(0.5)
-                        .frame(width: 10, height: 10)
-                        .accessibilityHidden(true)
-                }
-                Text(statusLine)
-                    .font(.caption)
-                    .foregroundStyle(theme.palette.textMuted)
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, RafuMetrics.space2)
-            .padding(.bottom, RafuMetrics.space1)
-            .accessibilityElement(children: .combine)
-            ForEach(rows) { row in
-                AgentLauncherMenuRow(
-                    row: row,
-                    launch: {
-                        isPresented = false
-                        launch(row)
-                    })
-            }
-            Divider().overlay(theme.palette.borderSubtle)
-            Button("Check Again") { refresh() }
-                .buttonStyle(.plain)
-                .font(.caption)
-                .foregroundStyle(theme.palette.textSecondary)
-                .padding(.horizontal, RafuMetrics.space2)
-                .padding(.vertical, RafuMetrics.space1)
-                .disabled(isProbing)
-                .help("Check installed agent CLIs again")
-                .accessibilityLabel("Check installed agent CLIs again")
-        }
-        .padding(RafuMetrics.space2)
-        .frame(width: 280)
-    }
-}
-
-/// One provider row in the Start Agent list: icon, full name, state word. A
-/// row that cannot launch is disabled, and its state is a word, a shape
-/// (progress or warning glyph), and then dimming. The full reason is in the
-/// tooltip and the accessibility label.
-private struct AgentLauncherMenuRow: View {
-    let row: AgentLauncherRow
-    let launch: () -> Void
-
-    @Environment(\.rafuTheme) private var theme
-    @State private var isHovering = false
-
-    var body: some View {
-        Button(action: launch) {
-            HStack(spacing: RafuMetrics.space2) {
-                AgentIconView(cli: row.id, size: 16)
-                    .frame(width: 18, height: 18)
-                    .opacity(row.isLaunchable ? 1 : 0.55)
-                    .accessibilityHidden(true)
-                Text(row.displayName)
-                    .font(.callout)
-                    .foregroundStyle(
-                        row.isLaunchable
-                            ? theme.palette.textPrimary : theme.palette.textSecondary
-                    )
-                    .lineLimit(1)
-                Spacer(minLength: RafuMetrics.space2)
-                statusIndicator
-                Text(row.stateLabel)
-                    .font(.caption)
-                    .foregroundStyle(theme.palette.textSecondary)
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, RafuMetrics.space2)
-            .frame(minHeight: 28)
-            .background(
-                RoundedRectangle(
-                    cornerRadius: RafuMetrics.radiusDenseCard,
-                    style: .continuous
-                )
-                .fill(isHovering && row.isLaunchable ? theme.palette.hover : Color.clear)
-            )
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .disabled(!row.isLaunchable)
-        .onHover { isHovering = $0 }
-        .help(row.tooltip)
-        .accessibilityLabel(row.accessibilityLabel)
-    }
-
-    @ViewBuilder
-    private var statusIndicator: some View {
-        switch row.state {
-        case .probing:
-            ProgressView()
-                .controlSize(.mini)
-                .accessibilityHidden(true)
-        case .ready:
-            Image(systemName: "checkmark")
-                .font(.caption2.weight(.bold))
-                .foregroundStyle(theme.palette.success)
-                .accessibilityHidden(true)
-        case .unavailable:
-            Image(systemName: "exclamationmark.triangle")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(theme.palette.warning)
-                .accessibilityHidden(true)
-        }
     }
 }
 

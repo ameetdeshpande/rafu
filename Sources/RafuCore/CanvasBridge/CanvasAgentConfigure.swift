@@ -264,7 +264,7 @@ public nonisolated enum CanvasAgentConfigureRefusal: Error, Equatable, Sendable 
                 "Claude Code cannot change its mode in place. Use strategy resume: Claude Code quits and resumes the same conversation with the new mode."
         case .noSession(let agent):
             return
-                "Rafu does not know the \(agent.displayName) conversation id for this terminal, so it cannot resume it. Connect agent hooks in Settings > Agents, or change the model inside the agent."
+                "Rafu does not know the \(agent.displayName) conversation id for this terminal, so it cannot resume it. Connect the agent's activity hooks in its Setup in the Agents pane, or change the model inside the agent."
         }
     }
 }
@@ -464,7 +464,7 @@ public nonisolated enum CanvasAgentConfigureReadiness: Equatable, Sendable {
                 "The agent is waiting for the user to answer a question or an approval in its terminal, so Rafu did not type into it. Ask the user to answer it first, or pass queue true to run the change when the turn ends."
         case .busyWithoutHooks:
             return
-                "The terminal printed output in the last 3 seconds, so the agent may be mid-turn and Rafu did not type into it. Try again when it is quiet. Connect agent hooks (Settings > Agents) for a reliable check and for queue."
+                "The terminal printed output in the last 3 seconds, so the agent may be mid-turn and Rafu did not type into it. Try again when it is quiet. Connect the agent's activity hooks in its Setup in the Agents pane for a reliable check and for queue."
         case .notRunning:
             return "No agent runs in that terminal now."
         }
