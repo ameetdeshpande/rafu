@@ -1183,6 +1183,20 @@ struct CommandPaletteView: View {
             }
         )
 
+        commands.append(
+            .init(
+                id: "usage.toggle-terminal-title-rings",
+                title: "Usage: Show Rings in Terminal Title Bars",
+                detail: TerminalTitleRingsPreference.isOn() ? "On" : "Off",
+                symbolName: "chart.pie",
+                keywords: ["usage", "rings", "terminal", "title", "header", "limit", "tokens"]
+            ) {
+                dismiss()
+                UserDefaults.standard.set(
+                    !TerminalTitleRingsPreference.isOn(), forKey: TerminalTitleRingsPreference.key)
+            }
+        )
+
         // AI tab-completion is feature-flagged off until it is ready; hide
         // its palette entry so it cannot be toggled from anywhere.
         if WorkspaceSession.isAICompletionFeatureAvailable {

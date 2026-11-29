@@ -39,7 +39,7 @@ struct CanvasCardShell: View {
     private let headerHeight: CGFloat = 32
     /// Below this on-screen header width, the agent status pill drops its
     /// elapsed-time suffix first, before the title itself has to truncate.
-    private static let minimumAgentElapsedWidth: Double = 260
+    private static let minimumAgentElapsedWidth = CanvasHeaderMarkPlan.minimumElapsedWidth
 
     private var commands: CanvasCardCommands {
         CanvasCardCommands(card: card, board: board, session: session)
@@ -431,6 +431,10 @@ struct CanvasCardShell: View {
             } else {
                 Spacer(minLength: 4)
             }
+            if case .terminal = card.content {
+                CanvasHeaderUsageMark(
+                    card: card, session: session, board: board, showsReturnToBoard: contentFocused)
+            }
             if contentFocused {
                 CanvasReturnToBoardButton { returnToBoard() }
             }
@@ -449,7 +453,10 @@ struct CanvasCardShell: View {
     /// waits. It shows its mark only, then nothing, as the header narrows.
     @ViewBuilder
     private func agentProfileBadge(scale: Double) -> some View {
-        let fit = CanvasAgentProfileBadge.fit(cardWidth: card.rect.width, scale: scale)
+        let fit = CanvasHeaderMarkPlan.resolve(
+            cardWidth: card.rect.width, scale: scale, showsReturnToBoard: false,
+            ringsOn: TerminalTitleRingsPreference.isOn()
+        ).badge
         let profiles = CanvasAgentProfiles.current
         if fit != .hidden,
             let badge = profiles.badge(

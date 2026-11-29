@@ -196,8 +196,10 @@ struct CanvasCommands: Commands {
             Menu("Agent Profile") {
                 CanvasAgentProfileMenuItems(card: card, board: board, session: session)
             }
+            CanvasShowUsageButton(card: card.id)
         } else {
             Menu("Agent Profile") {}.disabled(true)
+            Button("Show Usage") {}.disabled(true)
         }
         if let board, let session {
             Menu("Default Agent Profile") {

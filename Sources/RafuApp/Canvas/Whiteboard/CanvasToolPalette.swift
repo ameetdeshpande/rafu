@@ -234,6 +234,7 @@ enum CanvasToolKeyHandler {
                 contentIsActive: board.contentIsActive, pending: board.contentFocusToRestore)
             && board.renamingCardID == nil
             && board.labelEditorConnectionID == nil
+            && TerminalTitleUsageStore.shared.presentedCard == nil
     }
 
     /// Returns true when the key was used. N and T are left to the board
