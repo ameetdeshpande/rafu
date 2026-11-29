@@ -412,6 +412,14 @@ func usageConnectPrompts() {
             == "From the newest local Codex session")
     #expect(
         UsageCardPresentation.sourceLabel(
+            for: makeSnapshot(.antigravity, [], source: .localReport), displayName: "Antigravity")
+            == "From the agy usage report")
+    #expect(
+        UsageCardPresentation.sourceLabel(
+            for: makeSnapshot(.geminiCLI, [], source: .localReport), displayName: "Gemini CLI")
+            == "From local files")
+    #expect(
+        UsageCardPresentation.sourceLabel(
             for: makeSnapshot(.amp, [], source: .unspecified), displayName: "Amp") == nil)
 }
 

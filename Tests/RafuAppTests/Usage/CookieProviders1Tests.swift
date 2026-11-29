@@ -206,9 +206,9 @@ struct CookieProviders1Tests {
 
         #expect(
             AntigravityProvider.descriptor.makeStrategies(empty).map(\.id) == [
-                "antigravity.local-oauth"
+                "antigravity.local-oauth", "antigravity.cli-usage",
             ])
-        #expect(AntigravityProvider.descriptor.makeStrategies(populated).count == 1)
+        #expect(AntigravityProvider.descriptor.makeStrategies(populated).count == 2)
         #expect(
             GrokBuildProvider.descriptor.makeStrategies(empty).map(\.id) == [
                 "grok-build.local-bearer", "grok-build.cached-cookie",

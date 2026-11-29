@@ -56,8 +56,9 @@ logged under "Agents" in the Ensemble bar, and undoable by the user.
 1. Write the brief to a file or a note when it is longer than a few lines
    (rule 7). Then create the peer **and link it in one call**:
    `terminal_create {"agent": "codex", "title": "Codex — Tests", "prompt": "Read the note titled Tests and do what it says", "link": true, "near": "<your node id>"}`
-   (`agent` can be `claude`, `codex`, `opencode`, `gemini`, `cursor`, `kimi`,
-   `cline`; only `claude` and `codex` take `prompt` and join message links.)
+   (`agent` can be `claude`, `codex`, `agy`, `opencode`, `gemini`, `cursor`,
+   `kimi`, `cline`; `claude`, `codex` and `agy` take `prompt`; only `claude`
+   and `codex` join message links.)
    The terminal starts even when the Ensemble is not on screen. When it is on
    screen, starting can move the user's view to the new node; the result says
    so.

@@ -87,8 +87,11 @@ nonisolated enum UsageCardPresentation {
             snapshot.providerID == .claude
                 ? "Estimated from local transcripts" : "Estimated from local files"
         case .localReport:
-            snapshot.providerID == .codex
-                ? "From the newest local Codex session" : "From local files"
+            switch snapshot.providerID {
+            case .codex: "From the newest local Codex session"
+            case .antigravity: "From the agy usage report"
+            default: "From local files"
+            }
         case .unspecified:
             nil
         }
