@@ -8,6 +8,11 @@ struct RafuApplication: App {
     @NSApplicationDelegateAdaptor(RafuAppDelegate.self) private var appDelegate
 
     init() {
+        // First: when a script starts this app from a Rafu terminal, the
+        // app inherits that terminal's `RAFU_CANVAS_*` keys and its launcher
+        // folder in `PATH`. They are not this app's. Drop them before any
+        // probe, terminal or child process reads the environment.
+        TerminalChildEnvironment.sanitizeOwnEnvironment()
         // Before any window reads the Window background setting: a build
         // that ran the frosted-base spike keeps its frost as the real
         // setting, and the spike's debug keys go away.

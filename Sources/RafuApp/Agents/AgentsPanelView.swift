@@ -1,0 +1,772 @@
+import AppKit
+import RafuCore
+import SwiftUI
+
+/// The Agents pane of the Navigator: each agent CLI with its state, the
+/// account profiles below Claude Code and Codex, each agent's Setup, the
+/// agent sessions that run in this window, and the account folders found
+/// on this Mac. It is the one place for agents; nothing here sends the
+/// person to Settings.
+///
+/// Showing the pane starts no process except the agent check that the
+/// shared store already runs (at most once in 10 minutes, or on Check
+/// Again), and reads the setup files at most once in 10 minutes. Every write
+/// to a provider file goes through its reviewed sheet.
+struct AgentsPanelView: View {
+    @Bindable var session: WorkspaceSession
+
+    @Environment(\.rafuTheme) private var theme
+    @Environment(\.appearsActive) private var appearsActive
+    @State private var profileSheets = AgentProfileSheetRouter()
+    /// The list cursor. Up and Down move it; Return does the row's primary
+    /// action; Right and Left open and close a group.
+    @State private var selection: String?
+    /// Per window: the open agents, Setup groups and Found group.
+    @SceneStorage("agents.expanded") private var storedExpanded = ""
+    @AppStorage(AgentProfileEmailPreference.key) private var showsEmail = false
+    @AppStorage(AgentsSetupCardPreference.key) private var setupCardDismissed = false
+
+    private var availability: AgentAvailabilityStore { .shared }
+    private var profiles: AgentProfilesModel { .shared }
+    private var integration: AgentIntegrationStatusStore { .shared }
+    private var conductor: ConductorSettingsModel { .shared }
+
+    /// The review sheets of this window only.
+    private var owner: ObjectIdentifier { ObjectIdentifier(session) }
+
+    var body: some View {
+        let rows = agentRows
+        let isChecking = availability.options == nil
+        VStack(spacing: 0) {
+            header(rows: rows, isChecking: isChecking)
+            if AgentsPanelModel.foundNoAgent(rows: rows, isChecking: isChecking) {
+                emptyState
+            } else {
+                list(rows: rows)
+            }
+        }
+        // Load-bearing per the panel top-alignment rule in AGENTS.md.
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .task { await availability.refreshIfStale() }
+        .task {
+            profiles.checkStale()
+            await profiles.scanFoundFolders()
+            await profiles.refreshInstalled()
+        }
+        .task { await integration.refreshIfStale() }
+        .onChange(of: profiles.pendingCreateRequest, initial: true) { _, requested in
+            // The palette's "New Agent Profile…" asks the key window.
+            guard requested, appearsActive else { return }
+            profiles.pendingCreateRequest = false
+            profileSheets.openCreate()
+        }
+        .agentProfileSheets(profileSheets)
+        .background { setupSheetHost }
+        .background { answersSheetHost }
+    }
+
+    // MARK: - Data
+
+    private var agentRows: [AgentsPanelModel.AgentRow] {
+        var counts: [AgentProfileKind: Int] = [:]
+        for kind in AgentProfileKind.allCases {
+            counts[kind] = profiles.store.profiles(of: kind).count
+        }
+        var states: [ConductorCLIID: AgentSetupState] = [:]
+        for cli in ConductorCLIID.allCases {
+            states[cli] = integration.state(for: cli)
+        }
+        return AgentsPanelModel.agentRows(
+            options: availability.options, profileCounts: counts, setupStates: states)
+    }
+
+    private var runningInputs: [AgentsPanelModel.RunningInput] {
+        session.terminal.sessions.compactMap { controller in
+            guard controller.hasLiveProcess, let cli = controller.resolvedAgentProvider else {
+                return nil
+            }
+            return AgentsPanelModel.RunningInput(
+                sessionID: controller.id, title: controller.displayName, cli: cli,
+                needsAttention: TerminalSessionPresentation.needsAttention(controller.status),
+                isProducingOutput: controller.isProducingOutput)
+        }
+    }
+
+    private var expanded: Set<String> { AgentsPanelModel.expandedIDs(fromStored: storedExpanded) }
+
+    private func expansion(_ id: String) -> Binding<Bool> {
+        Binding(
+            get: { expanded.contains(id) },
+            set: { open in
+                var ids = expanded
+                if open { ids.insert(id) } else { ids.remove(id) }
+                storedExpanded = AgentsPanelModel.stored(ids)
+            })
+    }
+
+    private var setupCardNeeds: [(cli: ConductorCLIID, pieces: [AgentSetupPiece])] {
+        guard !setupCardDismissed, let options = availability.options else { return [] }
+        let installed = options.filter { $0.installedExecutableURL != nil }.map(\.id)
+        return integration.openNeeds(installed: installed).map {
+            (cli: $0, pieces: integration.openPieces(for: $0))
+        }
+    }
+
+    // MARK: - Header
+
+    private func header(rows: [AgentsPanelModel.AgentRow], isChecking: Bool) -> some View {
+        RafuUtilityPanelHeader(
+            title: "Agents",
+            context: {
+                Text(AgentsPanelModel.contextLine(rows: rows, isChecking: isChecking))
+                    .font(.caption)
+                    .foregroundStyle(theme.palette.textMuted)
+                    .lineLimit(1)
+            },
+            actions: {
+                Button {
+                    checkAgain()
+                } label: {
+                    Label("Check Again", systemImage: "arrow.clockwise")
+                        .labelStyle(.iconOnly)
+                }
+                .buttonStyle(RafuIconButtonStyle(size: 24))
+                .disabled(isChecking)
+                .help("Check installed agent CLIs and their setup again")
+                .accessibilityLabel("Check Again")
+                Button {
+                    profileSheets.openCreate()
+                } label: {
+                    Label("New Profile…", systemImage: "plus")
+                        .labelStyle(.iconOnly)
+                }
+                .buttonStyle(RafuIconButtonStyle(size: 24))
+                .help("New account profile for Claude Code or Codex")
+                .accessibilityLabel("New Profile")
+                moreMenu
+            }
+        )
+    }
+
+    private var moreMenu: some View {
+        Menu {
+            // No key equivalent here: ⌘⇧A belongs to the app command, and a
+            // second registration in a pane menu could fire twice.
+            Button("New Agent Terminal…") { session.presentAgentTerminalSheet() }
+                .disabled(session.descriptor == nil)
+            Divider()
+            Button("Check All Profiles") { profiles.checkAll() }
+            Button("Look for Launcher Scripts") {
+                expansion(AgentsPanelModel.foundExpansionID).wrappedValue = true
+                Task { await profiles.scanLaunchers() }
+            }
+            .disabled(profiles.launcherScanState == .scanning)
+            Button("Show Found Folders") {
+                expansion(AgentsPanelModel.foundExpansionID).wrappedValue = true
+                Task { await profiles.scanFoundFolders() }
+            }
+            Divider()
+            Button("Show Setup Notices Again") { setupCardDismissed = false }
+                .disabled(!setupCardDismissed)
+        } label: {
+            Label("More", systemImage: "ellipsis.circle")
+                .labelStyle(.iconOnly)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("More agent actions")
+        .accessibilityLabel("More agent actions")
+    }
+
+    private func checkAgain() {
+        Task { await availability.refresh() }
+        Task { await integration.refresh() }
+        Task { await profiles.refreshInstalled() }
+    }
+
+    // MARK: - Empty state
+
+    private var emptyState: some View {
+        RafuPanelEmptyState(
+            icon: AgentSymbols.agentTerminal,
+            title: "No Agents Found",
+            message: "Rafu found no agent CLI on this Mac. Install one, then select Check Again.",
+            compact: true
+        ) {
+            Button("Check Again") { checkAgain() }
+                .buttonStyle(RafuSecondaryButtonStyle(compact: true))
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    // MARK: - List
+
+    private func list(rows: [AgentsPanelModel.AgentRow]) -> some View {
+        let running = AgentsPanelModel.runningRows(runningInputs)
+        let needs = setupCardNeeds
+        return List(selection: $selection) {
+            if !needs.isEmpty {
+                AgentsFirstRunCard(
+                    needs: needs, isBusy: integration.isBusy,
+                    connect: { connectFromCard($0) },
+                    dismiss: { setupCardDismissed = true }
+                )
+                .listRowSeparator(.hidden)
+                .selectionDisabled()
+            }
+            if !running.rows.isEmpty {
+                Section("Running") {
+                    ForEach(running.rows) { row in
+                        AgentRunningListRow(row: row)
+                            .simultaneousGesture(
+                                TapGesture(count: 2).onEnded {
+                                    session.revealTerminalSession(row.sessionID)
+                                }
+                            )
+                            .tag(AgentsPanelSelection.running(row.sessionID).tag)
+                            .contextMenu {
+                                Button("Show") { session.revealTerminalSession(row.sessionID) }
+                            }
+                            .accessibilityAction { session.revealTerminalSession(row.sessionID) }
+                    }
+                    if running.more > 0 {
+                        Button("Show All in Terminals") { session.showNavigator(.terminals) }
+                            .buttonStyle(.link)
+                            .font(.caption)
+                            .selectionDisabled()
+                    }
+                }
+            }
+            Section("Agents") {
+                ForEach(rows) { row in
+                    agentEntry(row)
+                }
+            }
+            if !profiles.foundFolders.isEmpty || !profiles.launchers.isEmpty {
+                Section {
+                    DisclosureGroup(isExpanded: expansion(AgentsPanelModel.foundExpansionID)) {
+                        foundRows
+                    } label: {
+                        Text("Found on this Mac")
+                            .help(AgentFoundPresentation.foldersHelp)
+                    }
+                    .tag(AgentsPanelSelection.found.tag)
+                }
+            }
+        }
+        .listStyle(.sidebar)
+        .scrollContentBackground(.hidden)
+        .background(OverlayScrollerConfigurator(knobStyle: theme.isDark ? .light : .dark))
+        .rafuQuietListSelection()
+        .onKeyPress(.return) {
+            performPrimary(selection, rows: rows) ? .handled : .ignored
+        }
+        .accessibilityLabel("Agents")
+    }
+
+    @ViewBuilder
+    private func agentEntry(_ row: AgentsPanelModel.AgentRow) -> some View {
+        let tag = AgentsPanelSelection.agent(row.id).tag
+        if row.hasChildren {
+            DisclosureGroup(isExpanded: expansion(AgentsPanelModel.agentExpansionID(row.id))) {
+                agentChildren(row)
+            } label: {
+                agentRowView(row, isSelected: selection == tag)
+            }
+            .tag(tag)
+        } else {
+            agentRowView(row, isSelected: selection == tag)
+                .tag(tag)
+        }
+    }
+
+    private func agentRowView(_ row: AgentsPanelModel.AgentRow, isSelected: Bool) -> some View {
+        AgentRosterListRow(
+            row: row, isSelected: isSelected,
+            hasFolder: session.rootURL != nil,
+            hasEnsemble: session.selectedCanvas != nil,
+            actions: rosterActions(row))
+    }
+
+    @ViewBuilder
+    private func agentChildren(_ row: AgentsPanelModel.AgentRow) -> some View {
+        if let kind = row.profileKind {
+            ForEach(profiles.rows(of: kind)) { profileRow in
+                profileEntry(profileRow, agent: row)
+            }
+            Button("New Profile…") {
+                profileSheets.openCreate(AgentProfileCreatePrefill(kind: kind))
+            }
+            .buttonStyle(.link)
+            .font(.callout)
+            .help(
+                "Add an account profile for \(kind.displayName). \(AgentProfileScopeCopy.changes) \(AgentProfileScopeCopy.doesNotChange)"
+            )
+            .tag(AgentsPanelSelection.newProfile(kind).tag)
+        }
+        DisclosureGroup(isExpanded: expansion(AgentsPanelModel.setupExpansionID(row.id))) {
+            AgentSetupRows(
+                cli: row.id, option: availability.option(for: row.id), owner: owner,
+                integration: integration, conductor: conductor)
+        } label: {
+            setupLabel(row)
+        }
+        .tag(AgentsPanelSelection.setup(row.id).tag)
+    }
+
+    private func setupLabel(_ row: AgentsPanelModel.AgentRow) -> some View {
+        HStack(spacing: RafuMetrics.space2) {
+            Text("Setup")
+            Spacer(minLength: RafuMetrics.space1)
+            if let state = row.setupState {
+                HStack(spacing: 4) {
+                    Image(systemName: AgentSetupPresentation.symbol(state))
+                        .accessibilityHidden(true)
+                    Text(AgentSetupPresentation.word(state))
+                }
+                .font(.caption)
+                .foregroundStyle(theme.palette.textSecondary)
+                .fixedSize()
+            }
+            AgentSetupHelpButton(cli: row.id)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(
+            ["\(row.launcher.displayName) setup", row.setupState.map(AgentSetupPresentation.word)]
+                .compactMap { $0 }.joined(separator: ", "))
+    }
+
+    private func profileEntry(
+        _ profileRow: AgentProfilesModel.Row, agent: AgentsPanelModel.AgentRow
+    )
+        -> some View
+    {
+        let state = profiles.state(of: profileRow)
+        let tag = AgentsPanelSelection.profile(profileRow.id).tag
+        let reveals = selection == tag
+        let ensembleReason = profileEnsembleReason(profileRow, state: state, agent: agent)
+        return AgentProfileListRow(isSelected: reveals) { showsButton in
+            AgentProfileRow(
+                name: profileRow.name, kind: profileRow.kind, icon: profileRow.icon,
+                folderPath: profileSheets.folder(of: profileRow), state: state,
+                email: showsEmail ? state.status?.email : nil,
+                expectedSignIn: profileRow.profile?.expectedSignIn, home: profiles.home,
+                style: .compact, showsPrimaryAction: showsButton,
+                perform: { profileSheets.perform($0, on: profileRow) })
+        }
+        .tag(tag)
+        .contextMenu {
+            if profileRow.profile == nil {
+                Button("Start in Terminal") { startInTerminal(agent.id) }
+                    .disabled(
+                        AgentsPanelModel.startDisabledReason(
+                            row: agent, hasFolder: session.rootURL != nil) != nil)
+            }
+            Button("Start on Ensemble") { startOnEnsemble(profileRow) }
+                .disabled(ensembleReason != nil)
+            Divider()
+            ForEach(profileMenuActions(profileRow), id: \.self) { action in
+                if action == .remove {
+                    Divider()
+                    Button(action.menuTitle, role: .destructive) {
+                        profileSheets.perform(action, on: profileRow)
+                    }
+                } else {
+                    Button(action.menuTitle) { profileSheets.perform(action, on: profileRow) }
+                }
+            }
+        }
+        .accessibilityActions {
+            if ensembleReason == nil {
+                Button("Start on Ensemble") { startOnEnsemble(profileRow) }
+            }
+            ForEach(profileMenuActions(profileRow), id: \.self) { action in
+                Button(action.menuTitle) { profileSheets.perform(action, on: profileRow) }
+            }
+        }
+    }
+
+    private func profileMenuActions(_ row: AgentProfilesModel.Row) -> [AgentProfileRowAction] {
+        [.check]
+            + (row.profile == nil
+                ? AgentProfileRowAction.defaultMenu : AgentProfileRowAction.profileMenu)
+    }
+
+    @ViewBuilder
+    private var foundRows: some View {
+        ForEach(profiles.foundFolders, id: \.folderName) { candidate in
+            AgentFoundFolderRow(candidate: candidate) {
+                profileSheets.openCreate(
+                    AgentProfileCreatePrefill(
+                        kind: candidate.kind, name: candidate.suggestedName,
+                        existingFolder: profiles.home + "/" + candidate.folderName))
+            }
+            .tag(AgentsPanelSelection.foundItem("folder." + candidate.folderName).tag)
+        }
+        ForEach(profiles.launchers) { launcher in
+            AgentLauncherScriptRow(
+                launcher: launcher, home: profiles.home, isAdded: profiles.isAdded(launcher)
+            ) {
+                guard let folder = launcher.folder else { return }
+                profileSheets.openCreate(
+                    AgentProfileCreatePrefill(
+                        kind: launcher.kind, name: launcher.suggestedName, existingFolder: folder))
+            }
+            .tag(AgentsPanelSelection.foundItem("launcher." + launcher.fileName).tag)
+        }
+    }
+
+    // MARK: - Sheets of setup (this window only)
+
+    private var setupSheetHost: some View {
+        Color.clear
+            .sheet(
+                item: Binding(
+                    get: { integration.pendingOwner == owner ? integration.pending : nil },
+                    set: { if $0 == nil, integration.pending != nil { integration.cancelReview() } }
+                )
+            ) { change in
+                AgentSetupReviewSheet(
+                    change: change, isBusy: integration.isBusy,
+                    onCancel: { integration.cancelReview() },
+                    onConfirm: { integration.apply() })
+            }
+    }
+
+    private var answersSheetHost: some View {
+        Color.clear
+            .sheet(
+                item: Binding(
+                    get: { integration.pendingOwner == owner ? integration.pendingAnswers : nil },
+                    set: {
+                        if $0 == nil, integration.pendingAnswers != nil {
+                            integration.cancelReview()
+                        }
+                    })
+            ) { change in
+                AgentHookReviewSheet(
+                    change: change, isBusy: integration.isBusy,
+                    onCancel: { integration.cancelReview() },
+                    onConfirm: { integration.applyAnswers() })
+            }
+    }
+
+    // MARK: - Actions
+
+    private func rosterActions(_ row: AgentsPanelModel.AgentRow) -> AgentRosterListRow.Actions {
+        AgentRosterListRow.Actions(
+            startInTerminal: { startInTerminal(row.id) },
+            startOnEnsemble: row.profileKind.map { kind in
+                { startOnEnsemble(AgentProfilesModel.Row(target: .default(kind))) }
+            },
+            startWithOptions: { session.presentAgentTerminalSheet(agent: row.id) },
+            signIn: row.profileKind.map { kind in
+                {
+                    profileSheets.perform(
+                        .signIn, on: AgentProfilesModel.Row(target: .default(kind)))
+                }
+            },
+            checkAgain: { checkAgain() },
+            showSetup: {
+                expansion(AgentsPanelModel.agentExpansionID(row.id)).wrappedValue = true
+                expansion(AgentsPanelModel.setupExpansionID(row.id)).wrappedValue = true
+                selection = AgentsPanelSelection.setup(row.id).tag
+            },
+            isEnabled: conductor.binding(for: row.id),
+            executablePath: availability.option(for: row.id)?.installedExecutableURL?.path)
+    }
+
+    /// Today's popover path: the launch service's specification, then a new
+    /// Agent Terminal in this workspace. Only a ready agent reaches it.
+    private func startInTerminal(_ cli: ConductorCLIID) {
+        guard let root = session.rootURL, let option = availability.option(for: cli),
+            option.isReady
+        else { return }
+        let model = conductor.defaultModel(for: cli)
+        guard
+            let specification = try? AgentTerminalLaunchService(workspaceRoot: root).specification(
+                option: option, model: model.isEmpty ? nil : model, startingDirectory: root)
+        else { return }
+        session.openAgentTerminal(spec: specification)
+    }
+
+    /// One new terminal node on the selected Ensemble, started at once with
+    /// this account. The person's action is the consent.
+    private func startOnEnsemble(_ row: AgentProfilesModel.Row) {
+        guard let board = session.selectedCanvas else { return }
+        CanvasAgentProfiles.shared.addAgentNode(
+            kind: row.kind, profile: row.profile, board: board, session: session)
+    }
+
+    private func profileEnsembleReason(
+        _ row: AgentProfilesModel.Row, state: AgentProfileCheckState,
+        agent: AgentsPanelModel.AgentRow
+    ) -> String? {
+        if let reason = AgentsPanelModel.ensembleDisabledReason(
+            row: agent, hasEnsemble: session.selectedCanvas != nil)
+        {
+            return reason
+        }
+        if let status = state.status?.state, status == .signedOut || status == .expired {
+            return "Sign in first"
+        }
+        return nil
+    }
+
+    private func connectFromCard(_ cli: ConductorCLIID) {
+        expansion(AgentsPanelModel.agentExpansionID(cli)).wrappedValue = true
+        expansion(AgentsPanelModel.setupExpansionID(cli)).wrappedValue = true
+        selection = AgentsPanelSelection.setup(cli).tag
+        integration.prepare(cli, removing: false, owner: owner)
+    }
+
+    /// Return on the selected row. Returns false when the row has none.
+    private func performPrimary(_ tag: String?, rows: [AgentsPanelModel.AgentRow]) -> Bool {
+        guard let tag, let target = AgentsPanelSelection(tag: tag) else { return false }
+        switch target {
+        case .agent(let cli):
+            guard let row = rows.first(where: { $0.id == cli }),
+                AgentsPanelModel.startDisabledReason(row: row, hasFolder: session.rootURL != nil)
+                    == nil
+            else { return false }
+            startInTerminal(cli)
+            return true
+        case .profile(let id):
+            guard let row = profiles.allRows.first(where: { $0.id == id }) else { return false }
+            profileSheets.perform(
+                AgentProfileRow.primaryAction(for: profiles.state(of: row)), on: row)
+            return true
+        case .newProfile(let kind):
+            profileSheets.openCreate(AgentProfileCreatePrefill(kind: kind))
+            return true
+        case .setup(let cli):
+            let binding = expansion(AgentsPanelModel.setupExpansionID(cli))
+            binding.wrappedValue.toggle()
+            return true
+        case .running(let id):
+            session.revealTerminalSession(id)
+            return true
+        case .found, .foundItem:
+            return false
+        }
+    }
+}
+
+/// The list tags of the Agents pane, as strings for `List(selection:)`.
+enum AgentsPanelSelection: Equatable {
+    case agent(ConductorCLIID)
+    case profile(String)
+    case newProfile(AgentProfileKind)
+    case setup(ConductorCLIID)
+    case running(UUID)
+    case found
+    case foundItem(String)
+
+    var tag: String {
+        switch self {
+        case .agent(let cli): "agent:\(cli.rawValue)"
+        case .profile(let id): "profile:\(id)"
+        case .newProfile(let kind): "new-profile:\(kind.rawValue)"
+        case .setup(let cli): "setup:\(cli.rawValue)"
+        case .running(let id): "running:\(id.uuidString)"
+        case .found: "found"
+        case .foundItem(let id): "found:\(id)"
+        }
+    }
+
+    init?(tag: String) {
+        let parts = tag.split(separator: ":", maxSplits: 1).map(String.init)
+        let value = parts.count == 2 ? parts[1] : ""
+        switch parts.first {
+        case "agent":
+            guard let cli = ConductorCLIID(rawValue: value) else { return nil }
+            self = .agent(cli)
+        case "profile": self = .profile(value)
+        case "new-profile":
+            guard let kind = AgentProfileKind(rawValue: value) else { return nil }
+            self = .newProfile(kind)
+        case "setup":
+            guard let cli = ConductorCLIID(rawValue: value) else { return nil }
+            self = .setup(cli)
+        case "running":
+            guard let id = UUID(uuidString: value) else { return nil }
+            self = .running(id)
+        case "found": self = value.isEmpty ? .found : .foundItem(value)
+        default: return nil
+        }
+    }
+}
+
+/// One agent row: the shared roster row, and at the trailing edge (on
+/// hover, on selection, and always for VoiceOver) its main control. Each
+/// action is also in the context menu and is an accessibility action.
+private struct AgentRosterListRow: View {
+    struct Actions {
+        let startInTerminal: () -> Void
+        /// Claude Code and Codex only.
+        let startOnEnsemble: (() -> Void)?
+        let startWithOptions: () -> Void
+        /// Claude Code and Codex only: the Default account's sign-in sheet.
+        let signIn: (() -> Void)?
+        let checkAgain: () -> Void
+        let showSetup: () -> Void
+        let isEnabled: Binding<Bool>
+        let executablePath: String?
+    }
+
+    let row: AgentsPanelModel.AgentRow
+    let isSelected: Bool
+    let hasFolder: Bool
+    let hasEnsemble: Bool
+    let actions: Actions
+
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @State private var isHovering = false
+
+    private var revealsControl: Bool { isHovering || isSelected || voiceOver }
+    private var startReason: String? {
+        AgentsPanelModel.startDisabledReason(row: row, hasFolder: hasFolder)
+    }
+    private var ensembleReason: String? {
+        AgentsPanelModel.ensembleDisabledReason(row: row, hasEnsemble: hasEnsemble)
+    }
+    private var isSignedOut: Bool {
+        if case .unavailable = row.launcher.state, !row.launcher.isNotInstalled { return true }
+        return false
+    }
+
+    var body: some View {
+        AgentRosterRowContent(
+            row: row.launcher, needsSetup: row.needsSetup,
+            showsStateWord: !(revealsControl && row.launcher.isLaunchable)
+        ) {
+            if revealsControl { trailingControl }
+        }
+        .onHover { isHovering = $0 }
+        .help(row.tooltip)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(row.accessibilityLabel)
+        .contextMenu { menuItems }
+        .accessibilityActions {
+            if startReason == nil {
+                Button("Start in Terminal", action: actions.startInTerminal)
+            }
+            if let startOnEnsemble = actions.startOnEnsemble, ensembleReason == nil {
+                Button("Start on Ensemble", action: startOnEnsemble)
+            }
+            if isSignedOut, let signIn = actions.signIn {
+                Button("Sign In", action: signIn)
+            }
+            if row.isInstalled { Button("Show Setup", action: actions.showSetup) }
+        }
+    }
+
+    @ViewBuilder
+    private var trailingControl: some View {
+        if row.launcher.isLaunchable {
+            Menu {
+                startItems
+            } label: {
+                Label("Start", systemImage: "play")
+                    .labelStyle(.iconOnly)
+            } primaryAction: {
+                actions.startInTerminal()
+            }
+            .menuStyle(.borderlessButton)
+            .controlSize(.small)
+            .fixedSize()
+            .disabled(startReason != nil && ensembleReason != nil)
+            .help(
+                startReason.map { "Start: \($0)" }
+                    ?? "Start \(row.launcher.displayName) in a new terminal. Use the arrow for other ways to start."
+            )
+            .accessibilityLabel("Start \(row.launcher.displayName)")
+        } else if isSignedOut, let signIn = actions.signIn {
+            Button("Sign In…", action: signIn)
+                .controlSize(.small)
+                .help("Sign in to \(row.launcher.displayName) in a visible terminal.")
+        }
+    }
+
+    @ViewBuilder
+    private var startItems: some View {
+        Button("Start in Terminal", action: actions.startInTerminal)
+            .disabled(startReason != nil)
+            .help(startReason ?? "")
+        if let startOnEnsemble = actions.startOnEnsemble {
+            Button("Start on Ensemble", action: startOnEnsemble)
+                .disabled(ensembleReason != nil)
+                .help(ensembleReason ?? "")
+        }
+        Button("Start with Options…", action: actions.startWithOptions)
+            .disabled(startReason != nil)
+    }
+
+    @ViewBuilder
+    private var menuItems: some View {
+        if row.launcher.isLaunchable { startItems }
+        if isSignedOut, let signIn = actions.signIn {
+            Button("Sign In…", action: signIn)
+        }
+        Divider()
+        Button("Check Again", action: actions.checkAgain)
+        if row.isInstalled {
+            Button("Show Setup", action: actions.showSetup)
+            Toggle("Enabled", isOn: actions.isEnabled)
+        }
+        if let path = actions.executablePath {
+            Button("Show in Finder") {
+                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+            }
+        }
+    }
+}
+
+/// A profile row whose Sign In… or Check button shows on hover, on
+/// selection, and always for VoiceOver.
+private struct AgentProfileListRow<Content: View>: View {
+    let isSelected: Bool
+    @ViewBuilder let content: (Bool) -> Content
+
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @State private var isHovering = false
+
+    var body: some View {
+        content(isHovering || isSelected || voiceOver)
+            .onHover { isHovering = $0 }
+    }
+}
+
+/// One agent session that runs in this window.
+private struct AgentRunningListRow: View {
+    let row: AgentsPanelModel.RunningRow
+    @Environment(\.rafuTheme) private var theme
+
+    var body: some View {
+        HStack(spacing: RafuMetrics.space2) {
+            AgentIconView(cli: row.cli, size: 16)
+                .frame(width: 18, height: 18)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(row.title).lineLimit(1).truncationMode(.tail)
+                Text(row.detail)
+                    .font(.caption)
+                    .foregroundStyle(theme.palette.textMuted)
+                    .lineLimit(1)
+            }
+            .layoutPriority(1)
+            Spacer(minLength: RafuMetrics.space1)
+            HStack(spacing: 4) {
+                Image(systemName: row.symbol).accessibilityHidden(true)
+                Text(row.stateWord).lineLimit(1)
+            }
+            .font(.caption)
+            .foregroundStyle(theme.palette.textSecondary)
+            .fixedSize()
+        }
+        .help("\(row.title): \(row.stateWord). Return or a double-click shows it.")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(row.accessibilityLabel)
+    }
+}

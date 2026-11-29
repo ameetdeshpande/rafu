@@ -1,4 +1,5 @@
 import Foundation
+import RafuCore
 import SwiftTerm
 
 /// The Conductor contract surface (ADR 0018, conductor/C0-shim.md): every
@@ -370,6 +371,12 @@ nonisolated enum RafuConductorEnvironment {
     /// Deliberately distinct from `curatedPath`: widening where Rafu will
     /// LOOK for a CLI is not the same as widening what a child inherits, and
     /// only the former is safe to derive from the user's environment.
+    ///
+    /// Rafu's own Ensemble launcher folders (`rafu-canvas-shell-<id>`) never
+    /// appear. When Rafu is started from one of its own terminals, that
+    /// folder leads the inherited `PATH`; its `claude` and `codex` scripts
+    /// run `$RAFU_CANVAS_BRIDGE_CLI`, which a curated child environment does
+    /// not have, so a discovered wrapper exits at once with status 127.
     static func discoverySearchPath(
         hostSearchPath: String = ProcessInfo.processInfo.environment[
             RafuConductorEnvironment.path] ?? ""
@@ -377,7 +384,7 @@ nonisolated enum RafuConductorEnvironment {
         var seen: Set<String> = []
         var components: [String] = []
         let candidates =
-            hostSearchPath.split(separator: ":").map(String.init)
+            withoutLauncherFolders(hostSearchPath).split(separator: ":").map(String.init)
             + curatedPath.split(separator: ":").map(String.init)
             + versionManagerBinDirectories.map(\.path)
         for component in candidates
@@ -385,6 +392,18 @@ nonisolated enum RafuConductorEnvironment {
             components.append(component)
         }
         return components.joined(separator: ":")
+    }
+
+    /// `path` without any Rafu Ensemble launcher folder (a component whose
+    /// last name starts with `CanvasBridgeLaunch.wrapperDirectoryPrefix`).
+    /// The other components keep their order.
+    static func withoutLauncherFolders(_ path: String) -> String {
+        path.split(separator: ":", omittingEmptySubsequences: false)
+            .filter { component in
+                let name = component.split(separator: "/").last.map(String.init) ?? ""
+                return !name.hasPrefix(CanvasBridgeLaunch.wrapperDirectoryPrefix)
+            }
+            .joined(separator: ":")
     }
 
     /// The minimal, explicit environment every Conductor child receives: the

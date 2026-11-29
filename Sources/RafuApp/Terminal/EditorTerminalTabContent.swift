@@ -77,6 +77,12 @@ struct TerminalHostView: NSViewRepresentable {
     var isFocusedPane = true
     var requestFocusToken: UInt64 = 0
     var onDidBecomeFirstResponder: ((TerminalPaneID) -> Void)?
+    /// When the mount permission turns false after the process has ended,
+    /// keep the emulator view (and its last text) on screen instead of
+    /// detaching it. Nothing is respawned: the permission stays false. The
+    /// agent profile sign-in sheet sets it so the user can read why a process
+    /// ended at once.
+    var keepsExitedContent = false
 
     func makeCoordinator() -> Coordinator {
         Coordinator()
@@ -86,6 +92,9 @@ struct TerminalHostView: NSViewRepresentable {
 
     func updateNSView(_ container: NativeContentMount, context: Context) {
         guard canMount() else {
+            if keepsExitedContent, controller.showsShellExitedOverlay, container.hosted != nil {
+                return
+            }
             context.coordinator.invalidatePendingFocusRequest()
             container.detach()
             return

@@ -33,6 +33,10 @@ nonisolated struct AgentTerminalOption: Equatable, Identifiable, Sendable {
     /// Visible when a launch shape could not be verified locally. The CLI
     /// still launches bare; Rafu never guesses a vendor model flag.
     let launchVerificationNote: String?
+    /// The installed CLI and its version, also when it is not signed in.
+    /// For the Agents pane's About row; no extra process runs for them.
+    var installedExecutableURL: URL? = nil
+    var version: String? = nil
 
     var isReady: Bool {
         availability.executableURL != nil
@@ -162,7 +166,9 @@ struct AgentTerminalLaunchService {
                     availability: availability,
                     curatedModels: adapter.curatedModels().map(\.id),
                     defaultModel: storedDefault.isEmpty ? nil : storedDefault,
-                    launchVerificationNote: shape.verification.note
+                    launchVerificationNote: shape.verification.note,
+                    installedExecutableURL: probe.installed ? probe.executableURL : nil,
+                    version: probe.installed ? probe.version : nil
                 ))
         }
         return result

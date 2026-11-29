@@ -105,7 +105,7 @@ struct ConductorModelResolutionTests {
     @Test("One unset wording, referenced rather than retyped, across every surface")
     func unsetWordingIsCentralised() throws {
         let sites = [
-            "Sources/RafuApp/Settings/ConductorSettingsTab.swift"
+            "Sources/RafuApp/Agents/AgentDefaultModelMenu.swift"
         ]
         for site in sites {
             let text = try Self.source(site)

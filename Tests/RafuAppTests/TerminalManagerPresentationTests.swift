@@ -173,10 +173,11 @@ func managerPresentationInputsStaySeparate() {
 
 @Suite("Terminal manager source contract")
 struct TerminalManagerSourceContractTests {
-    /// Sidebar redesign ("tuned rows"): Start Agent is a header button and an
-    /// empty-state button that open the same popover; rows are 40 pt two-line
-    /// rows with no card, the title tail-truncates, and the count is plain.
-    @Test("The panel uses the shared header, a Start Agent popover, and tuned 40 point rows")
+    /// Sidebar redesign ("tuned rows"): rows are 40 pt two-line rows with no
+    /// card, the title tail-truncates, and the count is plain. Agents start
+    /// from the Agents pane: the header has no Start Agent control, and the
+    /// empty state's "Start Agent…" shows that pane.
+    @Test("The panel uses the shared header, no Start Agent popover, and tuned 40 point rows")
     func compactTerminalManagerGeometry() throws {
         let panel = try Self.source("Sources/RafuApp/Views/WorkspaceTerminalsPanelView.swift")
 
@@ -184,13 +185,10 @@ struct TerminalManagerSourceContractTests {
         #expect(panel.contains(#"title: "Terminals""#))
         #expect(panel.contains("RafuPanelHeaderCount("))
         #expect(panel.contains("TerminalNaming.terminalCountLabel(count)"))
-        #expect(panel.contains("AgentStartMenuView("))
-        #expect(panel.contains("agentStartControl(style: .headerIcon)"))
-        #expect(panel.contains("agentStartControl(style: .emptyStateButton)"))
-        #expect(panel.contains(".popover(isPresented: $isPresented, arrowEdge: .bottom)"))
-        #expect(panel.contains(#"Label("Start Agent", glyph: AgentSymbols.agentTerminal)"#))
-        #expect(panel.contains(#"Text("Start Agent")"#))
-        #expect(panel.contains("AgentLauncherModel.checkingLine(agentCount: rows.count)"))
+        #expect(!panel.contains("AgentStartMenuView"))
+        #expect(!panel.contains("agentStartControl"))
+        #expect(!panel.contains("AgentTerminalLaunchService"))
+        #expect(panel.contains(#"Button("Start Agent…") { session.showNavigator(.agents) }"#))
         #expect(!panel.contains("LazyVGrid"))
         #expect(panel.contains("Text(row.rowTitle)"))
         // Native list (direction A): the stacked `LazyVStack` became a
@@ -211,7 +209,7 @@ struct TerminalManagerSourceContractTests {
         let panel = try Self.source("Sources/RafuApp/Views/WorkspaceTerminalsPanelView.swift")
         let header = try Self.section(
             named: "private func header(count: Int) -> some View",
-            until: "/// The launcher's only path to a spawn",
+            until: "/// Compact sidebar empty state with the two ways to start",
             in: panel
         )
 
@@ -226,16 +224,19 @@ struct TerminalManagerSourceContractTests {
         #expect(!header.contains("TerminalShellPickerView("))
     }
 
-    @Test("Launcher help and accessibility carry provider readiness and unavailable reasons")
+    /// The agent row moved from the Terminals pane's former popover to the
+    /// Agents pane (`AgentRosterRowContent`), with the same state words.
+    @Test("Agent rows carry provider readiness and unavailable reasons as text")
     func launcherStateRemainsTextualAndAccessible() throws {
-        let panel = try Self.source("Sources/RafuApp/Views/WorkspaceTerminalsPanelView.swift")
+        let roster = try Self.source("Sources/RafuApp/Agents/AgentRosterRowContent.swift")
+        let pane = try Self.source("Sources/RafuApp/Agents/AgentsPanelView.swift")
 
-        #expect(panel.contains(".help(row.tooltip)"))
-        #expect(panel.contains("Text(row.stateLabel)"))
-        #expect(panel.contains(".accessibilityLabel(row.accessibilityLabel)"))
-        #expect(panel.contains(#"Image(systemName: "checkmark")"#))
-        #expect(panel.contains(#"Image(systemName: "exclamationmark.triangle")"#))
-        #expect(panel.contains("ProgressView()"))
+        #expect(pane.contains(".help(row.tooltip)"))
+        #expect(roster.contains("Text(row.stateLabel)"))
+        #expect(pane.contains(".accessibilityLabel(row.accessibilityLabel)"))
+        #expect(roster.contains(#"Image(systemName: "checkmark")"#))
+        #expect(roster.contains("exclamationmark.triangle"))
+        #expect(roster.contains("ProgressView()"))
     }
 
     @Test("Terminal group and pane menus are compact, accessible, and pane scoped")

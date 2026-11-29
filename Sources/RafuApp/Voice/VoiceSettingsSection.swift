@@ -76,7 +76,7 @@ struct VoiceSettingsSection: View {
             Toggle("Speak when an agent finishes or needs you", isOn: $speaksAgentUpdates)
             if speaksAgentUpdates, activity.connectedProviders.isEmpty {
                 Label(
-                    "Connect agent hooks in Settings ▸ Agents ▸ Activity tracking. Without them, Rafu cannot tell when an agent is done.",
+                    "Connect each agent in its Setup in the Agents pane. Without its activity hooks, Rafu cannot tell when an agent is done.",
                     systemImage: "info.circle"
                 )
                 .font(.caption)

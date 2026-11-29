@@ -120,15 +120,16 @@ struct SettingsPresentationTests {
         #expect(!ensemble.contains("Verb version"))
     }
 
-    @Test("Agent model labels can shrink without hiding the refresh control")
-    func agentModelCellHasBoundedLabel() throws {
-        let source = try Self.source("Sources/RafuApp/Settings/ConductorSettingsTab.swift")
-        let cell = try #require(
-            source.components(separatedBy: "private struct ConductorDefaultModelCell: View").last)
-        #expect(cell.contains(".pickerStyle(.inline)"))
-        #expect(cell.contains(".truncationMode(.middle)"))
-        #expect(cell.contains(".frame(minWidth: 0, maxWidth: .infinity)"))
-        #expect(cell.contains(".frame(width: 18)"))
+    @Test("The agent default model menu label can shrink in the narrow sidebar")
+    func agentModelMenuHasBoundedLabel() throws {
+        let source = try Self.source("Sources/RafuApp/Agents/AgentDefaultModelMenu.swift")
+        let menu = try #require(
+            source.components(separatedBy: "struct AgentDefaultModelMenu: View").last)
+        #expect(menu.contains(".pickerStyle(.inline)"))
+        #expect(menu.contains(".truncationMode(.middle)"))
+        #expect(menu.contains(".frame(minWidth: 0)"))
+        #expect(menu.contains(#"Button("Refresh List")"#))
+        #expect(menu.contains(#"Button("Custom…")"#))
     }
 
     private static func source(_ path: String, file: StaticString = #filePath) throws -> String {

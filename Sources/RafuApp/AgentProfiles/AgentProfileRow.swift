@@ -39,7 +39,16 @@ enum AgentProfileRowAction: Hashable {
 /// Standalone: plain values and one action closure, no Settings model and no
 /// `Form` layout, so the Navigator sidebar and a Start Agent popover can use
 /// it too. The text part is one accessibility element.
+///
+/// Two styles: `.regular` (two lines with the folder and a bordered chip,
+/// for a wide surface) and `.compact` (one line: icon, name, glyph and word,
+/// for the Agents pane; the folder is the accessibility value and the help).
 struct AgentProfileRow: View {
+    enum Style: Equatable {
+        case regular
+        case compact
+    }
+
     let name: String
     let kind: AgentProfileKind
     let icon: AgentProfileIcon
@@ -50,21 +59,36 @@ struct AgentProfileRow: View {
     var email: String?
     var expectedSignIn: AgentProfileSignInKind?
     var home: String = NSHomeDirectory()
+    var style: Style = .regular
     var showsPrimaryAction = true
     /// Empty: no More menu.
     var moreActions: [AgentProfileRowAction] = []
     let perform: (AgentProfileRowAction) -> Void
 
     var body: some View {
-        HStack(alignment: .center, spacing: RafuMetrics.space3) {
-            AgentProfileRowSummary(
-                name: name, kind: kind, icon: icon, folderPath: folderPath, state: state,
-                email: email, expectedSignIn: expectedSignIn, home: home)
-            Spacer(minLength: RafuMetrics.space2)
-            if showsPrimaryAction { primaryButton }
-            if !moreActions.isEmpty { moreMenu }
+        switch style {
+        case .regular:
+            HStack(alignment: .center, spacing: RafuMetrics.space3) {
+                AgentProfileRowSummary(
+                    name: name, kind: kind, icon: icon, folderPath: folderPath, state: state,
+                    email: email, expectedSignIn: expectedSignIn, home: home)
+                Spacer(minLength: RafuMetrics.space2)
+                if showsPrimaryAction { primaryButton }
+                if !moreActions.isEmpty { moreMenu }
+            }
+            .padding(.vertical, 2)
+        case .compact:
+            HStack(spacing: RafuMetrics.space2) {
+                AgentProfileCompactSummary(
+                    name: name, kind: kind, icon: icon, folderPath: folderPath, state: state,
+                    email: email, expectedSignIn: expectedSignIn, home: home)
+                if showsPrimaryAction {
+                    primaryButton
+                        .controlSize(.small)
+                }
+                if !moreActions.isEmpty { moreMenu }
+            }
         }
-        .padding(.vertical, 2)
     }
 
     /// The primary action for a state: Sign In… when signed out or expired.
@@ -104,6 +128,71 @@ struct AgentProfileRow: View {
         .fixedSize()
         .help("More actions for \(name)")
         .accessibilityLabel("More actions for \(name)")
+    }
+}
+
+/// The one-line text part of a compact row: icon, name, then the status
+/// glyph and word at the trailing edge. One accessibility element; the
+/// folder is its value and, with the status help, its tooltip.
+private struct AgentProfileCompactSummary: View {
+    @Environment(\.rafuTheme) private var theme
+    let name: String
+    let kind: AgentProfileKind
+    let icon: AgentProfileIcon
+    let folderPath: String
+    let state: AgentProfileCheckState
+    let email: String?
+    let expectedSignIn: AgentProfileSignInKind?
+    let home: String
+
+    var body: some View {
+        HStack(spacing: RafuMetrics.space2) {
+            AgentProfileIconView(icon, size: 16)
+                .frame(width: 18, height: 18)
+            Text(name)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .layoutPriority(1)
+            Spacer(minLength: RafuMetrics.space1)
+            HStack(spacing: 4) {
+                if let symbol = AgentProfileStatusPresentation.symbol(state) {
+                    Image(systemName: symbol)
+                        .foregroundStyle(colour)
+                } else {
+                    ProgressView().controlSize(.mini)
+                }
+                Text(AgentProfileStatusPresentation.word(state))
+                    .lineLimit(1)
+            }
+            .font(.caption)
+            .foregroundStyle(theme.palette.textSecondary)
+            .fixedSize()
+        }
+        .contentShape(.rect)
+        .help(tooltip)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(
+            AgentProfileStatusPresentation.accessibilityLabel(
+                name: name, kind: kind, state: state, email: email, folder: nil)
+        )
+        .accessibilityValue(AgentProfileSignIn.abbreviated(folderPath, home: home))
+    }
+
+    private var tooltip: String {
+        let folder = AgentProfileSignIn.abbreviated(folderPath, home: home)
+        let help = AgentProfileStatusPresentation.help(
+            state, kind: kind, folder: folderPath, home: home, expectedSignIn: expectedSignIn,
+            now: Date())
+        return ([folder, email, help].compactMap { $0 }).joined(separator: "\n")
+    }
+
+    private var colour: Color {
+        switch AgentProfileStatusPresentation.tone(state) {
+        case .good: theme.palette.success
+        case .neutral: theme.palette.textSecondary
+        case .warning: theme.palette.warning
+        case .bad: theme.palette.error
+        }
     }
 }
 

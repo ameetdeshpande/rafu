@@ -83,6 +83,31 @@ final class WorkspaceWindowRegistry {
             session: session
         )
         applyPendingGotoIfReady(to: key)
+        if let pendingNavigatorForNewWindow, identity.1 >= pendingNavigatorForNewWindow.order {
+            self.pendingNavigatorForNewWindow = nil
+            session.showNavigator(pendingNavigatorForNewWindow.mode)
+        }
+    }
+
+    /// A Navigator pane to show in the next window that registers (Settings
+    /// ▸ Agents ▸ Show Agents with no workspace window open).
+    private var pendingNavigatorForNewWindow: (mode: WorkspaceNavigatorMode, order: Int)?
+
+    /// The session of the key workspace window, else the first one, with or
+    /// without a folder.
+    func frontmostSession() -> WorkspaceSession? {
+        orderedEntries().lazy.compactMap(\.session).first
+    }
+
+    /// Opens a new workspace window that shows `mode` once it registers.
+    @discardableResult
+    func openWorkspaceWindow(showing mode: WorkspaceNavigatorMode) -> Bool {
+        pendingNavigatorForNewWindow = (mode, nextRegistrationOrder)
+        guard openWorkspaceWindow() else {
+            pendingNavigatorForNewWindow = nil
+            return false
+        }
+        return true
     }
 
     func deregister(session: WorkspaceSession) {

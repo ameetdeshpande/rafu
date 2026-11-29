@@ -3,7 +3,7 @@ import SwiftUI
 
 /// The left sidebar's content: whichever section `session.navigatorMode`
 /// selects. Files keeps its own tree view (`WorkspaceSidebarView`); this
-/// hosts the other five sections, each a peer in the same pane.
+/// hosts the other sections, each a peer in the same pane.
 struct WorkspaceSidebarPanelView: View {
     @Bindable var session: WorkspaceSession
     @Environment(\.rafuTheme) private var theme
@@ -31,6 +31,8 @@ struct WorkspaceSidebarPanelView: View {
             WorkspaceTerminalsPanelView(session: session)
         case .ensemble:
             CanvasNavigatorPanelView(session: session)
+        case .agents:
+            AgentsPanelView(session: session)
         case .history:
             AgentHistoryPanelView(session: session)
         case .meetings:
@@ -93,7 +95,8 @@ struct WorkbenchNavigatorColumn: View {
 }
 
 /// The one always-visible icon rail (user decision 2026-10-19): every
-/// navigator mode (Files, Search, Source Control, Terminals, Ensembles, History) lives
+/// navigator mode (Files, Search, Source Control, Terminals, Ensembles, Agents,
+/// History, Meetings) lives
 /// here, selecting which section the left sidebar shows. This supersedes
 /// ADR 0003's right-rail mode placement — there is no right rail and no
 /// right utility panel anymore. The rail itself is never gated on
@@ -148,7 +151,8 @@ struct WorkspaceActivityRail: View {
 
     private func railButton(_ mode: WorkspaceNavigatorMode) -> some View {
         // Files needs no open workspace — it shows "Open a folder to begin"
-        // itself — and Meetings needs none either (macOS 26 only), so they
+        // itself — and Agents and Meetings need none either (Meetings: macOS 26
+        // only), so they
         // stay enabled and can show as selected without one; the other
         // modes need a workspace for both.
         let isEnabled = session.isNavigatorModeAvailable(mode)

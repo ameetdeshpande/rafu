@@ -85,15 +85,11 @@ struct CanvasAgentProfileMenuLabel: View {
     }
 }
 
-/// Opens Settings ▸ Agents, where the profiles are made and removed.
+/// Shows the Agents pane, where the profiles are made and removed.
 struct CanvasAgentProfileManageButton: View {
-    @Environment(\.openSettings) private var openSettings
-
     var body: some View {
         Button("Manage Profiles…") {
-            SettingsPaneRouter.shared.request(.agents)
-            NSApp.activate()
-            openSettings()
+            AgentsPaneRouter.showAgentsPane()
         }
     }
 }

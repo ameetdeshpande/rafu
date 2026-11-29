@@ -238,6 +238,24 @@ nonisolated struct ConductorSkillInstallationResult: Equatable, Sendable {
     var didChangeAnything: Bool { !created.isEmpty || !replaced.isEmpty }
 }
 
+/// One skill at one destination, file by file, before any write.
+nonisolated struct ConductorSkillInstallPlan: Equatable, Sendable {
+    let skill: String
+    /// The skill folder, for example `~/.claude/skills/rafu-ensemble`.
+    let folder: String
+    /// Files Rafu would create.
+    let missing: [String]
+    /// Files that differ from this Rafu version; Rafu would replace them.
+    let different: [String]
+    /// Files that are already the same.
+    let identical: [String]
+
+    /// True when the install would write nothing.
+    var isInPlace: Bool { missing.isEmpty && different.isEmpty }
+    /// True when no file of this skill is there.
+    var isAbsent: Bool { different.isEmpty && identical.isEmpty }
+}
+
 nonisolated enum ConductorSkillInstallationError: Error, Equatable, LocalizedError, Sendable {
     case pathIsNotDirectory(String)
     case unsafePath(String)
@@ -311,6 +329,35 @@ nonisolated struct ConductorSkillInstaller: Sendable {
             }
         }
         return conflicts.sorted()
+    }
+
+    /// What an install at `destination` would do, file by file. Writes
+    /// nothing. The Agents pane shows it in the Connect review and uses it
+    /// for the skill part of an agent's setup state.
+    @concurrent
+    func plan(at destination: ConductorSkillDestination) async throws -> ConductorSkillInstallPlan {
+        try Task.checkCancellation()
+        let root = destinationRootURL(for: destination)
+        for directory in destinationDirectories(for: destination, root: root) {
+            try validateDirectoryIfPresent(directory)
+        }
+        var missing: [String] = []
+        var different: [String] = []
+        var identical: [String] = []
+        for file in catalog.manifest {
+            try Task.checkCancellation()
+            let url = file.pathComponents.reduce(root) { partial, component in
+                partial.appending(path: component, directoryHint: .notDirectory)
+            }
+            switch try classifyExistingFile(at: url, expected: try catalog.data(for: file)) {
+            case .missing: missing.append(file.relativePath)
+            case .different: different.append(file.relativePath)
+            case .identical: identical.append(file.relativePath)
+            }
+        }
+        return ConductorSkillInstallPlan(
+            skill: catalog.skill, folder: root.path, missing: missing.sorted(),
+            different: different.sorted(), identical: identical.sorted())
     }
 
     @concurrent
