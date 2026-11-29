@@ -75,6 +75,9 @@ public nonisolated struct AgentProfile: Codable, Hashable, Sendable, Identifiabl
     /// `true` when Rafu made the folder, so a later remove may offer to delete
     /// it. Rafu never deletes a folder it did not make.
     public var createdByRafu: Bool
+    /// The icon the user picked, or `nil` for the default mark. A caller
+    /// stores only an icon that the app catalogue validated.
+    public var icon: AgentProfileIcon?
 
     public init(
         id: UUID = UUID(),
@@ -83,7 +86,8 @@ public nonisolated struct AgentProfile: Codable, Hashable, Sendable, Identifiabl
         configDirectory: String,
         cleansProviderVariables: Bool = true,
         expectedSignIn: AgentProfileSignInKind? = nil,
-        createdByRafu: Bool = false
+        createdByRafu: Bool = false,
+        icon: AgentProfileIcon? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -92,11 +96,12 @@ public nonisolated struct AgentProfile: Codable, Hashable, Sendable, Identifiabl
         self.cleansProviderVariables = cleansProviderVariables
         self.expectedSignIn = expectedSignIn
         self.createdByRafu = createdByRafu
+        self.icon = icon
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, kind, name, configDirectory, cleansProviderVariables, expectedSignIn,
-            createdByRafu
+            createdByRafu, icon
     }
 
     public init(from decoder: any Decoder) throws {
@@ -110,6 +115,7 @@ public nonisolated struct AgentProfile: Codable, Hashable, Sendable, Identifiabl
         expectedSignIn = try container.decodeIfPresent(
             AgentProfileSignInKind.self, forKey: .expectedSignIn)
         createdByRafu = try container.decodeIfPresent(Bool.self, forKey: .createdByRafu) ?? false
+        icon = try container.decodeIfPresent(AgentProfileIcon.self, forKey: .icon)
     }
 }
 

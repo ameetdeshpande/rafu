@@ -301,3 +301,24 @@ struct AgentProfileCodingTests {
         #expect(AgentProfileKind.codex.folderVariable == "CODEX_HOME")
     }
 }
+
+@Suite("Agent profile icon field")
+struct AgentProfileIconFieldTests {
+    @Test("A stored profile with no icon key decodes with no icon, and an icon round-trips")
+    func iconIsOptionalAndRoundTrips() throws {
+        let old = Data(
+            #"{"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","kind":"claude","name":"Personal","configDirectory":"/Users/x/.claude-personal"}"#
+                .utf8)
+        let decoded = try JSONDecoder().decode(AgentProfile.self, from: old)
+        #expect(decoded.icon == nil)
+        #expect(
+            !String(decoding: try JSONEncoder().encode(decoded), as: UTF8.self).contains("icon"))
+
+        var withIcon = decoded
+        withIcon.icon = AgentProfileIcon.fallback
+        let again = try JSONDecoder().decode(
+            AgentProfile.self, from: try JSONEncoder().encode(withIcon))
+        #expect(again.icon == AgentProfileIcon.fallback)
+        #expect(again == withIcon)
+    }
+}
