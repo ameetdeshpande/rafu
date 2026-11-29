@@ -537,38 +537,55 @@ nonisolated struct NotchIslandUsageGlance: Equatable, Sendable {
     let percentText: String
     let level: UsageRingLevel
     let tone: UsageRingTone
-    /// `"Usage: Claude, 5-hour session 83%"` — VoiceOver's reading.
+    /// `"Usage: Claude, 5-hour session 83%"` — VoiceOver's reading. With
+    /// agent profiles it names the account first: `"Usage: Personal, Codex,
+    /// 5-hour session 83%"`.
     let spokenLabel: String
 
+    /// One agent profile account that joins the choice.
+    nonisolated struct Account: Equatable, Sendable {
+        let snapshot: UsageSnapshot
+        let observedAt: Date?
+        /// The profile name, or "Codex 2" with the names switch off.
+        let label: String
+    }
+
     /// Picks the window with the worst `UsageRingLevel` across every
-    /// front-line provider's ring windows; a tie goes to the window closest
-    /// to its limit (the highest used fraction, which is the LOWEST fraction
-    /// in Remaining mode), then to the earlier window. `nil` when no
-    /// front-line provider has a window with a percentage.
+    /// front-line provider's ring windows and every profile account's ring
+    /// windows; a tie goes to the window closest to its limit (the highest
+    /// used fraction, which is the LOWEST fraction in Remaining mode), then
+    /// to the earlier window. `nil` when no snapshot has a window with a
+    /// percentage. `defaultLabel` names a default account ("Default") when
+    /// its agent also has profile accounts.
     static func resolve(
         frontLine: [UsageSnapshot], observedAt: [UsageProviderID: Date],
-        mode: UsageDisplayMode, displayName: (UsageProviderID) -> String, now: Date
+        mode: UsageDisplayMode, displayName: (UsageProviderID) -> String, now: Date,
+        accounts: [Account] = [], defaultLabel: (UsageProviderID) -> String? = { _ in nil }
     ) -> NotchIslandUsageGlance? {
-        var best: (arc: UsageRingArc, name: String)?
-        for snapshot in frontLine {
+        let candidates =
+            frontLine.map { ($0, observedAt[$0.providerID], defaultLabel($0.providerID)) }
+            + accounts.map { ($0.snapshot, $0.observedAt, Optional($0.label)) }
+        var best: (arc: UsageRingArc, name: String, account: String?)?
+        for (snapshot, observed, account) in candidates {
             let name = displayName(snapshot.providerID)
             guard
                 let cluster = UsageRingClusterBuilder.make(
-                    snapshot: snapshot, observedAt: observedAt[snapshot.providerID], mode: mode,
+                    snapshot: snapshot, observedAt: observed, mode: mode,
                     displayName: name, now: now)
             else { continue }
             for arc in cluster.legend {
                 guard let current = best else {
-                    best = (arc, name)
+                    best = (arc, name, account)
                     continue
                 }
                 if isMoreConstrained(arc, than: current.arc, mode: mode) {
-                    best = (arc, name)
+                    best = (arc, name, account)
                 }
             }
         }
-        guard let (arc, name) = best else { return nil }
-        let spokenName = mode == .remaining ? "\(name) remaining" : name
+        guard let (arc, name, account) = best else { return nil }
+        let agentName = mode == .remaining ? "\(name) remaining" : name
+        let spokenName = account.map { "\($0), \(agentName)" } ?? agentName
         var spoken = "Usage: \(spokenName), \(arc.title) \(arc.percentText)"
         switch arc.level {
         case .normal: break

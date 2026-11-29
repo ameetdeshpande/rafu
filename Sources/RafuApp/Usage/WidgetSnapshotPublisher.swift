@@ -73,13 +73,19 @@ final class WidgetSnapshotPublisher {
 
     func publish(
         snapshots: [UsageSnapshot], observedAt: [UsageProviderID: Date],
-        stale: Set<UsageProviderID>, mode: UsageDisplayMode, palette: UsageRingPalette, now: Date
+        stale: Set<UsageProviderID>, mode: UsageDisplayMode, palette: UsageRingPalette,
+        accounts: [UsageAccountCardModel] = [], now: Date
     ) {
         guard let appName = Self.hostAppName else { return }
         startBackfillIfDue(snapshots: snapshots, now: now)
+        var accountRows: [AccountRow] = []
+        if !accounts.isEmpty {
+            let theme = RafuThemeCatalog.resolvedForCurrentAppearance()
+            accountRows = accounts.map { Self.accountRow($0, theme: theme) }
+        }
         var widget = Self.makeSnapshot(
             snapshots: snapshots, observedAt: observedAt, stale: stale, mode: mode,
-            palette: palette, now: now, inks: currentInks())
+            palette: palette, now: now, inks: currentInks(), accounts: accountRows)
         if widget.providers.isEmpty, UserDefaults.standard.bool(forKey: Self.sampleDefaultsKey) {
             let inks = widget.inks
             widget = .sample(now: now)
@@ -209,36 +215,126 @@ final class WidgetSnapshotPublisher {
         return inks
     }
 
+    /// One agent profile account for the widget: its numbers and the words
+    /// and icon of its row. With the names switch off the label is
+    /// "Claude 1" and the three icon fields are `nil`. Never an email and
+    /// never a folder path.
+    nonisolated struct AccountRow: Equatable, Sendable {
+        let snapshot: UsageSnapshot
+        let observedAt: Date?
+        let label: String
+        var symbol: String? = nil
+        var emoji: String? = nil
+        /// `#RRGGBB`: the widget has no theme tokens for a preset tint.
+        var tintHex: String? = nil
+    }
+
+    /// The account row of one card. A preset tint is written as the hex of
+    /// the current theme.
+    static func accountRow(_ card: UsageAccountCardModel, theme: RafuTheme) -> AccountRow {
+        var row = AccountRow(
+            snapshot: card.card.snapshot, observedAt: card.card.observedAt, label: card.label)
+        guard let icon = card.icon else { return row }
+        switch icon.kind {
+        case .symbol:
+            row.symbol = icon.value
+            row.tintHex = icon.sessionColor.map { tintHex($0, theme: theme) }
+        case .emoji:
+            row.emoji = icon.value
+        }
+        return row
+    }
+
+    /// `#RRGGBB` (or the theme's own `#RRGGBBAA`) for a tint.
+    static func tintHex(_ color: TerminalSessionColor, theme: RafuTheme) -> String {
+        switch color {
+        case .accent: theme.ui.accent
+        case .info: theme.ui.info ?? RafuTheme.defaultInfoHex
+        case .success: theme.ui.success ?? RafuTheme.defaultSuccessHex
+        case .warning: theme.ui.warning ?? RafuTheme.defaultWarningHex
+        case .error: theme.ui.error ?? RafuTheme.defaultErrorHex
+        case .muted: theme.ui.textMuted ?? theme.ui.textSecondary
+        case .custom(let hex): hex
+        }
+    }
+
+    /// The widget id of a profile row: the provider, a dot, and the first 8
+    /// characters of the profile id (`"codex.1a2b3c4d"`). The default row
+    /// keeps the provider id, so a widget the user placed keeps working.
+    nonisolated static func accountRowID(_ account: UsageAccountID) -> String {
+        guard let profileID = account.profileID else { return account.provider.rawValue }
+        return account.provider.rawValue + "."
+            + String(profileID.uuidString.lowercased().prefix(8))
+    }
+
+    /// Rows in order: each provider's default row, then that provider's
+    /// profile rows. Profile rows of a provider with no default row come
+    /// last. With no profile row the snapshot is byte for byte what it was
+    /// before accounts existed.
     nonisolated static func makeSnapshot(
         snapshots: [UsageSnapshot], observedAt: [UsageProviderID: Date],
         stale: Set<UsageProviderID>, mode: UsageDisplayMode, palette: UsageRingPalette, now: Date,
-        inks: WidgetUsageSnapshot.ThemeInks? = nil
+        inks: WidgetUsageSnapshot.ThemeInks? = nil, accounts: [AccountRow] = []
     ) -> WidgetUsageSnapshot {
-        let providers: [WidgetUsageSnapshot.Provider] = snapshots.compactMap { snapshot in
-            let windows = snapshot.windows.compactMap { window -> WidgetUsageSnapshot.Window? in
-                guard let used = UsageWindowPresentation.usedPercent(window) else { return nil }
-                return WidgetUsageSnapshot.Window(
-                    label: window.label, usedPercent: used, resetsAt: window.resetsAt,
-                    windowMinutes: window.windowMinutes)
-            }
-            // A local estimate (token totals, no percent) shows its totals;
-            // any other provider without a percent has nothing to draw.
-            let tokenSummary =
-                windows.isEmpty && snapshot.source == .localEstimate
-                ? UsageCardPresentation.tokenLine(snapshot) : nil
-            guard !windows.isEmpty || tokenSummary != nil else { return nil }
-            return WidgetUsageSnapshot.Provider(
-                id: snapshot.providerID.rawValue,
-                displayName: UsageProviderRegistry.descriptor(for: snapshot.providerID)?
-                    .displayName ?? snapshot.providerID.rawValue,
-                observedAt: observedAt[snapshot.providerID] ?? now,
-                isStale: stale.contains(snapshot.providerID),
-                windows: Array(windows.prefix(UsageRingCluster.maxArcs)),
-                source: sourceName(snapshot.source), tokenSummary: tokenSummary)
+        var accountRows: [UsageProviderID: [WidgetUsageSnapshot.Provider]] = [:]
+        var accountOrder: [UsageProviderID] = []
+        for account in accounts {
+            guard
+                var row = provider(
+                    snapshot: account.snapshot, observedAt: account.observedAt ?? now,
+                    isStale: false)
+            else { continue }
+            row.id = accountRowID(account.snapshot.account)
+            row.accountLabel = account.label
+            row.accountSymbol = account.symbol
+            row.accountEmoji = account.emoji
+            row.accountTintHex = account.tintHex
+            let providerID = account.snapshot.providerID
+            if accountRows[providerID] == nil { accountOrder.append(providerID) }
+            accountRows[providerID, default: []].append(row)
+        }
+        var providers: [WidgetUsageSnapshot.Provider] = []
+        for snapshot in snapshots {
+            guard
+                var row = provider(
+                    snapshot: snapshot, observedAt: observedAt[snapshot.providerID] ?? now,
+                    isStale: stale.contains(snapshot.providerID))
+            else { continue }
+            let profileRows = accountRows.removeValue(forKey: snapshot.providerID) ?? []
+            if !profileRows.isEmpty { row.accountLabel = UsageAccountLabels.defaultLabel }
+            providers.append(row)
+            providers += profileRows
+        }
+        for providerID in accountOrder {
+            providers += accountRows[providerID] ?? []
         }
         return WidgetUsageSnapshot(
             writtenAt: now, displayMode: mode.rawValue, palette: palette.rawValue,
             isSample: false, providers: providers, inks: inks)
+    }
+
+    private nonisolated static func provider(
+        snapshot: UsageSnapshot, observedAt: Date, isStale: Bool
+    ) -> WidgetUsageSnapshot.Provider? {
+        let windows = snapshot.windows.compactMap { window -> WidgetUsageSnapshot.Window? in
+            guard let used = UsageWindowPresentation.usedPercent(window) else { return nil }
+            return WidgetUsageSnapshot.Window(
+                label: window.label, usedPercent: used, resetsAt: window.resetsAt,
+                windowMinutes: window.windowMinutes)
+        }
+        // A local estimate (token totals, no percent) shows its totals;
+        // any other provider without a percent has nothing to draw.
+        let tokenSummary =
+            windows.isEmpty && snapshot.source == .localEstimate
+            ? UsageCardPresentation.tokenLine(snapshot) : nil
+        guard !windows.isEmpty || tokenSummary != nil else { return nil }
+        return WidgetUsageSnapshot.Provider(
+            id: snapshot.providerID.rawValue,
+            displayName: UsageProviderRegistry.descriptor(for: snapshot.providerID)?
+                .displayName ?? snapshot.providerID.rawValue,
+            observedAt: observedAt, isStale: isStale,
+            windows: Array(windows.prefix(UsageRingCluster.maxArcs)),
+            source: sourceName(snapshot.source), tokenSummary: tokenSummary)
     }
 
     nonisolated static func sourceName(_ source: UsageDataSource) -> String {
@@ -255,8 +351,18 @@ final class WidgetSnapshotPublisher {
     nonisolated static func fingerprint(_ snapshot: WidgetUsageSnapshot) -> String {
         let providers = snapshot.providers.map { provider in
             let windows = provider.windows.map { "\($0.label)=\(Int($0.usedPercent.rounded()))" }
+            // Account fields join only when there are any, so the text of a
+            // snapshot with no profile row stays what it was.
+            let fields = [
+                provider.accountLabel, provider.accountSymbol, provider.accountEmoji,
+                provider.accountTintHex,
+            ]
+            let account =
+                fields.allSatisfy { $0 == nil }
+                ? "" : ":" + fields.map { $0 ?? "-" }.joined(separator: ",")
             return
                 "\(provider.id):\(provider.isStale):\(provider.source ?? "-"):\(provider.tokenSummary ?? "-"):\(windows.joined(separator: ","))"
+                + account
         }
         let inks = snapshot.inks.map { inks in
             [inks.light, inks.dark].map {

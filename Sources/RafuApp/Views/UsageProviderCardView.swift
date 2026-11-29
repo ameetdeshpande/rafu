@@ -1,4 +1,16 @@
+import RafuCore
 import SwiftUI
+
+/// The account at the head of a card when an agent has agent profiles: a
+/// profile's icon and name (or "Claude 1" with the names switch off and
+/// no icon), or the word "Default" for the default account.
+struct UsageCardAccountHead: Equatable {
+    let label: String
+    let icon: AgentProfileIcon?
+
+    static let defaultAccount = UsageCardAccountHead(
+        label: UsageAccountLabels.defaultLabel, icon: nil)
+}
 
 /// One provider's usage card, ported from Cider's `UsageProviderCard`. The
 /// notch uses the compact form (up to three small rings, reset countdowns,
@@ -17,11 +29,13 @@ struct UsageProviderCardView: View {
     let compact: Bool
     let ink: UsageCardInk
     let connect: (@MainActor () -> Void)?
+    let account: UsageCardAccountHead?
 
     init(
         card: UsageProviderCardModel?, providerID: UsageProviderID, displayName: String,
         authPattern: UsageAuthPattern, mode: UsageDisplayMode, isRefreshing: Bool,
-        compact: Bool, ink: UsageCardInk, connect: (@MainActor () -> Void)?
+        compact: Bool, ink: UsageCardInk, connect: (@MainActor () -> Void)?,
+        account: UsageCardAccountHead? = nil
     ) {
         self.card = card
         self.providerID = providerID
@@ -32,6 +46,7 @@ struct UsageProviderCardView: View {
         self.compact = compact
         self.ink = ink
         self.connect = connect
+        self.account = account
     }
 
     var body: some View {
@@ -39,7 +54,8 @@ struct UsageProviderCardView: View {
             UsageProviderCardContent(
                 card: card, providerID: providerID, displayName: displayName,
                 authPattern: authPattern, mode: mode, isRefreshing: isRefreshing,
-                compact: compact, ink: ink, connect: connect, now: context.date)
+                compact: compact, ink: ink, connect: connect, account: account,
+                now: context.date)
         }
     }
 }
@@ -56,12 +72,13 @@ private struct UsageProviderCardContent: View {
     let compact: Bool
     let ink: UsageCardInk
     let connect: (@MainActor () -> Void)?
+    let account: UsageCardAccountHead?
     let now: Date
 
     var body: some View {
         VStack(alignment: .leading, spacing: compact ? 6 : 12) {
             UsageCardHeader(
-                providerID: providerID, displayName: displayName,
+                providerID: providerID, displayName: displayName, account: account,
                 observedAt: card?.observedAt, isRefreshing: isRefreshing, compact: compact,
                 ink: ink, now: now)
             if let card {
@@ -84,7 +101,8 @@ private struct UsageProviderCardContent: View {
             }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(displayName) usage")
+        .accessibilityLabel(
+            account.map { "\(displayName), \($0.label) usage" } ?? "\(displayName) usage")
     }
 }
 
@@ -92,6 +110,7 @@ private struct UsageProviderCardContent: View {
 private struct UsageCardHeader: View {
     let providerID: UsageProviderID
     let displayName: String
+    let account: UsageCardAccountHead?
     let observedAt: Date?
     let isRefreshing: Bool
     let compact: Bool
@@ -105,6 +124,19 @@ private struct UsageCardHeader: View {
                 .font(compact ? .system(size: 11, weight: .semibold) : .headline)
                 .foregroundStyle(ink.primary)
                 .lineLimit(1)
+                .layoutPriority(1)
+            if let account {
+                HStack(spacing: 4) {
+                    if let icon = account.icon {
+                        AgentProfileIconView(icon, size: compact ? 12 : 16)
+                    }
+                    Text(account.label)
+                        .font(compact ? .system(size: 11) : .body)
+                        .foregroundStyle(ink.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+            }
             Spacer(minLength: 6)
             if isRefreshing {
                 ProgressView()

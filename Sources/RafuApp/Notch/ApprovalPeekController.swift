@@ -151,7 +151,7 @@ final class ApprovalPeekController: NSObject {
             guard let request = store.current(for: row.id) else { continue }
             inputs.entries.append(
                 ApprovalPeekEntry(
-                    controllerID: row.id, title: row.title, cli: row.cli, request: request))
+                    controllerID: row.id, title: row.shownTitle, cli: row.cli, request: request))
             inputs.rows[row.id] = row
             if store.decision(for: row.id, key: request.key) != nil {
                 inputs.chosenKeys.insert(request.key)

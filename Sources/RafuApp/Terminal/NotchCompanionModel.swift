@@ -164,6 +164,16 @@ final class NotchCompanionModel: NSObject {
     /// Providers with network consent at the last refresh — decides whether
     /// a local-only card offers "Connect" or "Reconnect".
     private(set) var usageNetworkConsentIDs: Set<UsageProviderID> = []
+    /// Usage of each agent profile account, read from the profile's own
+    /// folder with no credential (`UsageAccountReader`). Each has
+    /// `accountID` set. Empty when the Mac has no profile. Assigned with
+    /// `usageSnapshots` in one main-actor step.
+    private(set) var usageAccountSnapshots: [UsageSnapshot] = []
+    /// When each profile account's numbers were true.
+    private(set) var usageAccountObservedAt: [UsageAccountID: Date] = [:]
+    /// Settings ▸ Usage: "Show profile names in the notch, the menu bar and
+    /// widgets" (`UsageProfileNamesPreference`).
+    private(set) var usageShowsProfileNames = UsageProfileNamesPreference.isOn()
     /// `true` while a refresh runs; cards show a spinner.
     private(set) var isUsageRefreshing = false
     /// Used/Remaining for every usage ring (Settings ▸ Usage).
@@ -242,6 +252,15 @@ final class NotchCompanionModel: NSObject {
     /// descriptors, mirroring `deliverReply`/`revealSession` above.
     @ObservationIgnored
     var usageReader = UsageRegistryReader()
+    /// Reads the profile accounts in the same refresh task. Test seam.
+    @ObservationIgnored
+    var usageAccountReader = UsageAccountReader()
+    /// Claude Code profiles are read at every second refresh.
+    @ObservationIgnored
+    private var usageAccountCadence = UsageAccountCadence()
+    /// The agent profiles. Test seam; the app reads the one store.
+    @ObservationIgnored
+    var usageProfiles: @MainActor () -> [AgentProfile] = { AgentProfileStore.shared.profiles }
     @ObservationIgnored
     private var usageRefreshTask: Task<Void, Never>?
     /// When usage is read: after agent turns, on open when old, and on a slow
@@ -430,10 +449,27 @@ final class NotchCompanionModel: NSObject {
     /// The island capsule's right-lobe figure: the most constrained
     /// front-line usage window, or `nil` with no usage data.
     var islandUsageGlance: NotchIslandUsageGlance? {
-        NotchIslandUsageGlance.resolve(
+        let now = Date()
+        let accounts = [UsageProviderID.claude, .codex].flatMap {
+            usageAccountCards(for: $0, showsNames: usageShowsProfileNames)
+        }
+        let withAccounts = Set(accounts.map(\.account.provider))
+        // A Codex profile's numbers are as old as its last turn. Numbers
+        // older than the six-hour stale limit do not take the glance.
+        let recent = accounts.filter { account in
+            account.card.observedAt.map {
+                now.timeIntervalSince($0) <= UsageSnapshotRetention.maximumStaleAge
+            } ?? false
+        }
+        return NotchIslandUsageGlance.resolve(
             frontLine: usageFrontLine, observedAt: usageObservedAt, mode: usageDisplayMode,
             displayName: { UsageProviderRegistry.descriptor(for: $0)?.displayName ?? $0.rawValue },
-            now: Date())
+            now: now,
+            accounts: recent.map {
+                NotchIslandUsageGlance.Account(
+                    snapshot: $0.card.snapshot, observedAt: $0.card.observedAt, label: $0.label)
+            },
+            defaultLabel: { withAccounts.contains($0) ? UsageAccountLabels.defaultLabel : nil })
     }
 
     /// Whether the panel (tabs and content) is showing: pinned, or peeking
@@ -471,7 +507,7 @@ final class NotchCompanionModel: NSObject {
     static func terminalInput(
         for controller: WorkspaceTerminalController, windowID: UUID? = nil,
         boardID: UUID? = nil, cardID: UUID? = nil, cardTitle: String? = nil,
-        fullAccess: Bool = false
+        fullAccess: Bool = false, profileName: String? = nil
     ) -> NotchTerminalInput {
         let store = AgentActivityStore.shared
         let session = store.trackedSession(for: controller)
@@ -492,7 +528,38 @@ final class NotchCompanionModel: NSObject {
                     session: session, status: controller.status, now: store.now),
             subagents: AgentTrackedPhase.subagentEntries(session),
             fullAccess: fullAccess,
-            notificationMessage: session?.notificationMessage)
+            notificationMessage: session?.notificationMessage,
+            profileName: profileName)
+    }
+
+    /// The profile word of an agent on an Ensemble node: the profile the
+    /// launcher gave its running agent, else the node's selection. `nil` for
+    /// the default account, for an agent that has no profiles, and for a
+    /// profile that is not in the list. With the names switch off it is
+    /// "Claude 1", as on the usage cards (the switch is for the notch, the
+    /// menu bar and widgets, and these rows are in the notch and the menu
+    /// bar).
+    static func agentProfileName(
+        board: UUID, card: UUID, cli: ConductorCLIID?, workspace: TerminalGroupWorkspaceKey?,
+        showsNames: Bool
+    ) -> String? {
+        let kind: AgentProfileKind
+        switch cli {
+        case .claudeCode?: kind = .claude
+        case .codex?: kind = .codex
+        default: return nil
+        }
+        let profiles = CanvasAgentProfiles.current
+        let all = profiles.profiles
+        guard all.contains(where: { $0.kind == kind }) else { return nil }
+        let place = CanvasAgentProfilePlace(
+            board: CanvasID(rawValue: board), card: CanvasCardID(rawValue: card),
+            workspace: workspace)
+        let id =
+            profiles.profileInUse(at: place, kind: kind)
+            ?? profiles.resolution(at: place, kind: kind).profileID
+        guard let id, let profile = all.first(where: { $0.id == id }) else { return nil }
+        return UsageAccountLabels.label(for: profile, profiles: all, showsNames: showsNames)
     }
 
     /// Every agent terminal in every registered window. Reads only the
@@ -555,15 +622,30 @@ final class NotchCompanionModel: NSObject {
     /// the person named it. Only the title changes: the rows keep no board or
     /// node, so Up next opens an agent the same way as before.
     private func preferringCardTitles(_ rows: [NotchAgentRow]) -> [NotchAgentRow] {
-        var cardTitles: [UUID: [UUID: String]] = [:]
+        typealias Place = (
+            board: UUID, card: UUID, cardTitle: String, workspace: TerminalGroupWorkspaceKey?
+        )
+        var placements: [UUID: [UUID: Place]] = [:]
         return rows.map { row in
             guard row.phase.needsAttention, let windowID = row.windowID else { return row }
-            if cardTitles[windowID] == nil {
+            if placements[windowID] == nil {
                 let session = entries.first(where: { $0.id == windowID })?.session
-                cardTitles[windowID] =
-                    session.map { Self.placements(in: $0).cards.mapValues(\.cardTitle) } ?? [:]
+                placements[windowID] =
+                    session.map { session in
+                        let workspace = session.canvas.workspace
+                        return Self.placements(in: session).cards.mapValues {
+                            Place($0.board, $0.card, $0.cardTitle, workspace)
+                        }
+                    } ?? [:]
             }
-            return row.preferringCardTitle(cardTitles[windowID]?[row.id])
+            guard let place = placements[windowID]?[row.id] else {
+                return row.preferringCardTitle(nil)
+            }
+            return row.preferringCardTitle(
+                place.cardTitle,
+                profileName: Self.agentProfileName(
+                    board: place.board, card: place.card, cli: row.cli,
+                    workspace: place.workspace, showsNames: usageShowsProfileNames))
         }
     }
 
@@ -582,7 +664,8 @@ final class NotchCompanionModel: NSObject {
         guard let session = entries.first(where: { $0.id == entryID })?.session else {
             return .empty
         }
-        return Self.windowAgents(for: session, windowID: entryID)
+        return Self.windowAgents(
+            for: session, windowID: entryID, showsProfileNames: usageShowsProfileNames)
     }
 
     /// Where each terminal of `session` sits: the open Ensembles, and for a
@@ -614,7 +697,9 @@ final class NotchCompanionModel: NSObject {
         return (boards, placement)
     }
 
-    static func windowAgents(for session: WorkspaceSession, windowID: UUID) -> NotchWindowAgents {
+    static func windowAgents(
+        for session: WorkspaceSession, windowID: UUID, showsProfileNames: Bool
+    ) -> NotchWindowAgents {
         let (boards, placement) = placements(in: session)
         let terminals = session.terminal.sessions.map { controller in
             terminalInput(
@@ -623,7 +708,13 @@ final class NotchCompanionModel: NSObject {
                 cardID: placement[controller.id]?.card,
                 cardTitle: placement[controller.id]?.cardTitle,
                 fullAccess: CanvasFullAccessTerminals.shared.contains(
-                    sessionID: controller.id, in: session.terminal))
+                    sessionID: controller.id, in: session.terminal),
+                profileName: placement[controller.id].flatMap { place in
+                    agentProfileName(
+                        board: place.board, card: place.card,
+                        cli: agentIdentity(of: controller), workspace: session.canvas.workspace,
+                        showsNames: showsProfileNames)
+                })
         }
         return NotchWindowAgents.build(boards: boards, terminals: terminals)
     }
@@ -1210,14 +1301,19 @@ final class NotchCompanionModel: NSObject {
         } else if !usageSchedule.shouldRefreshOnOpen(at: now) {
             return nil
         }
-        return startUsageRead(at: now)
+        return startUsageRead(at: now, force: force)
     }
 
     /// Starts one read. The caller has checked that none runs.
-    private func startUsageRead(at now: Date) -> Task<Void, Never>? {
+    private func startUsageRead(at now: Date, force: Bool = false) -> Task<Void, Never>? {
         guard usageSchedule.begin(at: now) else { return usageRefreshTask }
         isUsageRefreshing = true
         let reader = usageReader
+        let accountReader = usageAccountReader
+        let plan = usageAccountCadence.plan(
+            usageProfiles().map(UsageAccountProfile.init), force: force)
+        let profiles = plan.read
+        let keepsClaude = plan.keepsClaude
         let task = Task { [weak self] in
             let result = await Task.detached(priority: .utility) {
                 let snapshots = await reader.snapshots(now: now)
@@ -1226,12 +1322,18 @@ final class NotchCompanionModel: NSObject {
                     reader.descriptors.filter { $0.authPattern.connectAffordance != .none }
                         .map(\.id).filter(reader.hasNetworkConsent))
                 let enabled = Set(ids.filter(reader.isEnabled))
-                return (snapshots, consent, enabled, ids)
+                // Profile accounts: local files only, in the same task, so
+                // there is never a second refresh running.
+                let accounts =
+                    profiles.isEmpty
+                    ? [] : await accountReader.read(profiles, enabled: enabled, now: now)
+                return (snapshots, consent, enabled, ids, accounts)
             }.value
             guard !Task.isCancelled, let self else { return }
             self.applyUsageRefresh(
                 fresh: result.0, now: now, networkConsent: result.1, enabled: result.2,
-                registryOrder: result.3)
+                registryOrder: result.3,
+                accounts: keepsClaude ? result.4 + self.keptClaudeAccounts() : result.4)
         }
         usageRefreshTask = task
         return task
@@ -1239,7 +1341,8 @@ final class NotchCompanionModel: NSObject {
 
     private func applyUsageRefresh(
         fresh: [UsageSnapshot], now: Date, networkConsent: Set<UsageProviderID>,
-        enabled: Set<UsageProviderID>, registryOrder: [UsageProviderID]
+        enabled: Set<UsageProviderID>, registryOrder: [UsageProviderID],
+        accounts: [UsageAccountReading] = []
     ) {
         let merged = UsageSnapshotRetention.merge(
             previous: usageSnapshots, previousObservedAt: usageObservedAt, fresh: fresh,
@@ -1249,6 +1352,15 @@ final class NotchCompanionModel: NSObject {
         usageObservedAt = merged.observedAt
         usageStaleProviderIDs = merged.staleProviderIDs
         usageNetworkConsentIDs = networkConsent
+        // A profile account with no data this time is dropped, not kept as
+        // stale: a local read that finds no file is not a failure.
+        // Kept readings follow the current switches too.
+        let accounts = accounts.filter { enabled.contains($0.snapshot.providerID) }
+        let accountSnapshots = accounts.map(\.snapshot)
+        if accountSnapshots != usageAccountSnapshots { usageAccountSnapshots = accountSnapshots }
+        let accountTimes = Dictionary(
+            accounts.map { ($0.snapshot.account, $0.observedAt) }, uniquingKeysWith: { a, _ in a })
+        if accountTimes != usageAccountObservedAt { usageAccountObservedAt = accountTimes }
         isUsageRefreshing = false
         // A read fails only when providers show stale data and none came
         // back fresh; "no providers at all" is a success.
@@ -1258,13 +1370,73 @@ final class NotchCompanionModel: NSObject {
         publishWidgetSnapshot()
     }
 
+    /// The last Claude Code profile readings, for a refresh that skips them
+    /// (`UsageAccountCadence`). A profile that left the list is dropped by
+    /// the card builder.
+    private func keptClaudeAccounts() -> [UsageAccountReading] {
+        usageAccountSnapshots.compactMap { snapshot in
+            guard snapshot.providerID == .claude,
+                let observedAt = usageAccountObservedAt[snapshot.account]
+            else { return nil }
+            return UsageAccountReading(snapshot: snapshot, observedAt: observedAt)
+        }
+    }
+
     /// Shares the current usage and the ring settings with the WidgetKit
     /// extension. It reloads the widget only when a shown value changed.
     private func publishWidgetSnapshot() {
         widgetSnapshotPublisher.publish(
             snapshots: usageSnapshots, observedAt: usageObservedAt,
             stale: usageStaleProviderIDs, mode: usageDisplayMode, palette: usageRingPalette,
+            accounts: [UsageProviderID.claude, .codex].flatMap {
+                usageAccountCards(for: $0, showsNames: usageShowsProfileNames)
+            },
             now: usageNow())
+    }
+
+    func setUsageShowsProfileNames(_ isOn: Bool) {
+        guard isOn != usageShowsProfileNames else { return }
+        usageShowsProfileNames = isOn
+        UsageProfileNamesPreference.set(isOn)
+        publishWidgetSnapshot()
+    }
+
+    /// The profile account cards of one agent, in the profile store's order.
+    /// Only profiles that are still in the store and have data this refresh.
+    /// `showsNames` is the names switch for the notch, the menu bar and
+    /// widgets; Settings passes `true`.
+    func usageAccountCards(for provider: UsageProviderID, showsNames: Bool)
+        -> [UsageAccountCardModel]
+    {
+        guard !usageAccountSnapshots.isEmpty else { return [] }
+        let profiles = usageProfiles()
+        return profiles.compactMap { profile -> UsageAccountCardModel? in
+            guard profile.kind.usageProvider == provider else { return nil }
+            let account = UsageAccountID(provider: provider, profileID: profile.id)
+            guard let snapshot = usageAccountSnapshots.first(where: { $0.account == account })
+            else { return nil }
+            return UsageAccountCardModel(
+                account: account,
+                label: UsageAccountLabels.label(
+                    for: profile, profiles: profiles, showsNames: showsNames),
+                icon: showsNames ? (profile.icon ?? .fallback) : nil,
+                card: UsageProviderCardModel(
+                    snapshot: snapshot, observedAt: usageAccountObservedAt[account],
+                    isStale: false, hasNetworkConsent: false))
+        }
+    }
+
+    /// The providers the Usage section lists, in order: the front line, the
+    /// overflow, then Claude Code or Codex when only a profile account of
+    /// that agent has data (its default card then says "No usage yet").
+    var usageSectionProviders: [UsageProviderID] {
+        var ids = (usageFrontLine + usageOverflow).map(\.providerID)
+        for provider in [UsageProviderID.claude, .codex] where !ids.contains(provider) {
+            if usageAccountSnapshots.contains(where: { $0.providerID == provider }) {
+                ids.append(provider)
+            }
+        }
+        return ids
     }
 
     func setUsageDisplayMode(_ mode: UsageDisplayMode) {

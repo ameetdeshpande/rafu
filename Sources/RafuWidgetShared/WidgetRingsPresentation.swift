@@ -44,7 +44,7 @@ public struct WidgetRingsPresentation: Equatable, Sendable {
             return notConnected(.rafuNotRunning, mode: mode, palette: palette)
         }
         let snapshotStale = now.timeIntervalSince(snapshot.writtenAt) > staleAge
-        let cards = snapshot.providers.prefix(max(1, maxProviders)).compactMap { provider in
+        let cards = snapshot.rows(forSlots: maxProviders).compactMap { provider in
             WidgetProviderCard.make(
                 provider: provider, snapshotStale: snapshotStale, mode: mode, now: now,
                 calendar: calendar, locale: locale)
@@ -98,7 +98,7 @@ public struct WidgetProviderCard: Equatable, Sendable, Identifiable {
         let windows = provider.usageWindows
         let cluster = UsageRingClusterBuilder.make(
             windows: windows, observedAt: provider.observedAt, mode: mode,
-            displayName: provider.displayName, now: now, calendar: calendar, locale: locale)
+            displayName: provider.title, now: now, calendar: calendar, locale: locale)
         let status: WidgetProviderStatus
         if let cluster {
             let leadingReset = windows.first?.resetsAt
@@ -121,10 +121,10 @@ public struct WidgetProviderCard: Equatable, Sendable, Identifiable {
         if let cluster {
             spokenName = cluster.accessibilityLabel
         } else {
-            spokenName = provider.displayName
+            spokenName = provider.title
         }
         return WidgetProviderCard(
-            id: provider.id, displayName: provider.displayName, cluster: cluster, status: status,
+            id: provider.id, displayName: provider.title, cluster: cluster, status: status,
             tokenSummary: provider.tokenSummary, resetsAt: resetsAt,
             accessibilityLabel: spokenName + ", " + status.spokenText(now: now))
     }

@@ -114,6 +114,10 @@ nonisolated struct NotchTerminalInput: Equatable, Sendable {
     /// The matched hook session's sanitized Claude notification text, kept
     /// only while the session waits. In memory only; never logged.
     let notificationMessage: String?
+    /// The agent profile of the Ensemble node, as the row shows it (the
+    /// profile name, or "Claude 1" with the names switch off). `nil` for the
+    /// default account and outside an Ensemble.
+    let profileName: String?
 
     init(
         id: UUID,
@@ -129,7 +133,8 @@ nonisolated struct NotchTerminalInput: Equatable, Sendable {
         trackedPhase: NotchAgentPhase? = nil,
         subagents: [NotchSubagentEntry] = [],
         fullAccess: Bool = false,
-        notificationMessage: String? = nil
+        notificationMessage: String? = nil,
+        profileName: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -145,6 +150,7 @@ nonisolated struct NotchTerminalInput: Equatable, Sendable {
         self.subagents = subagents
         self.fullAccess = fullAccess
         self.notificationMessage = notificationMessage
+        self.profileName = profileName
     }
 }
 
@@ -218,13 +224,16 @@ nonisolated struct NotchAgentRow: Identifiable, Equatable, Sendable {
     /// none. In memory only; never logged. `CompanionUpNextContent.needsYouHint`
     /// shows it on a "Needs you" row that has no request card.
     let notificationMessage: String?
+    /// The agent profile of the Ensemble node, `nil` for the default
+    /// account. The row shows it after the title (`shownTitle`).
+    let profileName: String?
 
     init(
         id: UUID, title: String, cli: ConductorCLIID, phase: NotchAgentPhase,
         boardID: UUID? = nil, cardID: UUID? = nil, windowID: UUID? = nil,
         subagents: [NotchSubagentEntry] = [], detail: String? = nil, updatedAt: Date? = nil,
         lastMessage: String? = nil, sessionSuffix: String? = nil, fullAccess: Bool = false,
-        notificationMessage: String? = nil
+        notificationMessage: String? = nil, profileName: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -240,12 +249,19 @@ nonisolated struct NotchAgentRow: Identifiable, Equatable, Sendable {
         self.sessionSuffix = sessionSuffix
         self.fullAccess = fullAccess
         self.notificationMessage = notificationMessage
+        self.profileName = profileName
     }
 
-    /// What VoiceOver reads for the row: title, agent, state, and full
-    /// access when it applies.
+    /// The title with the profile: `"Refactor · Personal"`. The title alone
+    /// for the default account.
+    var shownTitle: String {
+        profileName.map { "\(title) · \($0)" } ?? title
+    }
+
+    /// What VoiceOver reads for the row: title, profile, agent, state, and
+    /// full access when it applies.
     var accessibilityLabel: String {
-        var parts = [title, cli.displayName, phase.label]
+        var parts = [shownTitle, cli.displayName, phase.label]
         if fullAccess { parts.append(CanvasAgentFullAccess.accessibilityLabel) }
         return parts.joined(separator: ", ")
     }
@@ -271,7 +287,8 @@ nonisolated struct NotchAgentRow: Identifiable, Equatable, Sendable {
                 windowID: terminal.windowID,
                 subagents: terminal.subagents,
                 fullAccess: terminal.fullAccess,
-                notificationMessage: terminal.notificationMessage)
+                notificationMessage: terminal.notificationMessage,
+                profileName: terminal.profileName)
         }
     }
 
@@ -288,14 +305,16 @@ nonisolated struct NotchAgentRow: Identifiable, Equatable, Sendable {
     }
 
     /// The same row with the Ensemble node's name as its title
-    /// (`preferredTitle`). Every other field stays.
-    func preferringCardTitle(_ cardTitle: String?) -> NotchAgentRow {
+    /// (`preferredTitle`) and the node's profile. Every other field stays.
+    func preferringCardTitle(_ cardTitle: String?, profileName: String? = nil)
+        -> NotchAgentRow
+    {
         NotchAgentRow(
             id: id, title: Self.preferredTitle(cardTitle: cardTitle, fallback: title), cli: cli,
             phase: phase, boardID: boardID, cardID: cardID, windowID: windowID,
             subagents: subagents, detail: detail, updatedAt: updatedAt,
-            lastMessage: lastMessage, sessionSuffix: sessionSuffix,
-            notificationMessage: notificationMessage)
+            lastMessage: lastMessage, sessionSuffix: sessionSuffix, fullAccess: fullAccess,
+            notificationMessage: notificationMessage, profileName: profileName ?? self.profileName)
     }
 
     /// Most urgent first. Equal urgency keeps the input order.

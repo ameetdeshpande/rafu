@@ -1,9 +1,11 @@
 import Foundation
 
 /// The small, credential-free usage snapshot the app writes and the
-/// WidgetKit extension reads. No account identity, no transcript text, no
-/// tokens of authentication: only percentages, reset times, token totals as
-/// display text, and presentation settings.
+/// WidgetKit extension reads. No account identity (no email, no handle, no
+/// folder path), no transcript text, no tokens of authentication: only
+/// percentages, reset times, token totals as display text, presentation
+/// settings, and, for agent profiles, the user's own profile label and icon
+/// (or "Claude 1" with the names switch off).
 ///
 /// Kept in its own tiny target so the sandboxed `.appex` links neither the
 /// GUI target nor `RafuCore`.
@@ -62,6 +64,28 @@ public struct WidgetUsageSnapshot: Codable, Equatable, Sendable {
         UsageRingPalette(rawValue: palette) ?? .color
     }
 
+    /// `true` when any row names an account (the Mac has agent profiles).
+    public var hasAccountRows: Bool { providers.contains { $0.accountLabel != nil } }
+
+    /// The rows a widget with `slots` places shows. With no account rows,
+    /// the first `slots` rows, as before. With account rows, the `slots`
+    /// most constrained rows (the highest used percent of any window; a row
+    /// with token totals only comes last; a tie keeps the snapshot order),
+    /// shown in the snapshot order.
+    public func rows(forSlots slots: Int) -> [Provider] {
+        let count = max(1, slots)
+        guard hasAccountRows, providers.count > count else {
+            return Array(providers.prefix(count))
+        }
+        let kept = Set(
+            providers.indices.sorted { lhs, rhs in
+                let left = providers[lhs].highestUsedPercent ?? -1
+                let right = providers[rhs].highestUsedPercent ?? -1
+                return left != right ? left > right : lhs < rhs
+            }.prefix(count))
+        return providers.indices.filter { kept.contains($0) }.map { providers[$0] }
+    }
+
     public struct Provider: Codable, Equatable, Sendable, Identifiable {
         public var id: String
         public var displayName: String
@@ -76,10 +100,26 @@ public struct WidgetUsageSnapshot: Codable, Equatable, Sendable {
         /// v2: `"5h 120K tok · 7d 1.4M tok"` for windows that report tokens
         /// and no percent (`UsageCardPresentation.tokenLine`), else `nil`.
         public var tokenSummary: String?
+        /// v3 addition, for agent profiles: the account's words ("Personal",
+        /// "Claude 1" with the names switch off, or "Default" for the
+        /// default account when the agent has profile rows). `nil` on a Mac
+        /// with no profile. Never an email and never a folder path. A
+        /// profile row's `id` is `"<provider>.<8 characters>"`; the default
+        /// row keeps the provider id.
+        public var accountLabel: String?
+        /// v3 addition: the profile's SF Symbol name, `nil` with the names
+        /// switch off or for an emoji.
+        public var accountSymbol: String?
+        /// v3 addition: the profile's emoji, drawn as text.
+        public var accountEmoji: String?
+        /// v3 addition: `#RRGGBB` tint of the symbol.
+        public var accountTintHex: String?
 
         public init(
             id: String, displayName: String, observedAt: Date, isStale: Bool, windows: [Window],
-            source: String? = nil, tokenSummary: String? = nil
+            source: String? = nil, tokenSummary: String? = nil, accountLabel: String? = nil,
+            accountSymbol: String? = nil, accountEmoji: String? = nil,
+            accountTintHex: String? = nil
         ) {
             self.id = id
             self.displayName = displayName
@@ -88,6 +128,30 @@ public struct WidgetUsageSnapshot: Codable, Equatable, Sendable {
             self.windows = windows
             self.source = source
             self.tokenSummary = tokenSummary
+            self.accountLabel = accountLabel
+            self.accountSymbol = accountSymbol
+            self.accountEmoji = accountEmoji
+            self.accountTintHex = accountTintHex
+        }
+
+        /// The name a widget shows: `"Codex · Personal"` for an account row,
+        /// else the provider name.
+        public var title: String {
+            accountLabel.map { "\(displayName) · \($0)" } ?? displayName
+        }
+
+        /// The profile icon the Board draws before the name, or `nil` when
+        /// the row has none (the names switch is off, or no profile).
+        public var accountMark: WidgetAccountMark? {
+            if let accountEmoji { return .emoji(accountEmoji) }
+            if let accountSymbol { return .symbol(accountSymbol, tintHex: accountTintHex) }
+            return nil
+        }
+
+        /// The highest used percent of any window, or `nil` for a row with
+        /// token totals only. Used to pick the most constrained accounts.
+        public var highestUsedPercent: Double? {
+            windows.map(\.usedPercent).filter(\.isFinite).max()
         }
 
         /// The windows as the shared `UsageWindow`, so the widget runs the
@@ -223,6 +287,16 @@ public struct WidgetUsageSnapshot: Codable, Equatable, Sendable {
                     ], source: "providerAPI"),
             ])
     }
+}
+
+/// An agent profile's icon in a widget row: an emoji drawn as text, or an
+/// SF Symbol by name with an optional `#RRGGBB` tint. The view falls back
+/// to `person.crop.circle` when the symbol does not load.
+public enum WidgetAccountMark: Equatable, Sendable {
+    case symbol(String, tintHex: String?)
+    case emoji(String)
+
+    public static let fallbackSymbol = "person.crop.circle"
 }
 
 /// Where the snapshot lives and how it is read and written.

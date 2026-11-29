@@ -182,9 +182,7 @@ private struct BoardRowText: View {
         if compact {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(row.displayName)
-                        .font(.caption.weight(.semibold))
-                        .lineLimit(1)
+                    BoardRowName(row: row)
                     SevenHeadline(card: row.seven, size: 18)
                     Spacer(minLength: 4)
                     detail
@@ -197,9 +195,7 @@ private struct BoardRowText: View {
             }
         } else {
             VStack(alignment: .leading, spacing: 3) {
-                Text(row.displayName)
-                    .font(.caption.weight(.semibold))
-                    .lineLimit(1)
+                BoardRowName(row: row)
                 SevenHeadline(card: row.seven, size: 24)
                 detail
                 Spacer(minLength: 2)
@@ -207,5 +203,49 @@ private struct BoardRowText: View {
                 SevenResetCountdown(resetsAt: row.isDimmed ? nil : row.hundred.resetsAt)
             }
         }
+    }
+}
+
+/// The row name, with the agent profile's icon before it when the row has
+/// one ("Codex · Personal"). The icon is decorative: the widget reads as
+/// one VoiceOver sentence that already names the account.
+private struct BoardRowName: View {
+    let row: WidgetBoardRow
+
+    var body: some View {
+        HStack(spacing: 3) {
+            if let account = row.account {
+                WidgetAccountMarkView(mark: account)
+            }
+            Text(row.displayName)
+                .font(.caption.weight(.semibold))
+                .lineLimit(1)
+        }
+    }
+}
+
+/// An emoji as text, or an SF Symbol by name with its tint. A symbol name
+/// this system does not have draws `person.crop.circle`.
+private struct WidgetAccountMarkView: View {
+    let mark: WidgetAccountMark
+
+    var body: some View {
+        Group {
+            switch mark {
+            case .emoji(let emoji):
+                Text(emoji)
+                    .font(.caption2)
+            case .symbol(let name, let tintHex):
+                Image(systemName: Self.resolvedSymbol(name))
+                    .font(.caption2)
+                    .foregroundStyle(WidgetInk.color(hex: tintHex) ?? .primary)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    static func resolvedSymbol(_ name: String) -> String {
+        NSImage(systemSymbolName: name, accessibilityDescription: nil) == nil
+            ? WidgetAccountMark.fallbackSymbol : name
     }
 }

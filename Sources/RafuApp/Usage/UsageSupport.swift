@@ -117,25 +117,47 @@ nonisolated enum LocalUsageFiles {
     /// tail-read (the newest `rate_limits` snapshot is at the end) and
     /// bounded to exactly one file.
     static func newestCodexRollout() -> String? {
-        let sessionsDirectory = homeDirectory.appending(
-            path: ".codex/sessions", directoryHint: .isDirectory)
-        guard
-            let newestURL = newestFile(
-                under: sessionsDirectory,
-                matching: { url in
-                    url.lastPathComponent.hasPrefix("rollout-") && url.pathExtension == "jsonl"
-                })
-        else { return nil }
-        let tail = tailLines(of: newestURL, maxBytes: maxBytesPerCodexFile)
-        return tail.isEmpty ? nil : tail.joined(separator: "\n")
+        newestCodexRollout(
+            sessionsDirectory: homeDirectory.appending(
+                path: ".codex/sessions", directoryHint: .isDirectory))
+    }
+
+    /// The same read below any `sessions` folder (an agent profile's).
+    static func newestCodexRollout(sessionsDirectory: URL) -> String? {
+        newestCodexRolloutFile(sessionsDirectory: sessionsDirectory)?.contents
+    }
+
+    /// The newest rollout's tail and the time the file last changed: the
+    /// time of that account's last Codex turn.
+    static func newestCodexRolloutFile(sessionsDirectory: URL) -> (
+        contents: String, modifiedAt: Date
+    )? {
+        var newest: (url: URL, date: Date)?
+        enumerateFiles(under: sessionsDirectory) { url, modificationDate in
+            guard url.lastPathComponent.hasPrefix("rollout-"), url.pathExtension == "jsonl"
+            else { return }
+            if modificationDate > (newest?.date ?? .distantPast) {
+                newest = (url, modificationDate)
+            }
+        }
+        guard let newest else { return nil }
+        let tail = tailLines(of: newest.url, maxBytes: maxBytesPerCodexFile)
+        return tail.isEmpty ? nil : (tail.joined(separator: "\n"), newest.date)
     }
 
     /// The newest `maxClaudeTranscriptFiles` `*.jsonl` files anywhere under
     /// `~/.claude/projects` modified within the trailing 7-day window, each
     /// capped to its last `maxBytesPerClaudeFile` bytes.
     static func recentClaudeTranscriptLines(now: Date) -> [String] {
-        let projectsDirectory = homeDirectory.appending(
-            path: ".claude/projects", directoryHint: .isDirectory)
+        recentClaudeTranscriptLines(
+            now: now,
+            projectsDirectory: homeDirectory.appending(
+                path: ".claude/projects", directoryHint: .isDirectory))
+    }
+
+    /// The same read below any `projects` folder (an agent profile's), with
+    /// the same bounds.
+    static func recentClaudeTranscriptLines(now: Date, projectsDirectory: URL) -> [String] {
         let cutoff = now.addingTimeInterval(-7 * 24 * 60 * 60)
         let candidates = filesSortedByModificationDate(
             under: projectsDirectory, matching: { $0.pathExtension == "jsonl" },

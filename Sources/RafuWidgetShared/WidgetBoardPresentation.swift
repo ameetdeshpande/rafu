@@ -1,7 +1,8 @@
 import Foundation
 
 /// What the Board widget shows for one snapshot at one timeline date: one
-/// row for each connected agent, each with the Hundred grid and the Seven
+/// row for each connected agent (one for each account when the Mac has
+/// agent profiles: the default account first, then each profile), each with the Hundred grid and the Seven
 /// columns of that agent. Pure and clock-free, like the Hundred and Seven
 /// presentations it reuses: each row holds the same `WidgetHundredCard`
 /// and `WidgetSevenCard` those widgets make, so the three widgets agree.
@@ -63,7 +64,7 @@ public struct WidgetBoardPresentation: Equatable, Sendable {
                     provider: provider, snapshotStale: snapshotStale, mode: mode, now: now,
                     calendar: calendar, locale: locale)
             else { return nil }
-            return WidgetBoardRow(hundred: hundred, seven: seven)
+            return WidgetBoardRow(hundred: hundred, seven: seven, account: provider.accountMark)
         }
         guard !all.isEmpty else { return notConnected(.noData, mode: mode, palette: palette) }
 
@@ -96,7 +97,8 @@ public struct WidgetBoardPresentation: Equatable, Sendable {
         var spoken = ["Agent usage, updated \(time)"]
         spoken += rows.map(\.accessibilityLabel)
         if hidden > 0 {
-            spoken.append("\(hidden) more agent\(hidden == 1 ? "" : "s") not shown")
+            let noun = snapshot.hasAccountRows ? "account" : "agent"
+            spoken.append("\(hidden) more \(noun)\(hidden == 1 ? "" : "s") not shown")
         }
         return WidgetBoardPresentation(
             content: .providers(rows: rows, hiddenCount: hidden), mode: mode, palette: palette,
@@ -123,6 +125,9 @@ public struct WidgetBoardPresentation: Equatable, Sendable {
 public struct WidgetBoardRow: Equatable, Sendable, Identifiable {
     public internal(set) var hundred: WidgetHundredCard
     public internal(set) var seven: WidgetSevenCard
+    /// The agent profile's icon, drawn before the name. `nil` for a row
+    /// with no profile icon.
+    public internal(set) var account: WidgetAccountMark? = nil
 
     public var id: String { hundred.id }
     public var displayName: String { hundred.displayName }
