@@ -109,25 +109,43 @@ nonisolated struct AgentTerminalLaunchShape: Equatable, Sendable {
 nonisolated enum AgentTerminalLaunchError: Error, Equatable, Sendable {
     case unavailable
     case startingDirectoryOutsideWorkspace
+    /// The profile belongs to the other agent (a Codex profile for Claude
+    /// Code, or a profile for an agent that has none).
+    case profileForOtherAgent
+    /// The profile's folder is not a folder now. The start fails; it never
+    /// falls back to the default account.
+    case profileFolderMissing
 }
 
 /// Resolves the adapter registry into launch options, then maps one ready
 /// option to the existing terminal process-spec seam. It performs no spawn
-/// and gives the child exactly one environment key: the curated `PATH`.
+/// and gives the child a small fixed environment: the curated `PATH`, and
+/// with an agent profile the one folder variable of that profile's kind
+/// (`CLAUDE_CONFIG_DIR` or `CODEX_HOME`).
 @MainActor
 struct AgentTerminalLaunchService {
     private let workspaceRoot: URL
     private let adapters: [any ConductorCLIAdapter]
     private let defaultModelStore: ConductorDefaultModelStore
+    private let folderExists: (String) -> Bool
 
     init(
         workspaceRoot: URL,
         adapters: [any ConductorCLIAdapter] = ConductorAdapterRegistry.all,
-        defaultModelStore: ConductorDefaultModelStore = ConductorDefaultModelStore()
+        defaultModelStore: ConductorDefaultModelStore = ConductorDefaultModelStore(),
+        folderExists: @escaping (String) -> Bool = AgentProfileStore.folderExists
     ) {
         self.workspaceRoot = workspaceRoot.standardizedFileURL
         self.adapters = adapters
         self.defaultModelStore = defaultModelStore
+        self.folderExists = folderExists
+    }
+
+    /// The session name of an Agent Terminal: "Claude Code", or with a
+    /// profile "Claude Code · Personal". The tab and the session rows show it.
+    nonisolated static func title(displayName: String, profileName: String?) -> String {
+        guard let profileName else { return displayName }
+        return "\(displayName) · \(profileName)"
     }
 
     /// One stable row per injected registry entry. A CLI whose auth state is
@@ -176,10 +194,17 @@ struct AgentTerminalLaunchService {
 
     /// Pure process mapping. The selected directory is normalized and must
     /// remain at or below the workspace root.
+    ///
+    /// `profile` (Claude Code and Codex only) applies the same rules as an
+    /// Ensemble node: the kind's one folder variable is set through
+    /// `AgentProfileEnvironment`, and a profile whose folder is missing
+    /// throws `profileFolderMissing`. It never falls back to the default
+    /// account. `nil` is the default account and adds no key.
     func specification(
         option: AgentTerminalOption,
         model: String?,
-        startingDirectory: URL
+        startingDirectory: URL,
+        profile: AgentProfile? = nil
     ) throws -> TerminalProcessSpec {
         guard let executableURL = option.availability.executableURL else {
             throw AgentTerminalLaunchError.unavailable
@@ -199,14 +224,25 @@ struct AgentTerminalLaunchService {
             environment[AntigravityTerminalStatus.environmentKey] =
                 AntigravityTerminalStatus.environmentValue
         }
+        if let profile {
+            guard profile.kind.cli == option.id else {
+                throw AgentTerminalLaunchError.profileForOtherAgent
+            }
+            guard folderExists(profile.configDirectory) else {
+                throw AgentTerminalLaunchError.profileFolderMissing
+            }
+            environment = AgentProfileEnvironment.apply(profile, to: environment)
+        }
+        let title = Self.title(displayName: option.displayName, profileName: profile?.name)
         return TerminalProcessSpec(
             executableURL: executableURL,
             arguments: shape.arguments(model: model),
             currentDirectoryPath: directory.path,
             environment: environment,
-            roleBadge: option.displayName,
-            resourceAttribution: "\(option.displayName) (agent terminal)",
-            agentProvider: option.id
+            roleBadge: title,
+            resourceAttribution: "\(title) (agent terminal)",
+            agentProvider: option.id,
+            agentProfileName: profile?.name
         )
     }
 

@@ -1052,6 +1052,7 @@ struct CommandPaletteView: View {
                     launchAgentTerminal(option)
                 }
             )
+            commands.append(contentsOf: agentProfileTerminalCommands(option))
         }
 
         // Agents and their profiles live in the Agents pane; these show it.
@@ -1434,19 +1435,36 @@ struct CommandPaletteView: View {
         session.showNavigator(.agents)
     }
 
-    private func launchAgentTerminal(_ option: AgentTerminalOption) {
+    private func launchAgentTerminal(_ option: AgentTerminalOption, profile: AgentProfile? = nil) {
         // The current default model: the shared check can be up to 10
         // minutes older than a change in the Agents pane.
-        let model = ConductorSettingsModel.shared.defaultModel(for: option.id)
-        guard let root = session.rootURL,
-            let specification = try? AgentTerminalLaunchService(
-                workspaceRoot: root
-            ).specification(
-                option: option,
-                model: model.isEmpty ? nil : model,
-                startingDirectory: root)
-        else { return }
-        session.openAgentTerminal(spec: specification)
+        session.startAgentTerminal(option, profile: profile)
+    }
+
+    /// "Agent Terminal: Claude Code · Personal" for each profile of a ready
+    /// Claude Code or Codex whose last check says it is signed in.
+    private func agentProfileTerminalCommands(_ option: AgentTerminalOption) -> [PaletteCommand] {
+        guard let kind = AgentsPanelModel.profileKind(for: option.id) else { return [] }
+        let model = AgentProfilesModel.shared
+        return model.store.profiles(of: kind).compactMap { profile in
+            let row = AgentProfilesModel.Row(target: .profile(profile))
+            guard model.state(of: row).status?.state == .signedIn else { return nil }
+            let title = AgentTerminalLaunchService.title(
+                displayName: option.displayName, profileName: profile.name)
+            return PaletteCommand(
+                id: "terminal.agent.\(option.id.rawValue).profile.\(profile.id.uuidString)",
+                title: "Agent Terminal: \(title)",
+                detail: AgentsPanelModel.profileActivityLimit,
+                symbolName: "terminal",
+                keywords: [
+                    "agent", "terminal", "profile", "account", option.displayName, profile.name,
+                ],
+                agent: option.id
+            ) {
+                dismiss()
+                launchAgentTerminal(option, profile: profile)
+            }
+        }
     }
 }
 

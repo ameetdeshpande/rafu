@@ -456,6 +456,10 @@ nonisolated struct TerminalProcessSpec: Equatable, Sendable {
     /// The vendor identity for a tokenless interactive Agent Terminal.
     /// `nil` preserves ordinary login shells.
     var agentProvider: ConductorCLIID? = nil
+    /// The agent profile name of an Agent Terminal started with a profile
+    /// ("Personal"); `nil` for the default account and for other children.
+    /// A name only: no folder and no id.
+    var agentProfileName: String? = nil
     /// How this child appears in the Resources surface — e.g.
     /// "implementor • Codex". `nil` for a plain login shell, which keeps its
     /// existing "Terminal N" naming (C7 accounting).
@@ -468,7 +472,8 @@ nonisolated struct TerminalProcessSpec: Equatable, Sendable {
         environment: [String: String],
         roleBadge: String,
         resourceAttribution: String? = nil,
-        agentProvider: ConductorCLIID? = nil
+        agentProvider: ConductorCLIID? = nil,
+        agentProfileName: String? = nil
     ) {
         self.executableURL = executableURL
         self.arguments = arguments
@@ -477,6 +482,7 @@ nonisolated struct TerminalProcessSpec: Equatable, Sendable {
         self.roleBadge = roleBadge
         self.resourceAttribution = resourceAttribution
         self.agentProvider = agentProvider
+        self.agentProfileName = agentProfileName
     }
 
     /// Pure mapping onto `SwiftTerm.LocalProcessTerminalView.startProcess`.

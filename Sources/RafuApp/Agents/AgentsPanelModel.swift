@@ -11,6 +11,14 @@ nonisolated enum AgentsPanelModel {
     static let noFolderReason = "Open a folder first"
     /// Why Start on Ensemble is disabled with no Ensemble tab selected.
     static let noEnsembleReason = "Open an Ensemble first"
+    /// Why a profile cannot start while its last check says signed out.
+    static let signInFirstReason = "Sign in first"
+    /// Why a profile cannot start while its folder is missing.
+    static let folderMissingReason = "Folder is missing"
+    /// The limit of an Agent Terminal that runs with a profile: the agent
+    /// hooks are in the default account's folder only, so Rafu does not know
+    /// the activity of that session.
+    static let profileActivityLimit = "Activity and Up next use your default account."
 
     /// What Return and the row's main button do.
     enum PrimaryAction: Equatable, Sendable {
@@ -81,6 +89,8 @@ nonisolated enum AgentsPanelModel {
         let cli: ConductorCLIID
         let needsAttention: Bool
         let isProducingOutput: Bool
+        /// The profile of an Agent Terminal started with one.
+        var profileName: String? = nil
     }
 
     struct RunningRow: Identifiable, Equatable, Sendable {
@@ -90,10 +100,15 @@ nonisolated enum AgentsPanelModel {
         let detail: String
         let stateWord: String
         let symbol: String
+        /// `profileActivityLimit` for a session with a profile; else `nil`.
+        var limit: String? = nil
 
         var id: UUID { sessionID }
 
-        var accessibilityLabel: String { "\(title), \(detail), \(stateWord)" }
+        var accessibilityLabel: String {
+            (["\(title), \(detail), \(stateWord)"] + [limit].compactMap { $0 })
+                .joined(separator: ". ")
+        }
     }
 
     /// The roster rows, in registry order. `options == nil` while the check
@@ -139,7 +154,10 @@ nonisolated enum AgentsPanelModel {
     }
 
     /// Running rows, at most `runningLimit`, and how many more there are. A
-    /// session whose state Rafu cannot know says "Running", never "Idle".
+    /// session whose state Rafu cannot know says "Running", never "Idle". A
+    /// session with a profile has no activity state ("Working"), because its
+    /// agent hooks are not in that account: it says "Running" or "Needs you"
+    /// and its row carries `profileActivityLimit`.
     static func runningRows(_ inputs: [RunningInput], limit: Int = runningLimit)
         -> (rows: [RunningRow], more: Int)
     {
@@ -147,14 +165,15 @@ nonisolated enum AgentsPanelModel {
             let (word, symbol) =
                 if input.needsAttention {
                     ("Needs you", "bell.badge")
-                } else if input.isProducingOutput {
+                } else if input.isProducingOutput, input.profileName == nil {
                     ("Working", "ellipsis.circle")
                 } else {
                     ("Running", "play.circle")
                 }
             return RunningRow(
                 sessionID: input.sessionID, title: input.title, cli: input.cli,
-                detail: input.cli.displayName, stateWord: word, symbol: symbol)
+                detail: input.cli.displayName, stateWord: word, symbol: symbol,
+                limit: input.profileName == nil ? nil : profileActivityLimit)
         }
         return (Array(rows.prefix(limit)), max(0, rows.count - limit))
     }
@@ -163,6 +182,26 @@ nonisolated enum AgentsPanelModel {
     static func startDisabledReason(row: AgentRow, hasFolder: Bool) -> String? {
         guard row.launcher.isLaunchable else { return row.launcher.statusText }
         return hasFolder ? nil : noFolderReason
+    }
+
+    /// The help of a Running row; a session with a profile also says its limit.
+    static func runningHelp(_ row: RunningRow) -> String {
+        let limit = row.limit.map { " \($0)" } ?? ""
+        return "\(row.title): \(row.stateWord).\(limit) Return or a double-click shows it."
+    }
+
+    /// The reason Start in Terminal cannot run now for one account row of
+    /// Claude Code or Codex (Default or a profile), or `nil`. A profile whose
+    /// last check says signed out, expired or folder missing cannot start.
+    static func profileStartDisabledReason(
+        row: AgentRow, hasFolder: Bool, status: AgentProfileStatus.State?
+    ) -> String? {
+        if let reason = startDisabledReason(row: row, hasFolder: hasFolder) { return reason }
+        switch status {
+        case .signedOut, .expired: return signInFirstReason
+        case .folderMissing: return folderMissingReason
+        default: return nil
+        }
     }
 
     /// The reason Start on Ensemble cannot run now, or `nil`. Only Claude
