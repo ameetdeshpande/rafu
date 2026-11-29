@@ -6,6 +6,8 @@ import Testing
 
 private let start = Date(timeIntervalSince1970: 50_000)
 private let shellPID: Int32 = 7_100
+/// The `agy` process (the nearest `agy` ancestor of the helper).
+private let agentPID: Int32 = 8_000
 
 /// The captured `agy` 1.5.20 command dialog (see
 /// `AntigravityPermissionDialogTests`) for `command`.
@@ -32,11 +34,11 @@ private func screen(_ command: String, prefix: String? = nil) -> [String] {
 /// chain through the terminal's shell.
 private func preToolUse(
     _ command: String, session: String = "c1", at seconds: TimeInterval = 1,
-    chain: [Int32] = [9_000, 8_000, shellPID, 1]
+    chain: [Int32] = [9_000, agentPID, shellPID, 1], agent: Int32? = agentPID
 ) -> AgentHookEvent {
     AgentHookEvent(
         provider: .agy, sessionID: session, hookEventName: "PreToolUse", cwd: "/repo",
-        toolName: "run_command", ancestorProcessIDs: chain,
+        toolName: "run_command", ancestorProcessIDs: chain, agentProcessID: agent,
         time: start.addingTimeInterval(seconds),
         requestSummary: AgentPermissionRequestSummary.classifyAntigravity(
             toolName: "run_command", arguments: ["CommandLine": command]))
@@ -59,6 +61,7 @@ private final class Harness {
     var lines: [String]? = nil
     var digits: [Int] = []
     var refusesDigit = false
+    var alive: Set<Int32> = [agentPID]
     var scheduled: [(Duration, @MainActor () -> Void)] = []
     var coordinator: AntigravityRequestCoordinator!
 
@@ -84,6 +87,7 @@ private final class Harness {
                         })
                 ]
             },
+            isProcessAlive: { [unowned self] in alive.contains($0) },
             schedule: { [unowned self] delay, work in scheduled.append((delay, work)) })
     }
 
@@ -234,6 +238,30 @@ struct AntigravityRequestCoordinatorTests {
         harness.choose(.accept)
         #expect(harness.digits.isEmpty)
         #expect(harness.current?.text == "Could not answer. Open the terminal.")
+    }
+
+    @Test("The agy process that asked is gone: no key at the shell prompt")
+    func agentProcessGone() {
+        let harness = Harness()
+        defer { harness.tearDown() }
+        harness.openAnswerable()
+        harness.alive = []
+        harness.choose(.accept)
+        #expect(harness.digits.isEmpty)
+        #expect(harness.current?.text == "Could not answer. Open the terminal.")
+    }
+
+    @Test("An event with no agent process id is never answered by a key")
+    func noAgentProcessID() {
+        let harness = Harness()
+        defer { harness.tearDown() }
+        harness.coordinator.setWatching(true)
+        harness.coordinator.handle([preToolUse("echo hi", agent: nil)])
+        harness.lines = screen("echo hi")
+        harness.report(approve("echo hi"))
+        harness.runScheduled()
+        harness.choose(.accept)
+        #expect(harness.digits.isEmpty)
     }
 
     @Test("Agy is no longer the terminal's agent: no key")

@@ -84,7 +84,8 @@ public nonisolated struct AntigravityPermissionDialog: Equatable, Sendable {
     public let selectedNumber: Int
     /// The quoted command prefix of rows 2 and 3.
     public let commandPrefix: String
-    /// The command rows as shown, trimmed.
+    /// The command rows as shown: the indent and trailing spaces trimmed,
+    /// inner spaces kept exactly.
     public let shownCommandRows: [String]
 
     public func row(number: Int) -> Row? { rows.first { $0.number == number } }
@@ -93,21 +94,22 @@ public nonisolated struct AntigravityPermissionDialog: Equatable, Sendable {
         rows.first { $0.optionClass == optionClass }
     }
 
-    /// Whether the dialog shows `command`: the command rows, with every
-    /// space and line break removed, equal the command with the same
-    /// removed (or, for a command cut with `...`, start it), and the quoted
-    /// prefix starts the command.
+    /// Whether the dialog shows exactly `command`, and the quoted prefix
+    /// starts it. Each command row (its indent trimmed) must appear in the
+    /// command exactly, spaces included, in order; only at a row join may
+    /// the command hold a run of white space (the wrap point or a line
+    /// break) that the screen does not show. Nothing may be left over. A
+    /// command that `agy` cut with `...` therefore never matches: the row
+    /// is then "Open terminal" only.
     public func shows(command: String) -> Bool {
-        guard command.hasPrefix(commandPrefix) else { return false }
-        let compact = String(command.filter { !$0.isWhitespace })
-        var shown = shownCommandRows.joined().filter { !$0.isWhitespace }
-        guard !compact.isEmpty, !shown.isEmpty else { return false }
-        if shown == compact { return true }
-        for ellipsis in ["...", "…"] where shown.hasSuffix(ellipsis) {
-            shown.removeLast(ellipsis.count)
-            return !shown.isEmpty && compact.hasPrefix(shown)
+        guard command.hasPrefix(commandPrefix), !shownCommandRows.isEmpty else { return false }
+        var rest = Substring(command).drop(while: \.isWhitespace)
+        for (index, row) in shownCommandRows.enumerated() {
+            if index > 0 { rest = rest.drop(while: \.isWhitespace) }
+            guard !row.isEmpty, rest.hasPrefix(row) else { return false }
+            rest = rest.dropFirst(row.count)
         }
-        return false
+        return rest.allSatisfy(\.isWhitespace)
     }
 
     /// The dialog in `lines` (the full viewport), or `nil` unless every part
@@ -121,27 +123,42 @@ public nonisolated struct AntigravityPermissionDialog: Equatable, Sendable {
     ///   the same prefix;
     /// - then only the footer rows, at most one status row (`auto · Gemini
     ///   … · high`) and blank rows: the dialog is the tail of the screen.
+    ///
+    /// The dialog block must be unique: between the title and "Run this
+    /// command?" there is exactly one "Requesting permission for:" row, no
+    /// second "Command" row and no rule row other than the one under the
+    /// title, and the rows just above the title hold no second request row.
+    /// So a command whose text imitates those rows (`Command`, a rule,
+    /// `Requesting permission for:`, `echo safe`) gives no dialog.
     public static func read(_ lines: [String]) -> AntigravityPermissionDialog? {
-        let rows = lines.map { normalized(cleaned($0)) }
+        let exact = lines.map(cleaned)
+        let rows = exact.map(normalized)
         guard !rows.contains(where: { $0.hasPrefix("```") || $0.hasPrefix("~~~") }) else {
             return nil
         }
-        guard let question = rows.lastIndex(of: questionLine),
-            let request = rows[..<question].lastIndex(of: requestLine)
+        guard let question = rows.lastIndex(of: questionLine) else { return nil }
+        // The highest request row close enough to the question.
+        let window = max(0, question - maximumCommandRows - 1)..<question
+        guard let request = rows[window].firstIndex(of: requestLine) else { return nil }
+        let commandRows = (request + 1..<question).map { exact[$0] }.filter { !$0.isEmpty }
+        guard !commandRows.isEmpty else { return nil }
+        // Above the request row: an optional rule, then the title.
+        let above = (0..<request).reversed().filter { !rows[$0].isEmpty }
+        guard var titleIndex = above.first else { return nil }
+        if isRule(rows[titleIndex]) {
+            guard above.count > 1 else { return nil }
+            titleIndex = above[1]
+        }
+        guard rows[titleIndex] == title else { return nil }
+        // One dialog only: no imitated rows inside the block or just above it.
+        let inside = rows[(request + 1)..<question]
+        guard
+            !inside.contains(where: {
+                $0 == requestLine || $0 == title || $0 == questionLine || isRule($0)
+            }),
+            !rows[max(0, titleIndex - maximumCommandRows - 2)..<titleIndex].contains(requestLine)
         else { return nil }
-        let commandRows = rows[(request + 1)..<question].filter { !$0.isEmpty }
-        guard !commandRows.isEmpty, question - request - 1 <= maximumCommandRows else {
-            return nil
-        }
-        // Above the request line: an optional rule, then the title.
-        var above = rows[..<request].reversed().filter { !$0.isEmpty }.makeIterator()
-        guard var titleRow = above.next() else { return nil }
-        if isRule(titleRow) {
-            guard let next = above.next() else { return nil }
-            titleRow = next
-        }
-        guard titleRow == title else { return nil }
-        return options(after: rows[(question + 1)...], commandRows: Array(commandRows))
+        return options(after: rows[(question + 1)...], commandRows: commandRows)
     }
 
     // MARK: Private

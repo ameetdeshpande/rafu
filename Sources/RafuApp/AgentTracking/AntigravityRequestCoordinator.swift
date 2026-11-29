@@ -158,6 +158,9 @@ final class AntigravityRequestCoordinator {
     private let requests: AgentRequestStore
     private let terminals: Terminals
     private let schedule: Schedule
+    /// Whether the `agy` process of the event still runs. A test seam; the
+    /// default is one `kill(pid, 0)`.
+    private let isProcessAlive: (Int32) -> Bool
     private var lock: AgentAnswerWatchLock?
     private(set) var book = AntigravityRequestBook()
     private var isObserving = false
@@ -168,11 +171,13 @@ final class AntigravityRequestCoordinator {
         channel: AgentAnswerChannel,
         requests: AgentRequestStore,
         terminals: @escaping Terminals,
+        isProcessAlive: @escaping (Int32) -> Bool = AgentActivityStore.processExists,
         schedule: Schedule? = nil
     ) {
         self.channel = channel
         self.requests = requests
         self.terminals = terminals
+        self.isProcessAlive = isProcessAlive
         self.schedule =
             schedule ?? { delay, work in
                 Task { @MainActor in
@@ -420,6 +425,9 @@ final class AntigravityRequestCoordinator {
             snapshot.sequence == sequence,
             let event = book.newestEvent(for: terminal.candidate),
             event.id == eventID, book.isNewest(eventID, sessionID: event.sessionID),
+            // The `agy` that asked still runs: a dead `agy` never gets a
+            // digit typed at the shell prompt.
+            let agentProcessID = event.agentProcessID, isProcessAlive(agentProcessID),
             let screen = terminal.readScreen(),
             let fresh = AntigravityPermissionMatch.match(
                 status: snapshot.status, event: event,

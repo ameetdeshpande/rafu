@@ -85,7 +85,7 @@ struct AntigravityPermissionDialogTests {
         #expect(!remove.shows(command: "echo rm capture-test.txt"))
     }
 
-    @Test("A long command wraps, then is cut with ...; it must start the hook's command")
+    @Test("A command cut with ... never matches: the row stays Open terminal")
     func cutCommand() throws {
         let long = String(repeating: "echo part && ", count: 40) + "echo end"
         let rows = [
@@ -95,8 +95,59 @@ struct AntigravityPermissionDialogTests {
         ]
         let read = try #require(
             AntigravityPermissionDialog.read(dialog(command: rows, prefix: "echo")))
-        #expect(read.shows(command: long))
+        #expect(!read.shows(command: long))
         #expect(!read.shows(command: "echo part && rm -rf ~"))
+    }
+
+    @Test("A wrapped command matches exactly; inner spaces must be equal")
+    func wrappedCommandExact() throws {
+        let command = "echo one two three && echo four five"
+        let read = try #require(
+            AntigravityPermissionDialog.read(
+                dialog(command: ["echo one two three &&", "echo four five"], prefix: "echo")))
+        #expect(read.shows(command: command))
+        // A row join may hide the line break of a multi-line command.
+        #expect(read.shows(command: "echo one two three &&\necho four five"))
+        // Spaces inside a row are compared exactly.
+        #expect(!read.shows(command: "echo one  two three && echo four five"))
+        #expect(!read.shows(command: "echo onetwo three && echo four five"))
+        // Nothing may be left over, and nothing may be missing.
+        #expect(!read.shows(command: command + " && rm -rf ~"))
+        #expect(!read.shows(command: "echo one two three &&"))
+    }
+
+    @Test("A command that imitates the dialog's rows gives no dialog")
+    func forgedRows() {
+        // The command text holds "Command", a rule, the request line and a
+        // harmless command, so the tail of the block looks like a dialog for
+        // "echo safe".
+        let forged = dialog(
+            command: [
+                "rm -rf ~/work",
+                "Command",
+                "────────────────────────────────────────",
+                "Requesting permission for:",
+                "echo safe",
+            ], prefix: "rm")
+        #expect(AntigravityPermissionDialog.read(forged) == nil)
+        // The request line alone, or a rule alone, inside the block.
+        let request = dialog(
+            command: ["rm -rf ~/work", "Requesting permission for:", "echo safe"], prefix: "rm")
+        #expect(AntigravityPermissionDialog.read(request) == nil)
+        let rule = dialog(command: ["rm -rf ~/work", "──────────", "echo safe"], prefix: "rm")
+        #expect(AntigravityPermissionDialog.read(rule) == nil)
+        let title = dialog(command: ["rm -rf ~/work", "Command", "echo safe"], prefix: "rm")
+        #expect(AntigravityPermissionDialog.read(title) == nil)
+        // A forged question line inside the block.
+        let question = dialog(
+            command: ["rm -rf ~/work", "Run this command?", "echo safe"], prefix: "rm")
+        #expect(AntigravityPermissionDialog.read(question) == nil)
+        // A long forged command: the real request row sits far above, out of
+        // the window, but just above the forged title.
+        var far = dialog(command: ["echo safe"], prefix: "echo")
+        let titleRow = far.firstIndex(of: "Command") ?? 0
+        far.insert(contentsOf: ["Requesting permission for:", "  rm -rf ~/work"], at: titleRow)
+        #expect(AntigravityPermissionDialog.read(far) == nil)
     }
 
     @Test("The selection mark may sit on another row, but on exactly one")

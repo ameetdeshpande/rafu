@@ -56,13 +56,13 @@ enum AgentEventHelper {
         {
             FileHandle.standardOutput.write(output)
         }
-        guard
-            !AgentHookHelperPolicy.ignoresEvents(environment: ProcessInfo.processInfo.environment)
-        else { return }
         if answering, provider == .agy {
             writeAntigravityAnswerEvent(spool: spool)
             return
         }
+        guard
+            !AgentHookHelperPolicy.ignoresEvents(environment: ProcessInfo.processInfo.environment)
+        else { return }
         if answering { guard provider == .claude else { return } }
         let channel = AgentAnswerChannel(spool: spool)
         // Read all of stdin first, so Claude's write never meets a closed pipe.
@@ -102,10 +102,17 @@ enum AgentEventHelper {
     /// cannot answer). It never waits and never reads an answer: Rafu answers
     /// an `agy` dialog by one key press in the terminal.
     private static func writeAntigravityAnswerEvent(spool: URL) {
+        // Read all of stdin first, on every path (also when Rafu does not
+        // watch, and past the size bound), so `agy`'s write of a large
+        // `write_file` payload never meets a closed pipe.
+        let payload = drainStandardInput(limit: AgentHookEvent.maximumPayloadBytes)
+        // The hidden usage run sets the ignore key: no event.
+        guard
+            !AgentHookHelperPolicy.ignoresEvents(environment: ProcessInfo.processInfo.environment)
+        else { return }
         let watch = AgentAnswerChannel(
             directory: AgentTrackingPaths.antigravityAnswersDirectory(forSpool: spool))
-        guard watch.isWatched,
-            let payload = readStandardInput(limit: AgentHookEvent.maximumPayloadBytes),
+        guard watch.isWatched, let payload,
             var event = try? AgentHookEvent(
                 provider: .agy, payload: payload, includesRequestSummary: true),
             event.hookEventName == AgentHookAntigravityInput.answerEventName
@@ -115,6 +122,23 @@ enum AgentEventHelper {
         event.agentProcessID = ProcessAncestry.nearestAncestor(
             named: "agy", limit: AgentHookEvent.maximumAncestors)
         try? AgentHookSpool.write(event, to: spool)
+    }
+
+    /// Reads stdin to its end. Returns it, or `nil` when it passed `limit`
+    /// bytes; past the bound the rest is read and dropped, never kept. The
+    /// 1 s alarm still ends the process.
+    static func drainStandardInput(limit: Int) -> Data? {
+        var input = Data()
+        var tooLarge = false
+        while let chunk = try? FileHandle.standardInput.read(upToCount: 16_384), !chunk.isEmpty {
+            guard !tooLarge else { continue }
+            input.append(chunk)
+            if input.count > limit {
+                tooLarge = true
+                input = Data()
+            }
+        }
+        return tooLarge ? nil : input
     }
 
     /// All of stdin, or `nil` once it passes `limit` bytes.

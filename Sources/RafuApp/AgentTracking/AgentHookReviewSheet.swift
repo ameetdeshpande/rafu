@@ -68,7 +68,7 @@ struct AgentHookReviewSheet: View {
         }
         if !change.removing, change.scope == .answers, change.provider == .agy {
             parts.append(
-                "The hook runs Rafu's helper before every tool, also in auto mode. The helper answers at once with \"allow\", which leaves Antigravity's own rules in charge: Antigravity still asks when it would ask without the hook. It never waits. While Rafu runs and the switch is on, the helper writes the tool name and the command for Rafu, so Up next can show the request. If you choose Allow or Deny there, Rafu presses one number key in that terminal, only when the terminal, the hook and the screen show the same request. Options that save a rule are never offered."
+                "The hook runs Rafu's helper before every tool, also in auto mode. The helper answers at once with \"allow\", which leaves Antigravity's own rules in charge: Antigravity still asks when it would ask without the hook. It never waits. While Rafu runs and the switch is on, the helper writes the tool name and the command for Rafu, so Up next can show the request. If you choose Allow or Deny there, Rafu presses one number key in that terminal, only when the terminal, the hook and the screen show the same request. Options that save a rule are never offered. The Antigravity desktop app and editor read the same hooks file, so the hook also runs there and answers \"allow\" there too; their normal questions still appear. If you remove Rafu without Disconnect, Antigravity may block every tool until this entry is removed from the file. Disconnect first."
             )
         } else if !change.removing, change.scope == .answers {
             parts.append(

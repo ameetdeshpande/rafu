@@ -120,7 +120,8 @@ final class AgentActivityStore {
         antigravityAnswers = AntigravityRequestCoordinator(
             channel: AgentAnswerChannel(directory: paths.antigravityAnswers),
             requests: agentRequests,
-            terminals: antigravityTerminals ?? Self.liveAntigravityTerminals)
+            terminals: antigravityTerminals ?? Self.liveAntigravityTerminals,
+            isProcessAlive: isProcessAlive)
     }
 
     /// `false` only when the process is surely gone (`ESRCH`). A process of
