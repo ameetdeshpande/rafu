@@ -34,6 +34,37 @@ struct UsageRefreshScheduleTests {
         #expect(Cadence.pinned.interval == 180)
     }
 
+    @Test("A board with a title bar mark is a resting surface, never a pinned one")
+    func ringBoardCadence() {
+        typealias Cadence = UsageRefreshSchedule.Cadence
+        #expect(
+            Cadence.resolve(
+                hasStatusItem: false, hasPanel: false, isPinned: false, hasRingBoard: true)
+                == .resting)
+        #expect(
+            Cadence.resolve(
+                hasStatusItem: false, hasPanel: false, isPinned: true, hasRingBoard: true)
+                == .resting)
+        #expect(
+            Cadence.resolve(
+                hasStatusItem: false, hasPanel: true, isPinned: true, hasRingBoard: true)
+                == .pinned)
+        // Without a mark on a board, each older case gives its old result.
+        for (status, panel, pinned) in [
+            (false, false, false), (true, false, false), (false, true, false),
+            (false, true, true), (true, true, true),
+        ] {
+            #expect(
+                Cadence.resolve(
+                    hasStatusItem: status, hasPanel: panel, isPinned: pinned, hasRingBoard: false)
+                    == Cadence.resolve(hasStatusItem: status, hasPanel: panel, isPinned: pinned))
+        }
+        #expect(
+            Cadence.resolve(
+                hasStatusItem: false, hasPanel: false, isPinned: false, hasRingBoard: false)
+                == .none)
+    }
+
     @Test("Nothing shows usage: no automatic read, even after a turn end")
     func noSurfaceNoRead() {
         var schedule = UsageRefreshSchedule()

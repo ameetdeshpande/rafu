@@ -44,6 +44,7 @@ struct UsageSettingsSection: View {
 /// Settings and in the notch.
 private struct UsageDisplayModeSection: View {
     let companion: NotchCompanionModel
+    @AppStorage(TerminalTitleRingsPreference.key) private var showsTitleRings = true
 
     var body: some View {
         Section {
@@ -74,11 +75,12 @@ private struct UsageDisplayModeSection: View {
                 isOn: Binding(
                     get: { companion.usageShowsProfileNames },
                     set: { companion.setUsageShowsProfileNames($0) }))
+            Toggle("Show usage rings in terminal title bars", isOn: $showsTitleRings)
         } header: {
             Text("Display")
         } footer: {
             Text(
-                "Rings show the share of each limit that is used or still remaining. Warnings follow the used share in both modes. Monochrome draws every ring in one ink at different strengths; warning symbols and text keep their colors. With profile names off, each agent profile shows as \u{201C}Claude 1\u{201D} or \u{201C}Codex 2\u{201D} with no icon outside Settings. An email never shows there."
+                "Rings show the share of each limit that is used or still remaining. Warnings follow the used share in both modes. Monochrome draws every ring in one ink at different strengths; warning symbols and text keep their colors. With profile names off, each agent profile shows as \u{201C}Claude 1\u{201D} or \u{201C}Codex 2\u{201D} with no icon outside Settings. An email never shows there. In an Ensemble terminal, the title bar can show two small marks: one ring for this terminal\u{2019}s share of its account\u{2019}s 5-hour tokens (an estimate for this Mac), and two rings for the account\u{2019}s 5-hour and weekly limits. The marks show only when a number exists, and \u{201C}Show Usage\u{201D} in the node menu still works with them off."
             )
         }
     }

@@ -48,10 +48,14 @@ nonisolated struct UsageRefreshSchedule: Equatable, Sendable {
 
         /// The cadence for what is on screen. The status item always counts
         /// as a resting surface; a pinned panel reads faster only when no
-        /// status item is the one showing usage.
-        static func resolve(hasStatusItem: Bool, hasPanel: Bool, isPinned: Bool) -> Cadence {
+        /// status item is the one showing usage. A board that shows a usage
+        /// mark in a terminal title bar (`hasRingBoard`) counts as a resting
+        /// surface, never as a pinned one.
+        static func resolve(
+            hasStatusItem: Bool, hasPanel: Bool, isPinned: Bool, hasRingBoard: Bool = false
+        ) -> Cadence {
             if hasPanel && isPinned && !hasStatusItem { return .pinned }
-            return hasStatusItem || hasPanel ? .resting : .none
+            return hasStatusItem || hasPanel || hasRingBoard ? .resting : .none
         }
 
         var interval: TimeInterval? {

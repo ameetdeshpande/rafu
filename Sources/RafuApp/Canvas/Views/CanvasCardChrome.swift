@@ -254,6 +254,7 @@ struct CanvasCardMenuContent: View {
             Menu("Agent Profile", systemImage: "person.crop.circle") {
                 CanvasAgentProfileMenuItems(card: card, board: board, session: session)
             }
+            CanvasShowUsageButton(card: card.id, systemImage: "chart.pie")
         }
         AgentHandoffCardMenuItems(card: card, board: board, session: session)
         CanvasDiagramCardMenuItems(card: card, board: board, session: session)  // X9 diagrams

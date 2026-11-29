@@ -1171,7 +1171,9 @@ final class NotchCompanionModel: NSObject {
             NotchCompanionGeometry.restingFrame(for: metrics, allowsPill: allowsPill) != nil
         else {
             // The status item reads usage too, so its refresh survives.
-            teardown(keepingUsageRefresh: wanted.showsMenuBarItem)
+            teardown(
+                keepingUsageRefresh: wanted.showsMenuBarItem
+                    || TerminalTitleUsageStore.shared.hasRingBoard)
             return
         }
         if panel == nil {
@@ -1426,6 +1428,22 @@ final class NotchCompanionModel: NSObject {
         }
     }
 
+    /// The newest time any usage snapshot was read, as a number a view can
+    /// key a task on (a terminal title bar asks for its share again then).
+    var usageStamp: Double {
+        let newest = (Array(usageObservedAt.values) + Array(usageAccountObservedAt.values)).max()
+        return newest?.timeIntervalSinceReferenceDate ?? 0
+    }
+
+    /// The card of one profile account, or `nil` without data this refresh.
+    func usageAccountCard(for account: UsageAccountID) -> UsageProviderCardModel? {
+        guard let snapshot = usageAccountSnapshots.first(where: { $0.account == account })
+        else { return nil }
+        return UsageProviderCardModel(
+            snapshot: snapshot, observedAt: usageAccountObservedAt[account],
+            isStale: false, hasNetworkConsent: false)
+    }
+
     /// The providers the Usage section lists, in order: the front line, the
     /// overflow, then Claude Code or Codex when only a profile account of
     /// that agent has data (its default card then says "No usage yet").
@@ -1471,7 +1489,17 @@ final class NotchCompanionModel: NSObject {
     private var usageCadence: UsageRefreshSchedule.Cadence {
         .resolve(
             hasStatusItem: usageMenuBarItem != nil || usageSurfaceOverrideForTesting,
-            hasPanel: panel != nil, isPinned: hoverState == .pinned)
+            hasPanel: panel != nil, isPinned: hoverState == .pinned,
+            hasRingBoard: TerminalTitleUsageStore.shared.hasRingBoard)
+    }
+
+    /// A terminal title bar mark appeared on a board (`isShowing`), or the
+    /// last one is gone. A board with a mark is a usage surface: the first
+    /// one reads usage once when the data is old (TTL-gated), and the
+    /// fallback wake-up follows it. Presentation only; no process starts.
+    func ringBoardChanged(isShowing: Bool) {
+        if isShowing { refreshUsage() }
+        rearmUsageWake()
     }
 
     /// Sleeps until the schedule's next read, replacing any earlier wake-up.
