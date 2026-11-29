@@ -51,6 +51,7 @@ private struct MeetingsAvailableSettingsSections: View {
             keepAudioSection
             summarySection
             agentsSection
+            voiceSection
             diagnosticsSection
         }
     }
@@ -198,6 +199,16 @@ private struct MeetingsAvailableSettingsSections: View {
             noteText(MeetingsSettingsPresentation.agentsNote)
         } header: {
             Text("Agents")
+        }
+    }
+
+    private var voiceSection: some View {
+        Section {
+            Toggle(
+                MeetingsSettingsPresentation.voiceAccessTitle, isOn: binding(\.voiceAccessOn))
+            noteText(MeetingsSettingsPresentation.voiceNote)
+        } header: {
+            Text("Voice")
         }
     }
 

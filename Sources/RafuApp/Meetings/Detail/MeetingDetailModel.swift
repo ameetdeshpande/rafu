@@ -113,6 +113,16 @@ final class MeetingDetailModel {
             ?? .claudeCode
     }
 
+    // MARK: Question from Voice
+
+    /// Puts a question that Voice set into the ask box. It never replaces
+    /// text that the user already typed (the question is then dropped), and
+    /// it never sends: the user presses Ask.
+    func adoptVoiceDraft(_ text: String?) {
+        guard let text, MeetingDetailPresentation.cleanedQuestion(draft).isEmpty else { return }
+        draft = text
+    }
+
     // MARK: Derived values
 
     var isReady: Bool { summary?.state == .ready }

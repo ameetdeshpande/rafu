@@ -66,7 +66,8 @@ extension VoiceSession: VoiceRecordingHandoff {
 }
 
 /// The runner for the Meetings voice tools (`VoiceMeetingTools.area`). The
-/// replies are built from fixed words: voice reads no meeting.
+/// replies of the control tools are built from fixed words. The six reading
+/// tools run in `VoiceMeetingReading.swift`, only with the voice switch on.
 extension VoiceToolExecutor {
     static func runMeetingTool(
         _ name: String, arguments: [String: Any], host: any VoiceToolHost
@@ -77,6 +78,8 @@ extension VoiceToolExecutor {
         case VoiceMeetingTools.statusName: return meetingsStatus(control)
         case VoiceMeetingTools.recordName:
             return await meetingRecord(arguments, control: control, host: host)
+        case _ where VoiceMeetingTools.readingNames.contains(name):
+            return await runMeetingReadingTool(name, arguments: arguments, host: host)
         default: return failure("unknown_tool", unknownToolMessage)
         }
     }

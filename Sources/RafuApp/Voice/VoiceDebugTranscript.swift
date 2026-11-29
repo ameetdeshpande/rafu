@@ -209,6 +209,14 @@ nonisolated struct VoiceDebugTranscript: Sendable {
         Date.ISO8601FormatStyle(includingFractionalSeconds: true).format(date)
     }
 
+    /// The meeting tools carry meeting titles, dates, text and names. The
+    /// debug transcript never writes their arguments or output to disk.
+    static let omittedMeetingData = "[meeting data omitted]"
+
+    static func readsMeeting(_ name: String) -> Bool {
+        VoiceMeetingTools.readingNames.contains(name)
+    }
+
     private static func fields(_ entry: Entry) -> [String: Any] {
         var object: [String: Any]
         switch entry {
@@ -239,12 +247,14 @@ nonisolated struct VoiceDebugTranscript: Sendable {
         case .call(let callID, let name, let arguments):
             object = [
                 "type": "call", "call_id": clean(callID), "name": clean(name),
-                "arguments": clean(arguments),
+                "arguments": readsMeeting(name) ? omittedMeetingData : clean(arguments),
             ]
         case .callResult(let callID, let name, let summary, let message, let output, let isError):
             object = [
                 "type": "call_result", "call_id": clean(callID), "name": clean(name),
-                "summary": clean(summary), "output": clean(output), "is_error": isError,
+                "summary": clean(summary),
+                "output": readsMeeting(name) ? omittedMeetingData : clean(output),
+                "is_error": isError,
             ]
             object["message"] = message.map(clean)
         case .confirm(let tool, let answer):
