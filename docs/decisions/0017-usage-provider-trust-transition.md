@@ -143,7 +143,9 @@ more than one account. On the user's direction (accepted; **not built**):
 3. **Which accounts may connect.** Exact percent is offered only for a profile whose status check says a
    subscription sign-in (Claude Code) or ChatGPT (Codex). Other kinds show the local estimate and the text "Exact
    percent is for a subscription sign-in." (What `/usage` shows for a gateway, Console or single sign-on profile is
-   UNVERIFIED; hand test H18.)
+   UNVERIFIED; hand test H18 is not done as of 2026-11-29, so those kinds stay without Connect. Hand test H17, the
+   Keychain item of a profile folder, passed on 2026-11-29; see the amendment to the decision record about connected
+   usage refresh, ADR 0027.)
 4. **At most 6 connected accounts.** Each one is a request at each refresh.
 5. **No credential for the local numbers.** The Codex percent from the newest rollout file of a profile folder and
    the Claude Code token totals from the transcripts of a profile folder need no consent, as for the default account.

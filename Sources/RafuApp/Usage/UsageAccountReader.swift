@@ -1,13 +1,15 @@
 import Foundation
 import RafuCore
+import Synchronization
 
-// Usage for each agent profile, from local files only (the decision record
-// about agent profiles, ADR 0053; the plan's "level A"). No credential, no
-// Keychain item and no network request: a Codex profile gives the percent
-// that Codex wrote into its newest rollout below `<profile folder>/sessions`;
-// a Claude Code profile gives token totals from the transcripts below
-// `<profile folder>/projects`. Exact percent for a profile needs a Connect
-// for that profile, which is a later package.
+// Usage for each agent profile (the decision record about agent profiles,
+// ADR 0053). With no Connect ("level A") it reads local files only: a Codex
+// profile gives the percent that Codex wrote into its newest rollout below
+// `<profile folder>/sessions`; a Claude Code profile gives token totals from
+// the transcripts below `<profile folder>/projects`. After a Connect for
+// that profile ("level B"; the amendments to the decision records about
+// usage network consent, ADR 0017, and connected usage refresh, ADR 0027)
+// it first asks the provider's usage service with that profile's own token.
 //
 // Every type here is `nonisolated` in its PRIMARY declaration (see
 // `UsageProviderCore.swift`), because the read runs off the main actor.
@@ -18,6 +20,16 @@ extension AgentProfileKind {
         switch self {
         case .claude: .claude
         case .codex: .codex
+        }
+    }
+
+    /// The agent kind of a usage provider; `nil` for a provider that has
+    /// no profile accounts.
+    nonisolated init?(usageProvider: UsageProviderID) {
+        switch usageProvider {
+        case .claude: self = .claude
+        case .codex: self = .codex
+        default: return nil
         }
     }
 
@@ -72,42 +84,140 @@ nonisolated struct UsageAccountReading: Equatable, Sendable {
 nonisolated struct UsageAccountReader: Sendable {
     /// The profile store's limit (`AgentProfileStore.limit`).
     static let maximumProfiles = 16
+    /// At most this many profile accounts are read with a network request in
+    /// one refresh (the Connect limit, `UsageOAuthConnector`).
+    static let maximumConnectedReads = UsageOAuthConnector.maximumConnectedAccounts
+
+    typealias CredentialResolver = @Sendable (UsageAccountProfile, Date) async -> String?
 
     private let readCodex: @Sendable (URL) -> (contents: String, modifiedAt: Date)?
     private let readClaude: @Sendable (Date, URL) -> [String]
+    /// Network consent for one account (`UsageNetworkConsentStore`).
+    let hasConsent: @Sendable (UsageAccountID) -> Bool
+    private let resolveCredential: CredentialResolver
+    private let httpClients: UsageAccountHTTPClients
 
     /// The closures are test seams; the defaults are the bounded readers of
     /// `LocalUsageFiles` (30 files, 256 KiB tail each, 7 days for Claude
-    /// Code; one file, 256 KiB tail for Codex).
+    /// Code; one file, 256 KiB tail for Codex), the consent store, the
+    /// profile credential resolver (`UsageRegistryReader.profileCredential`)
+    /// and one `UsageHTTPClient` for each account.
     init(
         readCodex: @escaping @Sendable (URL) -> (contents: String, modifiedAt: Date)? = {
             LocalUsageFiles.newestCodexRolloutFile(sessionsDirectory: $0)
         },
         readClaude: @escaping @Sendable (Date, URL) -> [String] = {
             LocalUsageFiles.recentClaudeTranscriptLines(now: $0, projectsDirectory: $1)
-        }
+        },
+        hasConsent: @escaping @Sendable (UsageAccountID) -> Bool = {
+            UsageNetworkConsentStore().hasConsent(for: $0)
+        },
+        resolveCredential: @escaping CredentialResolver = { profile, now in
+            await UsageRegistryReader.profileCredential(profile, now: now)
+        },
+        httpClients: UsageAccountHTTPClients = UsageAccountHTTPClients()
     ) {
         self.readCodex = readCodex
         self.readClaude = readClaude
+        self.hasConsent = hasConsent
+        self.resolveCredential = resolveCredential
+        self.httpClients = httpClients
     }
 
     /// One reading for each profile of an enabled provider that has data, in
     /// the input order. A profile with no data gives nothing (a local read
     /// that finds no file is not an error). Stops between profiles when the
-    /// task is cancelled.
+    /// task is cancelled. Local files only.
     @concurrent
     func read(
         _ profiles: [UsageAccountProfile], enabled: Set<UsageProviderID>, now: Date
     ) async -> [UsageAccountReading] {
-        var readings: [UsageAccountReading] = []
+        await read(profiles, enabled: enabled, connected: [], now: now).readings
+    }
+
+    /// As `read(_:enabled:now:)`, and each account in `connected` that has
+    /// consent (at most `maximumConnectedReads`) is read with the provider's
+    /// usage request first, with only that account's token. An
+    /// authentication rejection, or no usable credential (for example the
+    /// Keychain item is not found), falls back to the local files of that
+    /// folder; any other failure is reported in `failedConnected` so the
+    /// caller can keep the last exact numbers as stale.
+    @concurrent
+    func read(
+        _ profiles: [UsageAccountProfile], enabled: Set<UsageProviderID>,
+        connected: Set<UsageAccountID>, now: Date
+    ) async -> UsageAccountReadResult {
+        var result = UsageAccountReadResult()
+        var connectedReads = 0
         for profile in profiles.prefix(Self.maximumProfiles) {
             if Task.isCancelled { break }
-            guard enabled.contains(profile.kind.usageProvider),
-                let reading = readOne(profile, now: now)
-            else { continue }
-            readings.append(reading)
+            guard enabled.contains(profile.kind.usageProvider) else { continue }
+            let account = profile.accountID
+            if connected.contains(account), connectedReads < Self.maximumConnectedReads,
+                hasConsent(account)
+            {
+                connectedReads += 1
+                switch await readConnected(profile, now: now) {
+                case .reading(let reading):
+                    result.readings.append(reading)
+                    continue
+                case .failed:
+                    result.failedConnected.insert(account)
+                    continue
+                case .useLocalFiles:
+                    break
+                }
+            }
+            if let reading = readOne(profile, now: now) { result.readings.append(reading) }
         }
-        return readings
+        return result
+    }
+
+    private enum ConnectedOutcome {
+        case reading(UsageAccountReading)
+        case failed
+        case useLocalFiles
+    }
+
+    /// The exact read of one profile account. The context is built for this
+    /// account alone: its credential closure gives this account's token for
+    /// this provider and `nil` for every other id, and its HTTP client (and
+    /// so its 429 gate) belongs to this account. The host is the one fixed
+    /// in the provider's strategy; nothing from the profile folder's
+    /// settings is read.
+    private func readConnected(_ profile: UsageAccountProfile, now: Date) async
+        -> ConnectedOutcome
+    {
+        guard let credential = await resolveCredential(profile, now) else { return .useLocalFiles }
+        let account = profile.accountID
+        let context = Self.connectedContext(
+            for: account, credential: credential, http: httpClients.client(for: account), now: now)
+        let strategy: any UsageFetchStrategy =
+            switch profile.kind {
+            case .claude: ClaudeOAuthStrategy()
+            case .codex: CodexOAuthStrategy()
+            }
+        do {
+            let snapshot = try await strategy.fetch(context)
+            return .reading(
+                UsageAccountReading(snapshot: Self.tagged(snapshot, profile), observedAt: now))
+        } catch {
+            if Task.isCancelled { return .failed }
+            return strategy.shouldFallback(on: error) ? .useLocalFiles : .failed
+        }
+    }
+
+    /// The fetch context of one connected account. Internal for tests.
+    static func connectedContext(
+        for account: UsageAccountID, credential: String, http: UsageHTTPClient, now: Date
+    ) -> UsageFetchContext {
+        let provider = account.provider
+        return UsageFetchContext(
+            now: now,
+            readFile: { _ in nil },
+            http: http,
+            credential: { $0 == provider ? credential : nil },
+            cookieHeader: { _ in nil })
     }
 
     private func readOne(_ profile: UsageAccountProfile, now: Date) -> UsageAccountReading? {
@@ -148,6 +258,54 @@ nonisolated struct UsageAccountReader: Sendable {
         var tagged = snapshot
         tagged.accountID = profile.accountID
         return tagged
+    }
+}
+
+/// Which profiles may Connect for exact percent: only a profile whose status
+/// check says a subscription sign-in (Claude Code) or a ChatGPT sign-in
+/// (Codex). What the usage service answers for a gateway, Console or single
+/// sign-on profile is not verified, so those kinds get no Connect.
+nonisolated enum UsageAccountConnectRule {
+    static func requiredKindWord(for kind: AgentProfileKind) -> String {
+        switch kind {
+        case .claude: "Subscription"
+        case .codex: "ChatGPT"
+        }
+    }
+
+    static func isEligible(kind: AgentProfileKind, status: AgentProfileStatus?) -> Bool {
+        guard let status, status.state == .signedIn else { return false }
+        return status.kindWord == requiredKindWord(for: kind)
+    }
+}
+
+/// The account part of one refresh.
+nonisolated struct UsageAccountReadResult: Equatable, Sendable {
+    var readings: [UsageAccountReading] = []
+    /// Connected accounts whose exact read failed this time for a reason
+    /// other than an authentication rejection (a 429, a time-out, a bad
+    /// answer). The caller keeps their last numbers, marked stale.
+    var failedConnected: Set<UsageAccountID> = []
+}
+
+/// One `UsageHTTPClient` for each account, kept for the life of the reader.
+/// The 429 gate lives in the client, so a 429 for one account never gates
+/// another account.
+nonisolated final class UsageAccountHTTPClients: Sendable {
+    private let make: @Sendable () -> UsageHTTPClient
+    private let clients = Mutex<[UsageAccountID: UsageHTTPClient]>([:])
+
+    init(make: @escaping @Sendable () -> UsageHTTPClient = { UsageHTTPClient() }) {
+        self.make = make
+    }
+
+    func client(for account: UsageAccountID) -> UsageHTTPClient {
+        clients.withLock { clients in
+            if let client = clients[account] { return client }
+            let client = make()
+            clients[account] = client
+            return client
+        }
     }
 }
 

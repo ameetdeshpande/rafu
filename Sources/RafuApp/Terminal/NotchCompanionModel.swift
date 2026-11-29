@@ -171,6 +171,12 @@ final class NotchCompanionModel: NSObject {
     private(set) var usageAccountSnapshots: [UsageSnapshot] = []
     /// When each profile account's numbers were true.
     private(set) var usageAccountObservedAt: [UsageAccountID: Date] = [:]
+    /// Connected profile accounts whose last exact read failed and that show
+    /// their last numbers (at most six hours old) instead.
+    private(set) var usageAccountStaleIDs: Set<UsageAccountID> = []
+    /// Profile accounts with network consent at the last refresh: decides
+    /// whether a local-only account card offers "Connect" or "Reconnect".
+    private(set) var usageAccountConsentIDs: Set<UsageAccountID> = []
     /// Settings ▸ Usage: "Show profile names in the notch, the menu bar and
     /// widgets" (`UsageProfileNamesPreference`).
     private(set) var usageShowsProfileNames = UsageProfileNamesPreference.isOn()
@@ -261,6 +267,17 @@ final class NotchCompanionModel: NSObject {
     /// The agent profiles. Test seam; the app reads the one store.
     @ObservationIgnored
     var usageProfiles: @MainActor () -> [AgentProfile] = { AgentProfileStore.shared.profiles }
+    /// The profile accounts of the nodes that ran the sessions whose turn
+    /// ended. Test seam; `nil` walks the open windows' Ensemble nodes.
+    @ObservationIgnored
+    var usageTurnEndAccountsOverride:
+        (@MainActor (Set<UsageTurnEndSession>) -> Set<UsageAccountID>)?
+    /// Removes the consent and memory copy of a removed profile. Used only
+    /// from `activateIfEnabled()`, so a headless test never touches it.
+    @ObservationIgnored
+    var usageConnector = UsageOAuthConnector()
+    @ObservationIgnored
+    private var isObservingUsageProfiles = false
     @ObservationIgnored
     private var usageRefreshTask: Task<Void, Never>?
     /// When usage is read: after agent turns, on open when old, and on a slow
@@ -1163,6 +1180,7 @@ final class NotchCompanionModel: NSObject {
             } ?? .none
         syncUsageMenuBarItem(installed: wanted.showsMenuBarItem)
         observeAgentTurnEnds()
+        observeUsageProfileRemovals()
         // The approval peek watches the requests from here on. Started only
         // here, so a headless test never makes its panel.
         ApprovalPeekController.shared.start(model: self)
@@ -1307,15 +1325,32 @@ final class NotchCompanionModel: NSObject {
     }
 
     /// Starts one read. The caller has checked that none runs.
-    private func startUsageRead(at now: Date, force: Bool = false) -> Task<Void, Never>? {
+    /// `connectedScope` is the set of connected profile accounts to read with
+    /// a network request; `nil` reads every connected profile account (a
+    /// fallback, open or manual read). A turn-end read passes the accounts of
+    /// the nodes whose turn ended, and the other connected accounts keep
+    /// their last numbers until the next fallback read.
+    private func startUsageRead(
+        at now: Date, force: Bool = false, connectedScope: Set<UsageAccountID>? = nil
+    ) -> Task<Void, Never>? {
         guard usageSchedule.begin(at: now) else { return usageRefreshTask }
         isUsageRefreshing = true
         let reader = usageReader
         let accountReader = usageAccountReader
+        let allProfiles = usageProfiles().map(UsageAccountProfile.init)
+        let consented = Set(allProfiles.map(\.accountID).filter(accountReader.hasConsent))
+        let connectedNow = connectedScope.map { consented.intersection($0) } ?? consented
+        // Accounts without Connect keep the local cadence.
         let plan = usageAccountCadence.plan(
-            usageProfiles().map(UsageAccountProfile.init), force: force)
-        let profiles = plan.read
-        let keepsClaude = plan.keepsClaude
+            allProfiles.filter { !consented.contains($0.accountID) }, force: force)
+        let profiles = allProfiles.filter {
+            connectedNow.contains($0.accountID) || plan.read.contains($0)
+        }
+        var kept = consented.subtracting(connectedNow)
+        if plan.keepsClaude {
+            kept.formUnion(allProfiles.filter { $0.kind == .claude }.map(\.accountID))
+        }
+        kept.subtract(connectedNow)
         let task = Task { [weak self] in
             let result = await Task.detached(priority: .utility) {
                 let snapshots = await reader.snapshots(now: now)
@@ -1324,18 +1359,23 @@ final class NotchCompanionModel: NSObject {
                     reader.descriptors.filter { $0.authPattern.connectAffordance != .none }
                         .map(\.id).filter(reader.hasNetworkConsent))
                 let enabled = Set(ids.filter(reader.isEnabled))
-                // Profile accounts: local files only, in the same task, so
-                // there is never a second refresh running.
+                // Profile accounts, in the same task, so there is never a
+                // second refresh running.
                 let accounts =
                     profiles.isEmpty
-                    ? [] : await accountReader.read(profiles, enabled: enabled, now: now)
+                    ? UsageAccountReadResult()
+                    : await accountReader.read(
+                        profiles, enabled: enabled, connected: connectedNow, now: now)
                 return (snapshots, consent, enabled, ids, accounts)
             }.value
             guard !Task.isCancelled, let self else { return }
+            let failed = result.4.failedConnected
+            let retained = self.keptAccountReadings(kept, failed: failed, now: now)
             self.applyUsageRefresh(
                 fresh: result.0, now: now, networkConsent: result.1, enabled: result.2,
                 registryOrder: result.3,
-                accounts: keepsClaude ? result.4 + self.keptClaudeAccounts() : result.4)
+                accounts: result.4.readings + retained,
+                staleAccounts: failed.intersection(retained.map(\.snapshot.account)))
         }
         usageRefreshTask = task
         return task
@@ -1344,7 +1384,7 @@ final class NotchCompanionModel: NSObject {
     private func applyUsageRefresh(
         fresh: [UsageSnapshot], now: Date, networkConsent: Set<UsageProviderID>,
         enabled: Set<UsageProviderID>, registryOrder: [UsageProviderID],
-        accounts: [UsageAccountReading] = []
+        accounts: [UsageAccountReading] = [], staleAccounts: Set<UsageAccountID> = []
     ) {
         let merged = UsageSnapshotRetention.merge(
             previous: usageSnapshots, previousObservedAt: usageObservedAt, fresh: fresh,
@@ -1356,13 +1396,24 @@ final class NotchCompanionModel: NSObject {
         usageNetworkConsentIDs = networkConsent
         // A profile account with no data this time is dropped, not kept as
         // stale: a local read that finds no file is not a failure.
-        // Kept readings follow the current switches too.
-        let accounts = accounts.filter { enabled.contains($0.snapshot.providerID) }
+        // Kept readings follow the current switches too, and exact numbers
+        // need the account's consent now (Disconnect can happen mid-read).
+        let accountConsent = Set(
+            usageProfiles().map { UsageAccountProfile($0).accountID }
+                .filter(usageAccountReader.hasConsent))
+        let accounts = accounts.filter {
+            enabled.contains($0.snapshot.providerID)
+                && ($0.snapshot.source != .providerAPI
+                    || accountConsent.contains($0.snapshot.account))
+        }
         let accountSnapshots = accounts.map(\.snapshot)
         if accountSnapshots != usageAccountSnapshots { usageAccountSnapshots = accountSnapshots }
         let accountTimes = Dictionary(
             accounts.map { ($0.snapshot.account, $0.observedAt) }, uniquingKeysWith: { a, _ in a })
         if accountTimes != usageAccountObservedAt { usageAccountObservedAt = accountTimes }
+        let stale = staleAccounts.intersection(accountSnapshots.map(\.account))
+        if stale != usageAccountStaleIDs { usageAccountStaleIDs = stale }
+        if accountConsent != usageAccountConsentIDs { usageAccountConsentIDs = accountConsent }
         isUsageRefreshing = false
         // A read fails only when providers show stale data and none came
         // back fresh; "no providers at all" is a success.
@@ -1372,16 +1423,38 @@ final class NotchCompanionModel: NSObject {
         publishWidgetSnapshot()
     }
 
-    /// The last Claude Code profile readings, for a refresh that skips them
-    /// (`UsageAccountCadence`). A profile that left the list is dropped by
-    /// the card builder.
-    private func keptClaudeAccounts() -> [UsageAccountReading] {
-        usageAccountSnapshots.compactMap { snapshot in
-            guard snapshot.providerID == .claude,
-                let observedAt = usageAccountObservedAt[snapshot.account]
+    /// The last readings of `skipped` accounts (a Claude Code profile that
+    /// `UsageAccountCadence` skips, or a connected account outside a
+    /// turn-end read) and of `failed` accounts (the exact read failed). A
+    /// failed account keeps numbers only up to the six-hour stale limit. A
+    /// profile that left the list is dropped by the card builder.
+    private func keptAccountReadings(
+        _ skipped: Set<UsageAccountID>, failed: Set<UsageAccountID>, now: Date
+    ) -> [UsageAccountReading] {
+        guard !skipped.isEmpty || !failed.isEmpty else { return [] }
+        return usageAccountSnapshots.compactMap { snapshot in
+            let account = snapshot.account
+            guard skipped.contains(account) || failed.contains(account),
+                let observedAt = usageAccountObservedAt[account]
             else { return nil }
+            if failed.contains(account),
+                now.timeIntervalSince(observedAt) > UsageSnapshotRetention.maximumStaleAge
+            {
+                return nil
+            }
             return UsageAccountReading(snapshot: snapshot, observedAt: observedAt)
         }
+    }
+
+    /// Settings disconnected one profile account: its numbers go at once
+    /// (exact numbers never stay after Disconnect). The next read brings
+    /// back the local numbers. No other account changes.
+    func usageAccountDisconnected(_ account: UsageAccountID) {
+        usageAccountSnapshots.removeAll { $0.account == account }
+        usageAccountObservedAt[account] = nil
+        usageAccountStaleIDs.remove(account)
+        usageAccountConsentIDs.remove(account)
+        publishWidgetSnapshot()
     }
 
     /// Shares the current usage and the ring settings with the WidgetKit
@@ -1424,7 +1497,8 @@ final class NotchCompanionModel: NSObject {
                 icon: showsNames ? (profile.icon ?? .fallback) : nil,
                 card: UsageProviderCardModel(
                     snapshot: snapshot, observedAt: usageAccountObservedAt[account],
-                    isStale: false, hasNetworkConsent: false))
+                    isStale: usageAccountStaleIDs.contains(account),
+                    hasNetworkConsent: usageAccountConsentIDs.contains(account)))
         }
     }
 
@@ -1441,7 +1515,8 @@ final class NotchCompanionModel: NSObject {
         else { return nil }
         return UsageProviderCardModel(
             snapshot: snapshot, observedAt: usageAccountObservedAt[account],
-            isStale: false, hasNetworkConsent: false)
+            isStale: usageAccountStaleIDs.contains(account),
+            hasNetworkConsent: usageAccountConsentIDs.contains(account))
     }
 
     /// The providers the Usage section lists, in order: the front line, the
@@ -1531,20 +1606,30 @@ final class NotchCompanionModel: NSObject {
             rearmUsageWake(minimumDelay: Self.usageInactiveRecheck)
             return
         }
-        _ = startUsageRead(at: now)
+        // A read due only for a turn end reads the connected profile accounts
+        // of the nodes whose turn ended; a fallback read reads them all.
+        let scope: Set<UsageAccountID>? =
+            usageSchedule.isFallbackDue(at: now, cadence: usageCadence)
+            ? nil : usageSchedule.turnEndAccounts
+        _ = startUsageRead(at: now, connectedScope: scope)
         rearmUsageWake()
     }
 
     /// Agent turn ends (from the Activity tracking hooks) feed the schedule.
     private func observeAgentTurnEnds() {
         AgentActivityStore.shared.onTurnEnded = { [weak self] providers in
-            self?.agentTurnsEnded(providers)
+            self?.agentTurnsEnded(
+                providers, sessions: AgentActivityStore.shared.lastEndedTurnSessions)
         }
     }
 
     /// Internal for tests. Ignored while nothing shows usage, and when none
-    /// of the providers has its usage turned on.
-    func agentTurnsEnded(_ providers: Set<AgentHookProvider>) {
+    /// of the providers has its usage turned on. `sessions` name the agent
+    /// sessions whose turn ended; their nodes' profile accounts are the only
+    /// connected profile accounts the turn-end read refreshes.
+    func agentTurnsEnded(
+        _ providers: Set<AgentHookProvider>, sessions: Set<UsageTurnEndSession> = []
+    ) {
         guard usageCadence != .none else { return }
         let reader = usageReader
         guard
@@ -1552,8 +1637,71 @@ final class NotchCompanionModel: NSObject {
                 reader.isEnabled(UsageRefreshTrigger.usageProvider(for: $0))
             })
         else { return }
-        usageSchedule.receivedTurnEnd(at: usageNow())
+        usageSchedule.receivedTurnEnd(at: usageNow(), accounts: usageTurnEndAccounts(sessions))
         rearmUsageWake()
+    }
+
+    /// The profile accounts of the Ensemble nodes that run `sessions`: the
+    /// profile the launcher gave the node's agent, else the node's selection.
+    /// A session in no node, or on the default account, gives nothing.
+    private func usageTurnEndAccounts(_ sessions: Set<UsageTurnEndSession>)
+        -> Set<UsageAccountID>
+    {
+        guard !sessions.isEmpty else { return [] }
+        if let override = usageTurnEndAccountsOverride { return override(sessions) }
+        let store = AgentActivityStore.shared
+        let profiles = CanvasAgentProfiles.current
+        var accounts: Set<UsageAccountID> = []
+        for entry in entries {
+            guard let session = entry.session else { continue }
+            let tracked = session.terminal.sessions.compactMap { controller in
+                store.trackedSession(for: controller).map { (controller.id, $0) }
+            }
+            .filter {
+                sessions.contains(
+                    UsageTurnEndSession(provider: $0.1.provider, sessionID: $0.1.sessionID))
+            }
+            guard !tracked.isEmpty else { continue }
+            let cards = Self.placements(in: session).cards
+            for (controllerID, agent) in tracked {
+                let kind: AgentProfileKind
+                switch agent.provider {
+                case .claude: kind = .claude
+                case .codex: kind = .codex
+                default: continue
+                }
+                guard let place = cards[controllerID] else { continue }
+                let profilePlace = CanvasAgentProfilePlace(
+                    board: CanvasID(rawValue: place.board),
+                    card: CanvasCardID(rawValue: place.card),
+                    workspace: session.canvas.workspace)
+                let id =
+                    profiles.profileInUse(at: profilePlace, kind: kind)
+                    ?? profiles.resolution(at: profilePlace, kind: kind).profileID
+                if let id {
+                    accounts.insert(UsageAccountID(provider: kind.usageProvider, profileID: id))
+                }
+            }
+        }
+        return accounts
+    }
+
+    /// Removes the consent and memory copy of each profile account whose
+    /// profile left the list, now and after each change of the list.
+    private func observeUsageProfileRemovals() {
+        guard !isObservingUsageProfiles else { return }
+        isObservingUsageProfiles = true
+        let existing = withObservationTracking {
+            Set(usageProfiles().map(\.id))
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                self.isObservingUsageProfiles = false
+                self.observeUsageProfileRemovals()
+            }
+        }
+        let connector = usageConnector
+        Task { await connector.disconnectRemovedProfiles(existing: existing) }
     }
 
     /// Removes the panel and its timers. `keepingUsageRefresh` leaves an

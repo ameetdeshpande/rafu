@@ -143,22 +143,11 @@ nonisolated struct UsageRegistryReader: Sendable {
             case .claude, .codex:
                 guard consentStore.hasConsent(for: id) else { continue }
 
-                if let contents = UsageOAuthConnector.productionCredentialFile(for: id) {
-                    let envelope: UsageExternalCredentialEnvelope?
-                    switch id {
-                    case .claude:
-                        envelope = UsageExternalCredentialParser.claude(contents: contents)
-                    case .codex:
-                        envelope = UsageExternalCredentialParser.codex(contents: contents)
-                    default:
-                        envelope = nil
-                    }
-                    if let envelope, envelope.isUsable(for: id, at: now),
-                        let encoded = envelope.encoded()
-                    {
-                        credentials[id] = encoded
-                        continue
-                    }
+                if let encoded = usableFileCredential(
+                    UsageOAuthConnector.productionCredentialFile(for: id), for: id, now: now)
+                {
+                    credentials[id] = encoded
+                    continue
                 }
 
                 if let transient = await UsageCredentialStore.shared
@@ -190,5 +179,54 @@ nonisolated struct UsageRegistryReader: Sendable {
             }
         }
         return credentials
+    }
+
+    /// The encoded minimal envelope of a CLI credential file when it parses
+    /// and is not expired, else `nil`. Shared by the default account and the
+    /// profile accounts so both use the same parser and size limit.
+    static func usableFileCredential(_ contents: String?, for id: UsageProviderID, now: Date)
+        -> String?
+    {
+        guard let contents else { return nil }
+        let envelope: UsageExternalCredentialEnvelope?
+        switch id {
+        case .claude: envelope = UsageExternalCredentialParser.claude(contents: contents)
+        case .codex: envelope = UsageExternalCredentialParser.codex(contents: contents)
+        default: envelope = nil
+        }
+        guard let envelope, envelope.isUsable(for: id, at: now) else { return nil }
+        return envelope.encoded()
+    }
+
+    /// The token of one connected profile account, in the order of the
+    /// default account: the profile's credential file, then the memory copy
+    /// of that account, then (Claude Code only, at most once in 15 minutes
+    /// for that account) the one Keychain service of the profile's folder.
+    /// The caller checks consent for the account first. Nothing is logged.
+    static func profileCredential(
+        _ profile: UsageAccountProfile,
+        now: Date,
+        store: UsageCredentialStore = .shared,
+        fileReader: UsageOAuthConnector.ProfileCredentialFileReader = UsageOAuthConnector
+            .productionProfileCredentialFile,
+        keychainReader: @escaping UsageOAuthConnector.ProfileKeychainReader = UsageOAuthConnector
+            .productionClaudeKeychainCredential(service:)
+    ) async -> String? {
+        guard profile.folder.hasPrefix("/") else { return nil }
+        let account = profile.accountID
+        let provider = account.provider
+        if let encoded = usableFileCredential(fileReader(profile), for: provider, now: now) {
+            return encoded
+        }
+        if let transient = await store.transientExternalCredential(for: account),
+            let envelope = UsageExternalCredentialEnvelope.parse(transient),
+            envelope.isUsable(for: provider, at: now)
+        {
+            return transient
+        }
+        guard profile.kind == .claude else { return nil }
+        let service = UsageOAuthConnector.claudeKeychainService(forProfileFolder: profile.folder)
+        return await store.refreshClaudeKeychainCredential(
+            for: account, now: now, keychainReader: { keychainReader(service) })
     }
 }

@@ -1,5 +1,7 @@
+import CryptoKit
 import Foundation
 import OSLog
+import RafuCore
 import Security
 
 /// Per-provider enable state (usage-providers/W0-shim.md `UsageStores`).
@@ -51,16 +53,58 @@ nonisolated struct UsageNetworkConsentStore: Sendable {
         suiteName.flatMap(UserDefaults.init(suiteName:)) ?? .standard
     }
 
-    private static func key(for id: UsageProviderID) -> String {
-        "usageProviderNetworkConsent.\(id.rawValue)"
+    private static let keyPrefix = "usageProviderNetworkConsent."
+
+    /// The default account keeps the key it always had, so a person who is
+    /// connected today stays connected. A profile account adds the profile
+    /// id: `usageProviderNetworkConsent.<provider>.<profile id>`.
+    static func key(for account: UsageAccountID) -> String {
+        let base = keyPrefix + account.provider.rawValue
+        guard let profileID = account.profileID else { return base }
+        return "\(base).\(profileID.uuidString)"
     }
 
     func hasConsent(for id: UsageProviderID) -> Bool {
-        defaults.bool(forKey: Self.key(for: id))
+        hasConsent(for: UsageAccountID(provider: id))
     }
 
     func setConsent(_ value: Bool, for id: UsageProviderID) {
-        defaults.set(value, forKey: Self.key(for: id))
+        setConsent(value, for: UsageAccountID(provider: id))
+    }
+
+    /// Consent for one account. Consent for the default account gives no
+    /// consent for a profile, and the reverse.
+    func hasConsent(for account: UsageAccountID) -> Bool {
+        defaults.bool(forKey: Self.key(for: account))
+    }
+
+    /// A profile account's key is removed (not set to false) when consent
+    /// ends, so a disconnected or removed profile leaves no key behind.
+    func setConsent(_ value: Bool, for account: UsageAccountID) {
+        let key = Self.key(for: account)
+        if account.profileID != nil, !value {
+            defaults.removeObject(forKey: key)
+        } else {
+            defaults.set(value, forKey: key)
+        }
+    }
+
+    /// Every profile account of Claude Code and Codex that has consent. Reads
+    /// key names only; used for the limit of connected accounts and to
+    /// remove the consent of a profile that is gone.
+    func connectedProfileAccounts() -> Set<UsageAccountID> {
+        var accounts: Set<UsageAccountID> = []
+        let dictionary = defaults.dictionaryRepresentation()
+        for provider in [UsageProviderID.claude, .codex] {
+            let prefix = Self.keyPrefix + provider.rawValue + "."
+            for (key, value) in dictionary where key.hasPrefix(prefix) {
+                guard let id = UUID(uuidString: String(key.dropFirst(prefix.count))),
+                    (value as? Bool) == true
+                else { continue }
+                accounts.insert(UsageAccountID(provider: provider, profileID: id))
+            }
+        }
+        return accounts
     }
 }
 
@@ -348,6 +392,9 @@ nonisolated enum UsageOAuthConnectionIssue: Equatable, Sendable {
     case keychainError(Int32)
     case unsupportedProvider
     case cancelled
+    /// A profile account was refused: the limit of connected accounts
+    /// (`UsageOAuthConnector.maximumConnectedAccounts`) is reached.
+    case accountLimitReached
 }
 
 nonisolated enum UsageOAuthConnectionOutcome: Equatable, Sendable {
@@ -404,7 +451,9 @@ actor UsageCredentialStore {
     static let shared = UsageCredentialStore()
 
     private let servicePrefix: String
-    private var transientExternalCredentials: [UsageProviderID: String] = [:]
+    /// One memory copy for each account. A request for account A can only
+    /// get the copy of account A.
+    private var transientExternalCredentials: [UsageAccountID: String] = [:]
 
     init(servicePrefix: String = "rafu.usage") {
         self.servicePrefix = servicePrefix
@@ -466,22 +515,37 @@ actor UsageCredentialStore {
     /// exists only for a Claude credential explicitly read from Claude Code's
     /// Keychain during Connect, and disappears with this process.
     func transientExternalCredential(for id: UsageProviderID) -> String? {
-        transientExternalCredentials[id]
+        transientExternalCredential(for: UsageAccountID(provider: id))
     }
 
     @discardableResult
     func setTransientExternalCredential(_ value: String, for id: UsageProviderID) -> Bool {
-        guard id == .claude || id == .codex,
-            UsageExternalCredentialEnvelope.parse(value) != nil
-        else { return false }
-        transientExternalCredentials[id] = value
-        return true
+        setTransientExternalCredential(value, for: UsageAccountID(provider: id))
     }
 
     func removeTransientExternalCredential(for id: UsageProviderID) {
-        transientExternalCredentials[id] = nil
-        keychainRefreshAttempts[id] = nil
-        keychainRefreshDenied.remove(id)
+        removeTransientExternalCredential(for: UsageAccountID(provider: id))
+    }
+
+    func transientExternalCredential(for account: UsageAccountID) -> String? {
+        transientExternalCredentials[account]
+    }
+
+    @discardableResult
+    func setTransientExternalCredential(_ value: String, for account: UsageAccountID) -> Bool {
+        guard account.provider == .claude || account.provider == .codex,
+            UsageExternalCredentialEnvelope.parse(value) != nil
+        else { return false }
+        transientExternalCredentials[account] = value
+        return true
+    }
+
+    /// Clears the memory copy, the Keychain read time and the denial stop of
+    /// one account. No other account changes.
+    func removeTransientExternalCredential(for account: UsageAccountID) {
+        transientExternalCredentials[account] = nil
+        keychainRefreshAttempts[account] = nil
+        keychainRefreshDenied.remove(account)
     }
 
     // MARK: Claude Code Keychain re-read after Connect
@@ -491,28 +555,40 @@ actor UsageCredentialStore {
     /// prompt when the person chose "Allow" rather than "Always Allow".
     static let keychainRefreshInterval: TimeInterval = 15 * 60
 
-    private var keychainRefreshAttempts: [UsageProviderID: Date] = [:]
-    private var keychainRefreshDenied: Set<UsageProviderID> = []
+    private var keychainRefreshAttempts: [UsageAccountID: Date] = [:]
+    private var keychainRefreshDenied: Set<UsageAccountID> = []
 
-    /// `true` when a refresh may read Claude Code's Keychain item now, and
-    /// records the attempt. Only Claude qualifies. A denial stops every
-    /// later attempt until the next Connect or Disconnect
-    /// (`removeTransientExternalCredential(for:)` clears it). The caller
-    /// must also hold network consent: this gate does not check it.
     func claimKeychainRefresh(for id: UsageProviderID, now: Date) -> Bool {
-        guard id == .claude, !keychainRefreshDenied.contains(id) else { return false }
-        if let last = keychainRefreshAttempts[id],
+        claimKeychainRefresh(for: UsageAccountID(provider: id), now: now)
+    }
+
+    func recordKeychainRefreshDenied(for id: UsageProviderID) {
+        recordKeychainRefreshDenied(for: UsageAccountID(provider: id))
+    }
+
+    /// `true` when a refresh may read the Claude Code Keychain item of this
+    /// account now, and records the attempt. Only Claude qualifies. A denial
+    /// stops every later attempt for this account until its next Connect or
+    /// Disconnect (`removeTransientExternalCredential(for:)` clears it). The
+    /// gate and the denial are for one account: a denial for one profile does
+    /// not stop another. The caller must also hold network consent: this
+    /// gate does not check it.
+    func claimKeychainRefresh(for account: UsageAccountID, now: Date) -> Bool {
+        guard account.provider == .claude, !keychainRefreshDenied.contains(account) else {
+            return false
+        }
+        if let last = keychainRefreshAttempts[account],
             now.timeIntervalSince(last) < Self.keychainRefreshInterval,
             now >= last
         {
             return false
         }
-        keychainRefreshAttempts[id] = now
+        keychainRefreshAttempts[account] = now
         return true
     }
 
-    func recordKeychainRefreshDenied(for id: UsageProviderID) {
-        keychainRefreshDenied.insert(id)
+    func recordKeychainRefreshDenied(for account: UsageAccountID) {
+        keychainRefreshDenied.insert(account)
     }
 
     /// After Connect, Claude Code keeps its OAuth token in its own Keychain
@@ -528,19 +604,31 @@ actor UsageCredentialStore {
         now: Date,
         keychainReader: @Sendable () -> UsageClaudeKeychainReadResult
     ) -> String? {
-        guard claimKeychainRefresh(for: .claude, now: now) else { return nil }
+        refreshClaudeKeychainCredential(
+            for: UsageAccountID(provider: .claude), now: now, keychainReader: keychainReader)
+    }
+
+    /// The account form. For a profile account the reader queries the one
+    /// service name of that profile's folder; this store never chooses a
+    /// name. "Not found" returns `nil` and nothing else is tried.
+    func refreshClaudeKeychainCredential(
+        for account: UsageAccountID,
+        now: Date,
+        keychainReader: @Sendable () -> UsageClaudeKeychainReadResult
+    ) -> String? {
+        guard claimKeychainRefresh(for: account, now: now) else { return nil }
         switch keychainReader() {
         case .credential(let contents):
             guard let envelope = UsageExternalCredentialParser.claude(contents: contents),
                 envelope.isUsable(for: .claude, at: now),
                 let encoded = envelope.encoded(),
-                setTransientExternalCredential(encoded, for: .claude)
+                setTransientExternalCredential(encoded, for: account)
             else { return nil }
             return encoded
         case .denied:
             // Only a real denial stops later attempts. Other Keychain
             // errors retry after `keychainRefreshInterval`.
-            recordKeychainRefreshDenied(for: .claude)
+            recordKeychainRefreshDenied(for: account)
             return nil
         case .unavailable, .keychainError:
             return nil
@@ -576,16 +664,38 @@ nonisolated struct UsageOAuthConnector: Sendable {
     /// Mac. Local and network-free by contract — it must never return a
     /// credential value to the connector, only a yes/no.
     typealias LocalSessionProbe = @Sendable (UsageProviderID, Date) async -> Bool
+    /// Reads the credential file of one profile folder
+    /// (`profileCredentialFileURL(for:)`).
+    typealias ProfileCredentialFileReader = @Sendable (UsageAccountProfile) -> String?
+    /// Reads exactly the one Claude Code Keychain service it is given. The
+    /// connector always passes `claudeKeychainService(forProfileFolder:)`.
+    typealias ProfileKeychainReader = @Sendable (String) -> UsageClaudeKeychainReadResult
+    typealias ProfileCredentialLoader =
+        @Sendable (UsageAccountProfile, Date) async -> UsageOAuthCredentialLoadResult
+
+    /// At most this many accounts may be connected for exact usage at one
+    /// time, default accounts included: each one is a request at each
+    /// refresh. Only a profile Connect is refused at the limit; the default
+    /// account's Connect behaves as before.
+    static let maximumConnectedAccounts = 6
+
+    /// The Keychain service of Claude Code's default account.
+    static let defaultClaudeKeychainService = "Claude Code-credentials"
 
     private let credentialStore: UsageCredentialStore
     private let consentStore: UsageNetworkConsentStore
     private let credentialLoader: CredentialLoader
+    private let profileCredentialLoader: ProfileCredentialLoader
     private let localSessionProbe: LocalSessionProbe
 
     init(
         credentialFileReader: @escaping CredentialFileReader = Self.productionCredentialFile,
         claudeKeychainReader: @escaping ClaudeKeychainReader = Self
             .productionClaudeKeychainCredential,
+        profileCredentialFileReader: @escaping ProfileCredentialFileReader = Self
+            .productionProfileCredentialFile,
+        profileKeychainReader: @escaping ProfileKeychainReader = Self
+            .productionClaudeKeychainCredential(service:),
         localSessionProbe: @escaping LocalSessionProbe = Self.productionLocalSession,
         credentialStore: UsageCredentialStore = .shared,
         consentStore: UsageNetworkConsentStore = UsageNetworkConsentStore()
@@ -598,22 +708,95 @@ nonisolated struct UsageOAuthConnector: Sendable {
                 for: id, now: now, credentialFileReader: credentialFileReader,
                 claudeKeychainReader: claudeKeychainReader)
         }
+        profileCredentialLoader = { profile, now in
+            Self.loadProfileCredential(
+                profile, now: now, fileReader: profileCredentialFileReader,
+                keychainReader: profileKeychainReader)
+        }
     }
 
     init(
         credentialLoader: @escaping CredentialLoader,
         credentialStore: UsageCredentialStore,
         consentStore: UsageNetworkConsentStore,
-        localSessionProbe: @escaping LocalSessionProbe = { _, _ in false }
+        localSessionProbe: @escaping LocalSessionProbe = { _, _ in false },
+        profileCredentialLoader: @escaping ProfileCredentialLoader = { _, _ in
+            .failed(.credentialsUnavailable)
+        }
     ) {
         self.credentialStore = credentialStore
         self.consentStore = consentStore
         self.credentialLoader = credentialLoader
+        self.profileCredentialLoader = profileCredentialLoader
         self.localSessionProbe = localSessionProbe
     }
 
     func hasConsent(for id: UsageProviderID) -> Bool {
         consentStore.hasConsent(for: id)
+    }
+
+    func hasConsent(for account: UsageAccountID) -> Bool {
+        consentStore.hasConsent(for: account)
+    }
+
+    // MARK: Profile accounts
+
+    /// The Claude Code Keychain service of one profile folder:
+    /// `Claude Code-credentials-` plus the first 8 lower-case hex characters
+    /// of SHA-256 of the folder text (NFC, UTF-8). The text is used exactly
+    /// as the profile stores it: no slash change and no link resolution, so
+    /// an end slash gives a different name. Read from the code of Claude
+    /// Code 2.1.332; checked on a real sign-in on 2026-11-29. Never logged:
+    /// the name holds a hash of a path.
+    static func claudeKeychainService(forProfileFolder text: String) -> String {
+        let digest = SHA256.hash(data: Data(text.precomposedStringWithCanonicalMapping.utf8))
+        let hex = digest.prefix(4).map { String(format: "%02x", $0) }.joined()
+        return "\(defaultClaudeKeychainService)-\(hex)"
+    }
+
+    /// Connect for one profile account: reads that profile's own credential
+    /// with no network, and only after a usable credential records consent
+    /// for that account alone. Refused when `maximumConnectedAccounts` other
+    /// accounts are connected. Eligibility (a subscription or ChatGPT sign-in)
+    /// is the caller's check, because only the status check knows it.
+    @concurrent
+    func connect(profile: UsageAccountProfile, now: Date = Date()) async
+        -> UsageOAuthConnectionOutcome
+    {
+        let account = profile.accountID
+        consentStore.setConsent(false, for: account)
+        await credentialStore.removeTransientExternalCredential(for: account)
+        guard !Task.isCancelled else { return .failed(.cancelled) }
+        guard connectedAccountCount(excluding: account) < Self.maximumConnectedAccounts else {
+            return .failed(.accountLimitReached)
+        }
+        let result = await profileCredentialLoader(profile, now)
+        guard !Task.isCancelled else { return .failed(.cancelled) }
+        return await finishConnect(result, account: account, now: now)
+    }
+
+    /// Clears consent, the memory copy and the gates of one account.
+    func disconnect(account: UsageAccountID) async {
+        consentStore.setConsent(false, for: account)
+        await credentialStore.removeTransientExternalCredential(for: account)
+    }
+
+    /// Disconnects each connected profile account whose profile is not in
+    /// `existing`, so a removed profile leaves no consent key and no memory
+    /// copy. The default accounts never change here.
+    func disconnectRemovedProfiles(existing: Set<UUID>) async {
+        for account in consentStore.connectedProfileAccounts() {
+            guard let id = account.profileID, !existing.contains(id) else { continue }
+            await disconnect(account: account)
+        }
+    }
+
+    /// Connected accounts other than `account`: the two default accounts
+    /// and every profile account with consent.
+    func connectedAccountCount(excluding account: UsageAccountID) -> Int {
+        let defaults = [UsageProviderID.claude, .codex].filter { consentStore.hasConsent(for: $0) }
+        let profiles = consentStore.connectedProfileAccounts().subtracting([account])
+        return defaults.count + profiles.count
     }
 
     /// `affordance` comes from the provider's `UsageAuthPattern`, so a
@@ -641,24 +824,34 @@ nonisolated struct UsageOAuthConnector: Sendable {
 
         let result = await credentialLoader(id, now)
         guard !Task.isCancelled else { return .failed(.cancelled) }
+        return await finishConnect(result, account: UsageAccountID(provider: id), now: now)
+    }
+
+    /// The shared end of both Connect paths: validates the loaded credential
+    /// with no network, keeps a Keychain copy in memory for that account
+    /// only, then records consent for that account only.
+    private func finishConnect(
+        _ result: UsageOAuthCredentialLoadResult, account: UsageAccountID, now: Date
+    ) async -> UsageOAuthConnectionOutcome {
         switch result {
         case .failed(let issue):
             return .failed(issue)
         case .credential(let envelope, let cacheTransiently):
-            guard envelope.isUsable(for: id, at: now) else {
+            guard envelope.isUsable(for: account.provider, at: now) else {
                 return .failed(.credentialsExpired)
             }
             guard let encoded = envelope.encoded() else { return .failed(.credentialsInvalid) }
             if cacheTransiently {
-                guard await credentialStore.setTransientExternalCredential(encoded, for: id) else {
+                guard await credentialStore.setTransientExternalCredential(encoded, for: account)
+                else {
                     return .failed(.credentialsInvalid)
                 }
                 guard !Task.isCancelled else {
-                    await credentialStore.removeTransientExternalCredential(for: id)
+                    await credentialStore.removeTransientExternalCredential(for: account)
                     return .failed(.cancelled)
                 }
             }
-            consentStore.setConsent(true, for: id)
+            consentStore.setConsent(true, for: account)
             return .connected
         }
     }
@@ -758,14 +951,39 @@ nonisolated struct UsageOAuthConnector: Sendable {
         ).appendingPathComponent("auth.json", isDirectory: false)
     }
 
+    /// `<folder>/.credentials.json` (Claude Code) or `<folder>/auth.json`
+    /// (Codex) of one profile. `nil` for a folder text that is not absolute.
+    static func profileCredentialFileURL(for profile: UsageAccountProfile) -> URL? {
+        guard profile.folder.hasPrefix("/") else { return nil }
+        let root = URL(fileURLWithPath: profile.folder, isDirectory: true)
+        switch profile.kind {
+        case .claude: return root.appendingPathComponent(".credentials.json", isDirectory: false)
+        case .codex: return root.appendingPathComponent("auth.json", isDirectory: false)
+        }
+    }
+
+    static func productionProfileCredentialFile(_ profile: UsageAccountProfile) -> String? {
+        guard let url = profileCredentialFileURL(for: profile) else { return nil }
+        return boundedContents(of: url)
+    }
+
     static func productionClaudeKeychainCredential() -> UsageClaudeKeychainReadResult {
+        productionClaudeKeychainCredential(service: defaultClaudeKeychainService)
+    }
+
+    /// One `SecItemCopyMatching` query for exactly `service`. The query is
+    /// the same for the default account and a profile; only the service
+    /// name differs. It never lists or searches items.
+    static func productionClaudeKeychainCredential(service: String)
+        -> UsageClaudeKeychainReadResult
+    {
         // No `kSecAttrSynchronizable`: Claude Code writes a local login
         // keychain item, and the "any" value also searches the
         // data-protection keychain, which an app without keychain
         // entitlements may not query.
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: "Claude Code-credentials",
+            kSecAttrService as String: service,
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne,
         ]
@@ -774,7 +992,8 @@ nonisolated struct UsageOAuthConnector: Sendable {
         let status = SecItemCopyMatching(query as CFDictionary, &result)
         if let failure = UsageClaudeKeychainReadResult.classify(status: status) {
             if status != errSecItemNotFound {
-                // The status number only: never the item, query or token.
+                // The status number only: never the item, the service name
+                // (a profile's name holds a hash of its path), or a token.
                 Self.keychainLog.notice(
                     "Claude Keychain read failed, status \(status, privacy: .public)")
             }
@@ -819,6 +1038,38 @@ nonisolated struct UsageOAuthConnector: Sendable {
                 cacheTransiently: false)
         default:
             return .failed(.unsupportedProvider)
+        }
+    }
+
+    /// The credential of one profile: its file first, then (Claude Code
+    /// only) the one Keychain service of its folder. Not found gives
+    /// `.credentialsUnavailable` and no second name is tried.
+    static func loadProfileCredential(
+        _ profile: UsageAccountProfile,
+        now: Date,
+        fileReader: ProfileCredentialFileReader,
+        keychainReader: ProfileKeychainReader
+    ) -> UsageOAuthCredentialLoadResult {
+        guard profile.folder.hasPrefix("/") else { return .failed(.credentialsUnavailable) }
+        let provider = profile.kind.usageProvider
+        let fileResult = classify(
+            fileReader(profile), for: provider, now: now, cacheTransiently: false)
+        switch profile.kind {
+        case .codex:
+            return fileResult
+        case .claude:
+            if case .credential = fileResult { return fileResult }
+            let service = claudeKeychainService(forProfileFolder: profile.folder)
+            switch keychainReader(service) {
+            case .credential(let contents):
+                return classify(contents, for: .claude, now: now, cacheTransiently: true)
+            case .unavailable:
+                return .failed(.credentialsUnavailable)
+            case .denied:
+                return .failed(.credentialAccessDenied)
+            case .keychainError(let status):
+                return .failed(.keychainError(status))
+            }
         }
     }
 
