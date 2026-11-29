@@ -1,0 +1,95 @@
+# Antigravity CLI (`agy`): verified facts for Rafu
+
+- Applies to: everything Rafu does with the Antigravity CLI (`agy`): the roster case `ConductorCLIID.antigravity` and `AntigravityAdapter`, the `-i` launch form, terminal identity, Agent History and handoff, and the later packages (tool server, hooks, Up next, usage, skills, Meetings).
+- Last verified: macOS 27.2 (Darwin 27.2.0), `agy` 1.5.20 (arm64, `~/.local/bin/agy`), 2026-11-29. Source: the advisor spike and two rounds of live hand tests by the user in Rafu Lightning terminals (the plan file `.rafu/plans/antigravity-agent.md`, sections 4, 14 and 14.1). `agy` is new and changes fast (1.5.x). Check each fact again after an update.
+
+Labels: CHECKED = seen on this Mac. DOC = in the vendor documentation, not run. UNVERIFIED = not seen.
+
+## Rule or observed behavior
+
+### Names and launch
+
+- Roster case `antigravity` (last case; raw values are stored). User-visible name "Antigravity". Binary `agy`; the process name is `agy` (native binary, CHECKED with `ps`). The Ensemble wire name is `agy`; `antigravity` is an alias in `terminal_create` and in voice. `gemini` (Gemini CLI) is a different product that shares the `~/.gemini` folder; never read Gemini CLI files as Antigravity files.
+- The first prompt must be `-i "<text>"` (`--prompt-interactive`). It answers and stays interactive (CHECKED). A positional prompt is refused: `Error: unexpected argument ... Prompts are read only from -p/--print, -i/--prompt-interactive, or stdin` (CHECKED). `CanvasAgentLaunch` is the one place that builds the vector, so a positional prompt cannot be made.
+- The Agent Terminal launch passes `--model <slug>` only. Rafu passes no `--mode`, no `--dangerously-skip-permissions` and no `--remote-control`.
+- Default mode is `auto`: "edits & safe commands auto-approved (shift+tab to cycle)" (CHECKED). Rafu passes no `--mode` unless a later package does it for the user.
+- There is no `agy auth status` command (CHECKED). The adapter answers `.unknown()` for sign-in; the CLI is the authority.
+
+### Models (`agy models`)
+
+- One status line "Fetching available models..." goes to standard error. Then one `<slug><TAB><label>` row for each model goes to standard output (27 rows in 1.5.20, about 1 KB). It needs the network and a sign-in. A slug carries its effort (`gemini-4-neon-high`, `claude-opus-5-5-medium`).
+- The adapter probe merges standard output and standard error into one bounded capture, so the parser keeps only rows with a tab and drops every other line. Caps: 64 KiB, 512 rows, 256 bytes for an id or a label.
+- `discoverModels()` never returns `nil`: every failure gives the curated list, also on a Mac with no `agy` (the capability test needs a non-nil answer).
+- The capability test (`CapabilityMatrixTests`) runs the real `agy models` on a Mac that has `agy` installed. It therefore needs the network and a sign-in there, and its result depends on the account. A failure on such a Mac is not always a code fault; check the sign-in first.
+
+### Effort and model in a running session (for `agent_configure`, later package)
+
+- `/effort <level>` applies at once: "Effort set to medium" (CHECKED).
+- `/model` opens a "Switch Model" picker with search, a model list and an effort slider. It needs arrow keys (CHECKED). Rafu cannot type a model into it. Model change by the resume strategy: `/exit`, then `agy --conversation=<id> --model <slug>`.
+- On exit `agy` prints `agy --conversation=<id>` (CHECKED). That line is usable as a session id source.
+
+### Resume
+
+- `agy --conversation=<id>` (aliases `-r`, `--resume`). From another folder it resumes the conversation, but the workspace becomes the new current folder and `agy` asks to trust it (CHECKED). Rafu must resume in the session's own folder. The existing Agent History rule already holds this (the folder must exist and be at or below the window's primary folder); a test keeps it.
+
+### Permission questions and rules
+
+- Prompt for an MCP tool: six options (1 allow once, 2 always allow in this conversation, 3 always allow and persist to `settings.json`, 4 deny, 5 deny in this conversation, 6 deny and persist). The persisted rule form is `mcp(<server>/<tool>)` in `permissions.allow` of `~/.gemini/antigravity-cli/settings.json` (CHECKED). Wildcards are UNVERIFIED. That `--settings` permissions remove the prompt is UNVERIFIED.
+- Prompt for a shell command with `--mode accept-edits`: "Run this command?" with 1 "Yes, run command", 2 "always allow ... in this conversation for commands that start with ...", 3 the same persisted to `settings.json`, 4 "No, cancel" (CHECKED). The option list differs for each tool, so the order is a vendor UI detail. Persist options are lasting grants.
+
+### MCP tool server for one launch: not possible in 1.5.20
+
+- `--settings` refuses MCP keys: `Error: --settings: unknown setting "mcpServers"` (CHECKED).
+- A folder with `.agents/mcp_config.json` given by `--add-dir` FAILS (live test, interactive): the server does not start and `/mcp` shows "No MCP servers configured". In print mode the server starts and lists tools, but the agent has no tool to call it. The earlier spike claim only covered the server start.
+- A global entry written by `agy mcp add <name> -- <command> <args>` to `~/.gemini/config/mcp_config.json` WORKS in the interactive screen; `/mcp` and a tool call work. `agy mcp add` has no project or session scope.
+- The MCP server process inherits the environment of `agy` (CHECKED), so a global entry needs no `env` block.
+- The user's decision: one global entry that Rafu writes after a reviewed Connect, which gives no tools outside a Rafu terminal (the bridge needs the `RAFU_CANVAS_*` variables). Not built yet.
+
+### Hooks
+
+- Hooks cannot approve. In 1.5.20 a `PreToolUse` hook can hold and deny, never approve. Interactive tests, grouped form: `deny` blocks with no question ("tool call denied by pre-tool hook: <reason>"). `allow` does NOT skip `agy`'s own "Run this command?" question. `allow` plus `permissionOverrides: ["command(<CommandLine>)"]` does NOT skip it either (CHECKED, user). A hook that waits 20 s holds `agy`, then the question still shows.
+- `PreToolUse` and `PostToolUse` need the grouped matcher form: `{"<name>":{"PreToolUse":[{"matcher":"*","hooks":[{"type":"command","command":"...","timeout":<s>}]}]}}`. The flat form never runs (the first user test used it and the hook never ran). Default timeout 30 s. Output keys: `decision` (`allow`, `deny`, `ask`, `force_ask`), `reason`, `permissionOverrides`, `overwrite`. Payload has `toolCall{id,name,args}` and `stepIdx` besides the common fields (from the embedded documentation text in the binary, CHECKED with `strings`).
+- Hooks block the agent and must print a JSON object on standard output. There is no permission-request, notification, user-prompt, session-end or subagent event. Print mode still lists a tool that needs permission in `denied_actions`, whatever the hook says.
+- Planned Up next design (not built): Reject = a `PreToolUse` hook returning `deny`; Approve and the other options = Rafu reads the OSC 7501 `blocked:kind=permission` state and types the option number into that terminal, after it confirms the visible option text on screen. The decision record about answering requests from Up next (ADR 0042) says lasting grants are not approved from Up next unless the user decides otherwise, so options 3 and 6 stay out.
+
+### OSC 7501 terminal status (CHECKED with `AGY_CLI_OSC7501=on`)
+
+- Format: `ESC ] 7501 ; state=<state>[:kind=<kind>]:app=antigravity[:msg=<base64>] BEL`.
+- Seen: `state=blocked:kind=auth:...:msg=<base64 "Sign in required">` once at start (sign-in check); `state=working`; `state=idle`; during a shell-command question `state=blocked:kind=permission:app=antigravity:msg=<base64 "Approve Bash: date > b.txt">`; after the answer `state=working`, then `state=done:...:msg=<base64 final answer text>`, then `state=idle`.
+- `AGY_CLI_OSC7501_MESSAGES=brief` removes details such as the pending command (DOC). A `msg` can hold the agent's answer text, so a handler must not log or keep it.
+- In auto mode a file edit needed no approval, so the approval form was first seen with `--mode accept-edits`.
+
+### Usage
+
+- `agy -p /usage` exits 0 and prints four tab-separated lines: `<model group>\t<Weekly|Five Hour> Limit Remaining\t<N>%\t<ISO-8601 reset time>`. Model groups: "Gemini Models" and "Claude and GPT models" (CHECKED by the coordinator). Running it on a timer is a hidden process and needs its own decision record (pending, not accepted).
+
+### Files on disk (Agent History)
+
+- Folder `~/.gemini/antigravity-cli/`; no environment variable moves it. `agy --gemini-dir` is refused. Files used: `conversation_summaries.db` (SQLite index), `brain/<id>/.system_generated/logs/transcript_full.jsonl`. Rafu never opens `conversations/<id>.db`.
+- The sign-in token is in the macOS Keychain (DOC). Rafu does not read it.
+
+## Why it matters
+
+- The vendor formats are private and change. A fact that looks like a copy of Claude Code (flags, hooks, `--add-dir`) often is not: the MCP and hook results above each failed a natural assumption.
+- A hook that cannot approve means "same buttons as Claude Code" needs a terminal key press. That is a separate decision.
+
+## Reproduction or evidence
+
+- The live results above are from the user's Rafu Lightning terminals on 2026-11-29 and the advisor spike. The scratch test kit was in the session scratchpad (`agy-kit`), not in the repository.
+- Spike side effects on the user's Mac: two small conversations in `~/.gemini/antigravity-cli/`; `agy conversations clean` removes them. The test residue (`mcp(pongsrv/pong)` rule and the `pongsrv` entry) was removed.
+
+## Verification
+
+```bash
+agy --version          # 1.5.20
+agy --help             # -i, --model, --conversation present
+agy models             # slug<TAB>label rows
+swift test --filter AntigravityAdapterTests
+```
+
+## Related code, ADRs, and phases
+
+- Code: `Sources/RafuApp/Conductor/Adapters/AntigravityAdapter.swift`, `Sources/RafuApp/Terminal/AgentTerminalLaunchService.swift`, `Sources/RafuCore/CanvasBridge/CanvasAgentTools.swift` (`CanvasAgentLaunch`), `Sources/RafuApp/Support/AgentIdentity.swift`.
+- Notes: [`antigravity-folder-trust-answer.md`](antigravity-folder-trust-answer.md), [`agent-history.md`](agent-history.md) (Antigravity section), [`conductor-cli-capability-matrix.md`](conductor-cli-capability-matrix.md), [`agent-cli-commands.md`](agent-cli-commands.md).
+- Decision records: the decision record that makes Antigravity a supported agent is pending (not accepted). The decision records about the hidden usage run, the Up next key press and Meetings are also pending. The roster decision (ADR 0018) still lists seven CLIs until the pending record lands.
+- Phase: [`../plans/phases/ensemble-canvas.md`](../plans/phases/ensemble-canvas.md), status 2026-11-29.

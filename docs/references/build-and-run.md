@@ -100,6 +100,15 @@ Evidence: with a Python process holding an `flock`, the script reported the
 holder pid and exited 1 across both attempts with the lock file intact; with
 a stale file (no holder, dead pid) it removed the file and exited 0.
 
+## Stop only your own process (2026-11-29)
+
+An agent ran `pkill -f "swift test"` to stop its own test run. The pattern matched every `swift test` on the Mac, so it also killed the coordinator's `--no-parallel` run on `main` ("Terminated: 15") and possibly runs in other worktrees. The coordinator's run had to start again, and a killed run can leave a stale `.build/.lock` (see above).
+
+- **Rule.** Stop only the process id that you started. Keep the pid when you background a run, and use `kill <pid>`. Never use `pkill`, `killall` or `pgrep -f` with a pattern such as `swift test`, `swift`, `swiftpm` or `xctest`; a pattern cannot tell your run from another agent's.
+- **Why.** One Mac holds many checkouts and agent sessions. A name or command-line pattern is global, and `pgrep -f "$w"` (the worktree sweep below) is only safe because it checks one worktree path.
+- **If a run of yours must stop and you have no pid.** Wait for it, or ask the coordinator. The AGENTS rule for Rafu apps is the same idea: `pgrep -x RafuLightning` only, never a bare `Rafu`.
+- **Evidence.** One incident; the "Terminated: 15" text was seen in the coordinator's serial run. No measurement.
+
 ## Reclaiming worktree build caches (verified 2026-07-26)
 
 Each `.build` is 2-5 GB. Phase fan-outs accumulate them: this repository

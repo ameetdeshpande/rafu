@@ -1054,3 +1054,18 @@ Codex (Ensemble terminal, link live):
 | MCP tool (own server) | a tool of a local MCP server | The same card, no connector keys |
 | Form or URL elicitation | a server that elicits | Notice row |
 | Both agents | second window open; VoiceOver reads a question page; Full Keyboard Access reaches every choice; Reduce Motion | Pass |
+
+## Status (2026-11-29, Antigravity step 1, Agent History, ring parts)
+
+User request: add the Antigravity CLI (`agy`) as an agent where Claude Code and Codex are known agents, including conversation history. Toolchain: macOS 27.2, `agy` 1.5.20. Plan: `.rafu/plans/antigravity-agent.md` (sections 14 and 14.1 hold the user decisions and the live test results).
+
+- **Delivered (merged on `main`).**
+  - Step 1 (merge f7926bd7, from f1455ba9 and d0a20b66): Antigravity is the eighth roster agent (the last case; adapter, `-i` launch, terminal identity, `agy` and `antigravity` names in `terminal_create` and voice, placeholder icon). Rafu answers the `agy` folder-trust dialog for terminals it starts (Settings switch, default on; on a board only with Agent control Allow). This reverses the earlier written rule that Rafu never answers folder trust, for Antigravity only; Claude Code folder trust is still never answered.
+  - Agent History, resume and handoff for Antigravity (merge 29701f41, from 2882715f).
+  - Usage ring parts for terminal title bars (merge 6d07e806, from 6ec867e1): view, drop order, token share. Not wired.
+  - Voice seam for app tools (merge 8a272e60, from 98f67b94): no new tool. Tracked in [`voice-control.md`](voice-control.md).
+- **Decision record: pending.** The decision record that makes Antigravity a supported agent (and amends the agent CLI roster decision, ADR 0018, to eight CLIs) is drafted and NOT accepted; step 1 is partly built ahead of it. The drafts about the hidden usage run (`agy -p /usage`), the Up next key press and Meetings are also pending. No decision record was written in this increment.
+- **Not built yet.** Tool server (a global entry after a reviewed Connect), `agent_configure`, hooks and Up next, OSC 7501 handler, usage card source, skills, Meetings, the final icon.
+- **Nuances recorded.** [`antigravity-cli.md`](../../references/antigravity-cli.md), [`antigravity-folder-trust-answer.md`](../../references/antigravity-folder-trust-answer.md), [`agent-history.md`](../../references/agent-history.md) (Antigravity section), [`ansi-strip-regex-escape.md`](../../references/ansi-strip-regex-escape.md), [`voice-app-tool-seam.md`](../../references/voice-app-tool-seam.md), [`terminal-title-usage-rings-parts.md`](../../references/terminal-title-usage-rings-parts.md), and the "Stop only your own process" section of [`build-and-run.md`](../../references/build-and-run.md).
+- **Test evidence.** Coordinator on `main` after the merges: both modes passed, `./script/test.sh` (parallel) and `./script/test.sh --no-parallel` (serial); the two counts given are 1,184 and 4,567 tests (the handoff does not say which count belongs to which mode or test target). `./script/build_and_run.sh --verify` (Rafu Lightning launch check) passed.
+- **Open checks (hand, Rafu Lightning).** The folder-trust answer on a fresh folder (Agent Terminal tab, board in Ask and in Allow, hand-typed `agy`); Antigravity rows, transcript and resume in Agent History; `agy -i` from the Agent Terminal sheet.

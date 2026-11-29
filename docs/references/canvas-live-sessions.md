@@ -474,7 +474,10 @@ scrollback) at most four times a second for at most
 60 s (30 s until 2026-11-09). It stops at the first match or when the window
 ends. No timer runs outside that window. While Claude's folder-trust dialog is
 on screen the window restarts at every sample, up to 600 s after the launch
-(`CanvasChannelPromptWatch.maxWindow`); Rafu never answers that dialog. While a
+(`CanvasChannelPromptWatch.maxWindow`); Rafu never answers that Claude Code dialog
+(since 2026-11-29 the same watch, as a value `CanvasPromptKind`, also answers the
+Antigravity folder-trust dialog; see
+[`antigravity-folder-trust-answer.md`](antigravity-folder-trust-answer.md)). While a
 gate is closed the pace is one look per second and no row is read
 (`idleInterval`).
 
@@ -522,7 +525,10 @@ two rules stop it from steering the watch toward its own Claude:
 
 If the folder-trust dialog comes first, the window restarts at every sample
 while it is on screen (cap 600 s), so a slow answer no longer ends the watch.
-Rafu does not answer the trust dialog; the user does.
+Rafu does not answer the Claude Code trust dialog; the user does. (Antigravity is
+different: its trust dialog is answered for terminals Rafu starts, with its own
+switch and gates. Rule and matcher:
+[`antigravity-folder-trust-answer.md`](antigravity-folder-trust-answer.md).)
 
 Diagnostics (2026-11-09; changed 2026-11-12). `CanvasChannelPromptConfirmer`
 writes `Logger` lines (subsystem `dev.vatsalsaglani.rafu`, category

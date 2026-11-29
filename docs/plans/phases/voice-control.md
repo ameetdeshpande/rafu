@@ -103,6 +103,18 @@
 
 ## Work log
 
+**2026-11-29, a seam for app tools that are not board tools (merge 8a272e60, from 98f67b94).**
+Three empty areas (Meetings control, Up next answers, small app tools), a checker for area
+tools, a route before `unknown_tool`, and a Confirm request with no board. No new tool; the
+tool list and backend instructions sent to the voice backend are unchanged (tests hold names
+and order). Open user decision: may voice do actions that are not board tools? A yes needs an
+amendment to the decision record about voice through the live voice service (ADR 0035) before
+any area gets a tool. Rules (area tool names must not be `CanvasAgentTool` names; the Confirm
+card needs a workspace window): [`voice-app-tool-seam.md`](../../references/voice-app-tool-seam.md).
+Also in the same merge group: voice and `terminal_create` accept the names `agy` and
+`antigravity` (see [`ensemble-canvas.md`](ensemble-canvas.md), status 2026-11-29). Main, both
+modes passed (counts 1,184 and 4,567 tests as given by the coordinator; mode and target not stated).
+
 **2026-11-15, load-sensitive tests made deterministic (commit ff189c4).**
 Toolchain: Swift 6.4.2, Xcode with macOS 27.2 SDK (26B118), Darwin 27.2.0,
 Mac17,13. The `VoiceSessionIntegrationTests` agent-update tests read the real

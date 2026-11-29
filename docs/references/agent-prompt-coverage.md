@@ -71,6 +71,8 @@ Unit tests cover every row. Live runs are named where they exist.
 | Claude | MCP elicitation form or link | Notice with the notification text | No (parked) |
 | Claude | "Chat about this" | Not seen | No (parked) |
 | Claude | Folder trust, login, `/permissions`, model switch | The notification text on the "Needs you" row, when there is one | No hook can answer |
+| Antigravity | Folder trust ("Do you trust the contents of this project?") | Board notice only (no row) | Rafu presses Return itself for an `agy` that Rafu started, with the Settings switch on (default) and, on a board, Agent control Allow. Not from Up next. See [`antigravity-folder-trust-answer.md`](antigravity-folder-trust-answer.md) |
+| Antigravity | Tool permission ("Run this command?", MCP tool), sign-in | Nothing in Rafu yet | No. A hook cannot approve in 1.5.20; the planned key press is a pending decision. See [`antigravity-cli.md`](antigravity-cli.md) |
 | Codex | Command approval | Command card, with the host of a network approval | Yes. Network: no session answer |
 | Codex | File change approval | Card with the diff from `item/fileChange/patchUpdated` | Yes |
 | Codex | Extra permissions | Card | Yes |
