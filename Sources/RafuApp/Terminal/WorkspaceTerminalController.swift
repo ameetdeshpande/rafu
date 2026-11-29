@@ -613,6 +613,10 @@ final class WorkspaceTerminalManager {
         session.onAgentChange = { [weak self] controller, cli in
             self?.sessionAgentDidChange?(controller, cli)
         }
+        // Antigravity answers from Up next react to each status report.
+        session.onAntigravityStatus = { id in
+            AgentActivityStore.shared.noteAntigravityStatus(controllerID: id)
+        }
     }
 
     private func noteTerminalGroupMutation() {
@@ -1285,6 +1289,21 @@ final class WorkspaceTerminalController: Identifiable {
         return writeToLiveProcess(TerminalReplyWriter.returnKey)
     }
 
+    /// Sends one digit key (`"1"`…`"9"`) and nothing else to the live pty,
+    /// with no Return. The only caller is `AntigravityRequestCoordinator`,
+    /// which answers an Antigravity permission dialog after it checked the
+    /// status, the hook and the screen in the same main-actor turn. Refuses
+    /// (returns `false`) when no process runs, when `agy` is not the
+    /// terminal's agent, or while a typed line still owes its Return (the
+    /// digit would join that line).
+    @discardableResult
+    func sendAnswerDigit(_ digit: Int) -> Bool {
+        guard (1...9).contains(digit), observedAgentProvider == .antigravity,
+            !replyWriter.owesReturn
+        else { return false }
+        return writeToLiveProcess(String(digit))
+    }
+
     /// Bounded read of recent on-screen output for an attention
     /// notification's body (terminal-manager.md T-E) — `""` when there is
     /// no live view (e.g. a race where the shell exited between the bell
@@ -1459,14 +1478,18 @@ final class WorkspaceTerminalController: Identifiable {
         let sequence = (antigravityStatus?.sequence ?? 0) &+ 1
         antigravityStatus = AntigravityStatusSnapshot(
             status: status, sequence: sequence, receivedAt: date)
-        let changed = previous?.state != status.state || previous?.kind != status.kind
-        if changed, status.needsPerson {
-            lastAttentionCause = .signal
-            onBell?(id)
-        } else if changed, status.state == .done {
-            lastAttentionCause = .completion
+        if let cause = AntigravityStatusOverlay.attentionCause(previous: previous, status: status) {
+            lastAttentionCause = cause
             onBell?(id)
         }
+        onAntigravityStatus?(id)
+    }
+
+    /// Drops the status on a process end, `restart()` or `shutdown()`, and
+    /// tells the store, so an open Antigravity request closes at once.
+    private func clearAntigravityStatus() {
+        guard antigravityStatus != nil else { return }
+        antigravityStatus = nil
         onAntigravityStatus?(id)
     }
 
@@ -1521,7 +1544,7 @@ final class WorkspaceTerminalController: Identifiable {
     func shutdown() {
         pendingShellStartup?.cancel()
         pendingShellStartup = nil
-        antigravityStatus = nil
+        clearAntigravityStatus()
         CanvasLiveBridge.shared.remove(self)
         stopQuiescenceTracking()
         resetForegroundIdentity()
@@ -1620,7 +1643,7 @@ final class WorkspaceTerminalController: Identifiable {
     func processDidTerminate(exitCode: Int32?) {
         pendingShellStartup?.cancel()
         pendingShellStartup = nil
-        antigravityStatus = nil
+        clearAntigravityStatus()
         CanvasLiveBridge.shared.remove(self)
         stopQuiescenceTracking()
         resetForegroundIdentity()

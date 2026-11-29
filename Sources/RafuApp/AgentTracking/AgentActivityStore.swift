@@ -24,6 +24,12 @@ final class AgentActivityStore {
     static let claudeAnswersEnabledKey = "agentTrackingClaudeAnswersEnabled"
     /// Whether Claude Code's answer hook entry is installed, as last seen.
     static let claudeAnswersConnectedKey = "agentTrackingClaudeAnswersConnected"
+    /// The person's setting "Answer Antigravity permission requests from Up
+    /// next". Off by default.
+    static let antigravityAnswersEnabledKey = "agentTrackingAntigravityAnswersEnabled"
+    /// Whether Antigravity's answer hook (`PreToolUse`) is installed, as last
+    /// seen.
+    static let antigravityAnswersConnectedKey = "agentTrackingAntigravityAnswersConnected"
     /// The clock ticks this often while sessions exist, to age states.
     static let clockInterval: Duration = .seconds(30)
     /// Bounds one drain call; the next spool change or tick continues.
@@ -41,6 +47,10 @@ final class AgentActivityStore {
     private(set) var claudeAnswersEnabled: Bool
     /// The answer entry is in Claude Code's settings (a separate Connect).
     private(set) var claudeAnswersConnected: Bool
+    /// The Antigravity switch. Off by default; on its own it installs nothing.
+    private(set) var antigravityAnswersEnabled: Bool
+    /// Antigravity's answer hook is in its hooks file (a separate Connect).
+    private(set) var antigravityAnswersConnected: Bool
     /// Bumped only when `markReplyRead` actually acknowledges a reply, so an
     /// Ensemble card's `.onChange` has something to key off without ticking
     /// on every no-op call (every tab-selection sync calls `markReplyRead`).
@@ -75,6 +85,10 @@ final class AgentActivityStore {
     /// Answers Claude Code permission requests from Up next. Holds the watch
     /// lock only while `wantsAnswerWatch` is true.
     @ObservationIgnored let claudeAnswers: ClaudePermissionAnswerCoordinator
+    /// Answers Antigravity permission questions from Up next by one checked
+    /// key press. Holds its own watch lock only while `wantsAnswerWatch` is
+    /// true for Antigravity.
+    @ObservationIgnored let antigravityAnswers: AntigravityRequestCoordinator
     /// Whether a process id still names a running process. Antigravity has
     /// no session-end event, so its session ends when the `agy` process is
     /// gone. A test seam; the default is one `kill(pid, 0)`.
@@ -87,6 +101,7 @@ final class AgentActivityStore {
         defaults: UserDefaults = .standard,
         agentRequests: AgentRequestStore = .shared,
         terminals: (@MainActor () -> [AgentTerminalCandidate])? = nil,
+        antigravityTerminals: AntigravityRequestCoordinator.Terminals? = nil,
         isProcessAlive: @escaping (Int32) -> Bool = AgentActivityStore.processExists
     ) {
         self.paths = paths
@@ -96,10 +111,16 @@ final class AgentActivityStore {
         connectedProviders = Set(raw.compactMap(AgentHookProvider.init(rawValue:)))
         claudeAnswersEnabled = defaults.bool(forKey: Self.claudeAnswersEnabledKey)
         claudeAnswersConnected = defaults.bool(forKey: Self.claudeAnswersConnectedKey)
+        antigravityAnswersEnabled = defaults.bool(forKey: Self.antigravityAnswersEnabledKey)
+        antigravityAnswersConnected = defaults.bool(forKey: Self.antigravityAnswersConnectedKey)
         claudeAnswers = ClaudePermissionAnswerCoordinator(
             channel: AgentAnswerChannel(spool: paths.spool),
             requests: agentRequests,
             terminals: terminals ?? Self.liveTerminalCandidates)
+        antigravityAnswers = AntigravityRequestCoordinator(
+            channel: AgentAnswerChannel(directory: paths.antigravityAnswers),
+            requests: agentRequests,
+            terminals: antigravityTerminals ?? Self.liveAntigravityTerminals)
     }
 
     /// `false` only when the process is surely gone (`ESRCH`). A process of
@@ -111,11 +132,32 @@ final class AgentActivityStore {
 
     /// Every live terminal in every open workspace window.
     static func liveTerminalCandidates() -> [AgentTerminalCandidate] {
+        liveControllers().map(candidate)
+    }
+
+    /// Every live terminal, as the Antigravity coordinator reads it. The
+    /// screen is read and a digit is typed only through these closures.
+    static func liveAntigravityTerminals() -> [AntigravityRequestCoordinator.Terminal] {
+        liveControllers().map { controller in
+            AntigravityRequestCoordinator.Terminal(
+                candidate: candidate(controller),
+                runsAntigravity: controller.hasLiveProcess
+                    && controller.observedAgentProvider == .antigravity,
+                status: controller.antigravityStatus,
+                readScreen: { [weak controller] in
+                    controller?.recentOutputLines(maxLines: 1_000, fullViewport: true)
+                },
+                sendDigit: { [weak controller] digit in
+                    controller?.sendAnswerDigit(digit) ?? false
+                })
+        }
+    }
+
+    private static func liveControllers() -> [WorkspaceTerminalController] {
         WorkspaceWindowRegistry.shared.entries.values
             .compactMap(\.session)
             .flatMap { $0.terminal.sessions }
             .filter(\.hasLiveProcess)
-            .map(candidate)
     }
 
     // MARK: - Lifecycle
@@ -157,6 +199,13 @@ final class AgentActivityStore {
     /// requests. The helpers see the free lock and leave Claude's dialog.
     func stopAnswering() {
         claudeAnswers.stop()
+        antigravityAnswers.stop()
+    }
+
+    /// A terminal accepted an Antigravity status report or dropped its
+    /// status (`WorkspaceTerminalController.onAntigravityStatus`).
+    func noteAntigravityStatus(controllerID: UUID) {
+        antigravityAnswers.statusChanged(controllerID: controllerID)
     }
 
     // MARK: - Answering Claude Code requests
@@ -185,13 +234,35 @@ final class AgentActivityStore {
         updateAnswerWatch()
     }
 
+    /// The Antigravity switch.
+    func setAntigravityAnswersEnabled(_ enabled: Bool) {
+        antigravityAnswersEnabled = enabled
+        defaults.set(enabled, forKey: Self.antigravityAnswersEnabledKey)
+        updateAnswerWatch()
+    }
+
+    /// Records a Connect or Disconnect of Antigravity's answer hook.
+    func setAntigravityAnswersConnected(_ connected: Bool) {
+        antigravityAnswersConnected = connected
+        defaults.set(connected, forKey: Self.antigravityAnswersConnectedKey)
+        updateAnswerWatch()
+    }
+
     private func updateAnswerWatch() {
+        let watching = isStarted && watcher != nil
         claudeAnswers.setWatching(
             Self.wantsAnswerWatch(
-                watching: isStarted && watcher != nil,
+                watching: watching,
                 enabled: claudeAnswersEnabled,
                 answerEntryConnected: claudeAnswersConnected,
                 claudeConnected: connectedProviders.contains(.claude)))
+        // The same rule; the last flag is Antigravity's activity hooks.
+        antigravityAnswers.setWatching(
+            Self.wantsAnswerWatch(
+                watching: watching,
+                enabled: antigravityAnswersEnabled,
+                answerEntryConnected: antigravityAnswersConnected,
+                claudeConnected: connectedProviders.contains(.agy)))
     }
 
     /// Records a Connect or Disconnect from Settings, then starts or stops
@@ -259,6 +330,7 @@ final class AgentActivityStore {
         // After the fold, so a resolving event and a new request are seen in
         // spool order. Also runs on each clock tick, to expire requests.
         claudeAnswers.handle(events)
+        antigravityAnswers.handle(events)
         updateClock()
         if !endedTurns.isEmpty {
             lastEndedTurnSessions = endedSessions

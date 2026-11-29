@@ -166,7 +166,14 @@ final class AgentIntegrationStatusStore {
     private(set) var pendingOwner: ObjectIdentifier?
     private(set) var isWorking = false
     private(set) var messages: [ConductorCLIID: String] = [:]
-    private(set) var answersMessage: String?
+    /// The last answers message, with the provider it is about.
+    private(set) var answersMessages: [AgentHookProvider: String] = [:]
+    /// Claude Code's answers message.
+    var answersMessage: String? { answersMessages[.claude] }
+
+    func answersMessage(for provider: AgentHookProvider) -> String? {
+        answersMessages[provider]
+    }
     private(set) var checkedAt: Date?
 
     @ObservationIgnored private let activityStore: AgentActivityStore
@@ -539,30 +546,35 @@ final class AgentIntegrationStatusStore {
         return parts.joined(separator: " ")
     }
 
-    // MARK: - Answers from Up next (Claude Code)
+    // MARK: - Answers from Up next (Claude Code, Antigravity)
 
-    /// Builds the reviewed change of Claude Code's answer hook. Writes nothing.
-    func prepareAnswers(removing: Bool, owner: ObjectIdentifier) {
+    /// Builds the reviewed change of an answer hook (Claude Code by default,
+    /// or Antigravity). Writes nothing.
+    func prepareAnswers(
+        removing: Bool, owner: ObjectIdentifier, provider: AgentHookProvider = .claude
+    ) {
         guard !isBusy else { return }
         isWorking = true
-        Task { await prepareAnswersNow(removing: removing, owner: owner) }
+        Task { await prepareAnswersNow(removing: removing, owner: owner, provider: provider) }
     }
 
-    func prepareAnswersNow(removing: Bool, owner: ObjectIdentifier) async {
+    func prepareAnswersNow(
+        removing: Bool, owner: ObjectIdentifier, provider: AgentHookProvider = .claude
+    ) async {
         isWorking = true
         defer { isWorking = false }
-        answersMessage = nil
+        answersMessages[provider] = nil
         let paths = activityStore.paths
-        let destination = hooks.destination(for: .claude)
+        let destination = hooks.destination(for: provider)
         let result = await AgentHookSetupIO.prepare(
-            provider: .claude, destination: destination, paths: paths, removing: removing,
+            provider: provider, destination: destination, paths: paths, removing: removing,
             scope: .answers)
         switch result {
         case .success(let change):
             pendingAnswers = change
             pendingOwner = owner
         case .failure(let error):
-            answersMessage = AgentHookSetupModel.explanation(error, provider: .claude)
+            answersMessages[provider] = AgentHookSetupModel.explanation(error, provider: provider)
         }
 
     }
@@ -581,15 +593,17 @@ final class AgentIntegrationStatusStore {
         pendingOwner = nil
         let paths = activityStore.paths
         let helper = bundledHelper
+        let name = change.provider.displayName
         switch await AgentHookSetupIO.apply(change, paths: paths, bundledHelper: helper) {
         case .success:
             hooks.record(change)
-            answersMessage =
+            answersMessages[change.provider] =
                 change.removing
-                ? "Rafu no longer answers Claude Code permission requests."
-                : "Connected. Start a new Claude Code session to answer its requests from Up next."
+                ? "Rafu no longer answers \(name) permission requests."
+                : "Connected. Start a new \(name) session to answer its requests from Up next."
         case .failure(let error):
-            answersMessage = AgentHookSetupModel.explanation(error, provider: .claude)
+            answersMessages[change.provider] = AgentHookSetupModel.explanation(
+                error, provider: change.provider)
         }
 
     }

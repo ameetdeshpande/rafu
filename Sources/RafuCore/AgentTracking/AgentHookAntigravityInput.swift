@@ -84,14 +84,22 @@ public enum AgentHookHelperPolicy {
         environment[ignoreEventsKey] == "1"
     }
 
-    /// The JSON object Antigravity's activity hook prints. `agy` needs a
-    /// JSON object from every hook; an empty object changes nothing.
+    /// The JSON object Antigravity's activity hook prints (`SessionStart`,
+    /// `PreInvocation`, `PostInvocation`, `Stop`). `agy` needs a JSON object
+    /// from every hook. Never printed for `PreToolUse`: there an empty object
+    /// blocks the tool in every mode (hand capture, `agy` 1.5.20).
     public static let antigravityActivityOutput = Data("{}\n".utf8)
+
+    /// The JSON object Antigravity's answer hook (`PreToolUse`) prints: the
+    /// pass-through. With it `agy` asks exactly as with no hook (hand
+    /// capture, `agy` 1.5.20, `accept-edits`, `auto` and `plan`). An empty
+    /// object, no output, or an unknown decision is not neutral.
+    public static let antigravityAnswerOutput = Data(#"{"decision":"allow"}"#.utf8 + [0x0A])
 
     /// What the helper prints at once, before it reads standard input, for
     /// `provider` in the given mode. `nil`: print nothing.
     public static func immediateOutput(provider: AgentHookProvider, answering: Bool) -> Data? {
-        guard provider == .agy, !answering else { return nil }
-        return antigravityActivityOutput
+        guard provider == .agy else { return nil }
+        return answering ? antigravityAnswerOutput : antigravityActivityOutput
     }
 }

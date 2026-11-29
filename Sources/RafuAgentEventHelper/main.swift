@@ -2,13 +2,14 @@ import Foundation
 import RafuCore
 
 // The hook helper: `rafu-agent-events <claude|codex|cursor|agy> [spoolDirectory]`
-// and, for Claude Code's `PermissionRequest` only,
-// `rafu-agent-events claude <spoolDirectory> --answer`.
+// and, for Claude Code's `PermissionRequest` and Antigravity's `PreToolUse`,
+// `rafu-agent-events <claude|agy> <spoolDirectory> --answer`.
 //
 // An observer must never delay or change the agent's decision. In the normal
 // mode a 1 s alarm ends the process whatever it is doing; every path exits 0;
-// nothing is printed to stdout or stderr, except the empty JSON object that
-// Antigravity needs from every hook (printed first, before any read). The
+// nothing is printed to stdout or stderr, except the JSON object that
+// Antigravity needs from every hook (printed first, before any read: `{}`,
+// or the pass-through `{"decision":"allow"}` for its answer mode). The
 // Claude Code answer mode waits for Rafu's answer for up to
 // `AgentAnswerChannel.waitSeconds` and prints a decision only when the person
 // chose one in Rafu; its alarm is the last resort. Every other answer mode

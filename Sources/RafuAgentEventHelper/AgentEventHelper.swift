@@ -17,9 +17,12 @@ import RafuCore
 /// out. It never logs a command, a path, a question, or an answer.
 ///
 /// Antigravity (`agy`) needs a JSON object from every hook. For it the
-/// helper prints `{}` before it reads anything, so every path (also the 1 s
-/// alarm) has printed, and the agent's behaviour never changes. Its answer
-/// mode is not built yet: it prints nothing and writes nothing.
+/// helper prints its object before it reads anything, so every path (also
+/// the 1 s alarm) has printed, and the agent's behaviour never changes: `{}`
+/// for the activity events, and `{"decision":"allow"}` for the answer mode
+/// (`PreToolUse`), where `{}` would block the tool. The `agy` answer mode
+/// then writes the `PreToolUse` event with its command, only while Rafu
+/// holds the Antigravity watch lock, and exits; it never waits.
 ///
 /// With `RAFU_AGENT_EVENTS_IGNORE=1` in the environment (Rafu's hidden usage
 /// run) the helper writes no event.
@@ -53,10 +56,14 @@ enum AgentEventHelper {
         {
             FileHandle.standardOutput.write(output)
         }
-        if answering { guard provider == .claude else { return } }
         guard
             !AgentHookHelperPolicy.ignoresEvents(environment: ProcessInfo.processInfo.environment)
         else { return }
+        if answering, provider == .agy {
+            writeAntigravityAnswerEvent(spool: spool)
+            return
+        }
+        if answering { guard provider == .claude else { return } }
         let channel = AgentAnswerChannel(spool: spool)
         // Read all of stdin first, so Claude's write never meets a closed pipe.
         guard let payload = readStandardInput(limit: AgentHookEvent.maximumPayloadBytes),
@@ -87,6 +94,27 @@ enum AgentEventHelper {
         if let output = request.output(for: channel.wait(eventID: event.id)) {
             FileHandle.standardOutput.write(output + Data("\n".utf8))
         }
+    }
+
+    /// Antigravity's answer mode, after the pass-through was printed: writes
+    /// the `PreToolUse` event with its request summary, only while Rafu holds
+    /// the Antigravity watch lock (so no command reaches the spool while Rafu
+    /// cannot answer). It never waits and never reads an answer: Rafu answers
+    /// an `agy` dialog by one key press in the terminal.
+    private static func writeAntigravityAnswerEvent(spool: URL) {
+        let watch = AgentAnswerChannel(
+            directory: AgentTrackingPaths.antigravityAnswersDirectory(forSpool: spool))
+        guard watch.isWatched,
+            let payload = readStandardInput(limit: AgentHookEvent.maximumPayloadBytes),
+            var event = try? AgentHookEvent(
+                provider: .agy, payload: payload, includesRequestSummary: true),
+            event.hookEventName == AgentHookAntigravityInput.answerEventName
+        else { return }
+        event.ancestorProcessIDs = ProcessAncestry.parentChain(
+            limit: AgentHookEvent.maximumAncestors)
+        event.agentProcessID = ProcessAncestry.nearestAncestor(
+            named: "agy", limit: AgentHookEvent.maximumAncestors)
+        try? AgentHookSpool.write(event, to: spool)
     }
 
     /// All of stdin, or `nil` once it passes `limit` bytes.

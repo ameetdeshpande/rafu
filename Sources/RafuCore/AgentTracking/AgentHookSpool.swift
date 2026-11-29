@@ -37,6 +37,20 @@ public struct AgentTrackingPaths: Equatable, Sendable {
         spool.deletingLastPathComponent().appending(path: "answers", directoryHint: .isDirectory)
     }
 
+    /// `AgentTracking/answers-antigravity/`: holds only the watch lock of
+    /// Antigravity's answer mode (`AgentAnswerWatchLock`). Rafu holds it
+    /// while it can answer `agy` requests; the helper writes a `PreToolUse`
+    /// event (with its command) only while it is held. No answer file is
+    /// ever written there: an `agy` answer is a key press. Separate from
+    /// `answers`, so Claude Code's helpers never wait for an `agy` watch.
+    public var antigravityAnswers: URL { Self.antigravityAnswersDirectory(forSpool: spool) }
+
+    /// The Antigravity watch-lock folder that belongs to `spool`.
+    public static func antigravityAnswersDirectory(forSpool spool: URL) -> URL {
+        spool.deletingLastPathComponent()
+            .appending(path: "answers-antigravity", directoryHint: .isDirectory)
+    }
+
     public var helper: URL {
         root.appending(path: "bin", directoryHint: .isDirectory)
             .appending(path: Self.helperName, directoryHint: .notDirectory)

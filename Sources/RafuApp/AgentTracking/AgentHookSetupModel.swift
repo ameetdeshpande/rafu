@@ -31,6 +31,9 @@ final class AgentHookSetupModel {
     /// Claude Code's opt-in answer entry: `.unknown`, `.notConnected` or
     /// `.connected`.
     private(set) var answerStatus: Status = .unknown
+    /// Antigravity's opt-in answer hook (`PreToolUse`): `.unknown`,
+    /// `.notConnected` or `.connected`.
+    private(set) var antigravityAnswerStatus: Status = .unknown
     /// The change waiting for review; drives the sheet.
     var pendingChange: AgentHookChange?
     private(set) var isBusy = false
@@ -82,9 +85,39 @@ final class AgentHookSetupModel {
 
     /// Whether the answer entry can be connected now: it needs Claude Code's
     /// activity hooks, which drain the spool.
-    var canConnectAnswers: Bool {
-        let claude = status(for: .claude)
-        return claude == .connected || claude == .receiving
+    var canConnectAnswers: Bool { canConnectAnswers(for: .claude) }
+
+    /// The Settings switch "Answer Antigravity permission requests from Up
+    /// next". Turning it on installs nothing: the answer hook needs its own
+    /// reviewed Connect.
+    var antigravityAnswersEnabled: Bool {
+        get { store.antigravityAnswersEnabled }
+        set { store.setAntigravityAnswersEnabled(newValue) }
+    }
+
+    /// The answer switch of `provider` (Claude Code or Antigravity).
+    func answersEnabled(for provider: AgentHookProvider) -> Bool {
+        provider == .agy ? store.antigravityAnswersEnabled : store.claudeAnswersEnabled
+    }
+
+    func setAnswersEnabled(_ enabled: Bool, for provider: AgentHookProvider) {
+        if provider == .agy {
+            store.setAntigravityAnswersEnabled(enabled)
+        } else {
+            store.setClaudeAnswersEnabled(enabled)
+        }
+    }
+
+    /// The answer hook state of `provider`.
+    func answerStatus(for provider: AgentHookProvider) -> Status {
+        provider == .agy ? antigravityAnswerStatus : answerStatus
+    }
+
+    /// Whether `provider`'s answer hook can be connected now: it needs the
+    /// same provider's activity hooks, which drain the spool.
+    func canConnectAnswers(for provider: AgentHookProvider) -> Bool {
+        let activity = status(for: provider)
+        return activity == .connected || activity == .receiving
     }
 
     /// Reads each provider file off the main actor.
@@ -102,6 +135,12 @@ final class AgentHookSetupModel {
             destination(for: .claude), paths: paths)
         answerStatus = answers ? .connected : .notConnected
         if store.claudeAnswersConnected != answers { store.setClaudeAnswersConnected(answers) }
+        let antigravityAnswers = await AgentHookSetupIO.answerConnectionState(
+            destination(for: .agy), paths: paths, provider: .agy)
+        antigravityAnswerStatus = antigravityAnswers ? .connected : .notConnected
+        if store.antigravityAnswersConnected != antigravityAnswers {
+            store.setAntigravityAnswersConnected(antigravityAnswers)
+        }
         // After an app update the installed helper is older than the bundled
         // one. Replace it here too, without the launch gate on
         // `connectedProviders`, which can be stale.
@@ -158,9 +197,10 @@ final class AgentHookSetupModel {
         }
     }
 
-    /// Builds the reviewed change for Claude Code's answer entry.
-    func prepareAnswers(removing: Bool) {
-        prepare(.claude, removing: removing, scope: .answers)
+    /// Builds the reviewed change for an answer entry (Claude Code by
+    /// default, or Antigravity).
+    func prepareAnswers(removing: Bool, provider: AgentHookProvider = .claude) {
+        prepare(provider, removing: removing, scope: .answers)
     }
 
     /// Builds the reviewed change. Writes nothing.
@@ -211,6 +251,13 @@ final class AgentHookSetupModel {
     func record(_ change: AgentHookChange) {
         let name = change.provider.displayName
         switch change.scope {
+        case .answers where change.provider == .agy:
+            antigravityAnswerStatus = change.removing ? .notConnected : .connected
+            store.setAntigravityAnswersConnected(!change.removing)
+            message =
+                change.removing
+                ? "Rafu no longer answers \(name) permission requests."
+                : "Connected. Start a new \(name) session to answer its requests from Up next."
         case .answers:
             answerStatus = change.removing ? .notConnected : .connected
             store.setClaudeAnswersConnected(!change.removing)
@@ -225,6 +272,10 @@ final class AgentHookSetupModel {
             if change.removing, change.provider == .claude {
                 answerStatus = .notConnected
                 store.setClaudeAnswersConnected(false)
+            }
+            if change.removing, change.provider == .agy {
+                antigravityAnswerStatus = .notConnected
+                store.setAntigravityAnswersConnected(false)
             }
             message =
                 change.removing
@@ -281,10 +332,11 @@ nonisolated enum AgentHookSetupIO {
     }
 
     @concurrent
-    static func answerConnectionState(_ destination: URL, paths: AgentTrackingPaths) async
-        -> Bool
-    {
-        AgentHookInstaller.isAnswerConnected(destination: destination, paths: paths)
+    static func answerConnectionState(
+        _ destination: URL, paths: AgentTrackingPaths, provider: AgentHookProvider = .claude
+    ) async -> Bool {
+        AgentHookInstaller.isAnswerConnected(
+            provider: provider, destination: destination, paths: paths)
     }
 
     @concurrent

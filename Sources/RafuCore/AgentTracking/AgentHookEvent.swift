@@ -122,8 +122,9 @@ public struct AgentHookEvent: Codable, Equatable, Identifiable, Sendable {
     /// from the agent's prompt-side input, so it is kept in memory only and
     /// never logged.
     public let subagentDescription: String?
-    /// What a Claude `PermissionRequest` asks about, of any class. Set only
-    /// by the helper's answer mode; kept in memory only, never logged.
+    /// What a Claude `PermissionRequest` or an Antigravity `PreToolUse` asks
+    /// about, of any class. Set only by the helper's answer mode; kept in
+    /// memory only, never logged.
     public let requestSummary: AgentPermissionRequestSummary?
     /// The agent's own text of a Claude `Notification` (`message`), at most
     /// `maximumNotificationMessageBytes`, sanitized like request text. Kept
@@ -234,14 +235,23 @@ public struct AgentHookEvent: Codable, Equatable, Identifiable, Sendable {
         // class, so the app can show a plan or a notice too, and the shape
         // (names and types, never values) of a request it could not classify.
         let reads = includesRequestSummary && provider == .claude && event == "PermissionRequest"
-        let summary =
-            reads
-            ? AgentPermissionRequestSummary.classify(
-                toolName: toolName, toolInput: object["tool_input"],
-                permissionSuggestions: object["permission_suggestions"])
-            : nil
+        // Antigravity's answer mode: the `PreToolUse` command, read from the
+        // raw `toolCall.args` (the mapper never copies the arguments).
+        let readsAntigravity = includesRequestSummary && provider == .agy && event == "PreToolUse"
+        let summary: AgentPermissionRequestSummary? =
+            if reads {
+                AgentPermissionRequestSummary.classify(
+                    toolName: toolName, toolInput: object["tool_input"],
+                    permissionSuggestions: object["permission_suggestions"])
+            } else if readsAntigravity {
+                AgentPermissionRequestSummary.classifyAntigravity(
+                    toolName: toolName,
+                    arguments: (raw["toolCall"] as? [String: Any])?["args"])
+            } else {
+                nil
+            }
         let shape =
-            summary?.classification == .unclassified
+            reads && summary?.classification == .unclassified
             ? Self.requestShape(toolName: object["tool_name"], input: object["tool_input"])
             : nil
         self.init(
