@@ -117,7 +117,7 @@ Nothing is open. The six items of 2026-11-22 are answered in the Decision list (
 
 ## Amendment: voice may read meetings with its own switch (2026-11-29)
 
-On the user's direction (voice decisions 2 and 5 of 2026-11-29). Accepted; **not built**. Decision 5 gives one switch
+On the user's direction (voice decisions 2 and 5 of 2026-11-29). Accepted; **built on `main` (2026-11-29)**: the switch `meetings.voiceAccess` (default off, read at each call) and the six reading tools; the tool names are `meeting_find` and `meeting_text` because `meeting_search` and `meeting_read` are reserved board tool names; see [`voice-app-tools-built.md`](../references/voice-app-tools-built.md). Decision 5 gives one switch
 for agents in Ensemble terminals. Voice is a different receiver: the text goes to the provider of the voice service,
 not to the user's own CLI agent.
 

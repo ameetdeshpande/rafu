@@ -33,6 +33,10 @@ source file came from
 | `cursor` | `cursor` | `agent-cursor.svg` | `6fa750417439491bb76ef6a781f479e17d513311bf2c1f6f5d9e0d091f3ca18a` |
 | `antigravity` | `antigravity` | `agent-antigravity.svg` | `664230644f855f8767d06d2a4f7aa33e69a53795ce1e6399ddeb9200f81d3198` |
 
+### Antigravity uses the official mark (2026-11-29)
+
+`agent-antigravity.svg` is the official Antigravity logo, the `antigravity` slug of the same pinned `@lobehub/icons-static-svg` 1.94.0 catalog. It replaces the placeholder of the first Antigravity step. It got the same normalization (drop `style`, drop `<title>`). The SHA-256 in the table is of the committed, normalized file (checked 2026-11-29 with `shasum -a 256 Resources/FileIcons/agent-antigravity.svg`).
+
 ### Codex uses the OpenAI mark (UX2-03)
 
 `agent-codex.svg` is the `openai` slug, not the `codex` slug it started as. The

@@ -1,4 +1,6 @@
-# Voice app-tool seam (areas, no tool yet)
+# Voice app-tool seam (areas; the tools are built since 2026-11-29)
+
+> Update 2026-11-29 (later): the three areas now have tools. See [`voice-app-tools-built.md`](voice-app-tools-built.md). The statements below about "no tool" and "not solved" describe the seam when it was merged. The no-window case is now a safe refusal with a spoken pointer to the visible control, not a solution.
 
 - Applies to: `Sources/RafuCore/Voice/VoiceToolArea.swift` (`VoiceToolArea`, `VoiceAppToolAreas`), the three empty areas `VoiceMeetingTools`, `VoiceRequestTools`, `VoiceAppTools`, and `VoiceToolExecutor.routeAppTool` with the stubs in `VoiceToolExecutor+Meetings.swift`, `+Requests.swift`, `+App.swift`.
 - Last verified: 2026-11-29, macOS 27.2. Both test modes passed on `main` after the merge. No tool exists in any area, so the voice backend sees no change.

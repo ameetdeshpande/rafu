@@ -1,8 +1,10 @@
 # ADR 0053: Agent profiles: more than one Claude Code or Codex account
 
 - **Status:** Accepted (2026-11-29) on the user's direction. The user accepted each advisor recommendation in the
-  profiles plan. **Not built yet**; the build is in packages (profile core, icon picker, profiles in Ensemble,
-  profile lifecycle in Settings, usage for each profile). The open hand tests are listed in "Open".
+  profiles plan. **Built on `main` (2026-11-29):** the profile core, the icon picker, profile lifecycle and sign-in in
+  Settings, and profiles on the Ensemble (launcher question, selections, cross-account ask, link pause); see
+  [`agent-profiles.md`](../references/agent-profiles.md). Not built: usage for each profile. The open hand tests are
+  listed in "Open".
 - **Date:** 2026-11-29
 - **Amends in words:** the Ensemble phase rule that `ANTHROPIC_*`, `CLAUDE_CODE_USE_BEDROCK` and `CLAUDE_CONFIG_DIR`
   always reach the child process of an Ensemble terminal
@@ -131,6 +133,8 @@ was read), so the folder text decides the account. And a variable such as `ANTHR
 - Company data can still go to a personal account: a user can select each profile on each workspace. The badge,
   the approval question and the names in `ensemble_describe` reduce the risk. A list of permitted profiles for each
   workspace is not built.
+- Known limit of the build: the "Different accounts" link check runs again only after a selection change or after
+  `terminal_create` (see [`agent-profiles.md`](../references/agent-profiles.md)).
 - A variable that Rafu does not know (a new one in a later CLI version) is not removed. The reference note lists the
   names and the CLI versions; check it at each CLI update.
 - The Keychain service name rule is an internal detail of Claude Code and can change.
@@ -153,6 +157,6 @@ commands need the network (H11), and the Codex API key sign-in (H12). Until H10 
 
 ## Related paths
 
-Planned: `Sources/RafuCore/AgentProfiles/`, `Sources/RafuApp/AgentProfiles/`,
+`Sources/RafuCore/AgentProfiles/`, `Sources/RafuApp/AgentProfiles/`,
 `Sources/RafuCore/CanvasBridge/CanvasBridgeLaunch.swift`, `Sources/RafuApp/Canvas/Integration/CanvasAgentProfiles.swift`.
-None of these exist on `main` yet.
+All of these exist on `main` since 2026-11-29.

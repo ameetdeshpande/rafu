@@ -2,10 +2,12 @@
 
 - **Status:** Accepted (2026-11-29) on the user's direction. Part of it is built on `main`: the roster case, the
   adapter, the `-i` launch form and the folder-trust answer (merge `f7926bd7`), Agent History, resume and handoff
-  (merge `29701f41`), and the usage and skills work of merge `82999e76` (the usage run has its own record, 0051). Not
-  built: the global tool-server entry, the activity hooks Connect, the OSC 7501 handler, the Up next answers (see the
-  amendment of the same date in the decision about answering agent requests from the Up next row, 0042),
-  `agent_configure` for `agy`, and the final icon. Hand tests T-A1 to T-A4 are open (see "Open"). Antigravity as a
+  (merge `29701f41`), and the usage and skills work of merge `82999e76` (the usage run has its own record, 0051).
+  **Built later on 2026-11-29:** the activity hooks, the OSC 7501 handler, session end by process exit, the global
+  tool-server entry (inert unless three gates hold), `agent_configure` for `agy` (effort in place, model by resume)
+  and the official icon; see [`antigravity-activity-and-bridge.md`](../references/antigravity-activity-and-bridge.md).
+  Not built: the Up next answers (see the amendment of the same date in the decision about answering agent requests
+  from the Up next row, 0042). Hand tests T-A1 to T-A4 are open (see "Open"). Antigravity as a
   meeting agent is **not** part of this record; it stays a draft.
 - **Date:** 2026-11-29
 - **Amends in words:** the roster of the decision about external agent CLIs in the Ensemble
@@ -123,7 +125,7 @@ Two existing rules are touched:
 ## Consequences
 
 - Rafu will keep two lasting entries in a vendor configuration folder (the tool server and the hooks). Each has a
-  review, a Disconnect and a test that a second Connect changes nothing. Neither entry is built yet.
+  review, a Disconnect and a test that a second Connect changes nothing. Both entries are built since 2026-11-29.
 - The global hooks file is read by each Antigravity surface (desktop app, editor plugins). The helper ignores an
   event whose `transcriptPath` is not below `antigravity-cli`.
 - A slow or broken helper stops each `agy` turn for up to 1 s. The helper must print `{}` on every path.

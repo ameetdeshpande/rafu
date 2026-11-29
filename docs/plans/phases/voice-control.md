@@ -103,6 +103,8 @@
 
 ## Work log
 
+**2026-11-29 (later), voice app tools built on `main`.** The user answered yes to the seven voice decisions; the amendment to the decision record about voice through the live voice service (ADR 0035) is now built. V1A Meetings control: `meetings_open`, `meetings_status`, `meeting_record`; the voice session closes before recording starts; `VoiceMeetingGuard.isOn` stops the voice key while a meeting records; the Confirm card needs a workspace window. V1B Up next answers: `agent_requests`, `agent_request_answer`; the whole request or a refusal; re-read before choose; Claude Code and Codex only. Confirm card safety fix (`requiresFullCard`: Cancel is the default, buttons "Allow" and "Deny", speech card says "Read the card in Rafu", menu approve off, 460 pt sheet). V1C: `new_window`, `now_playing`, `agent_resume`. V2: voice reads meetings behind `meetings.voiceAccess` (default off, read at each call; the debug transcript never writes meeting tool arguments or output). Two voice schema tests had pinned the empty areas and were fixed on `main`. Details: [`voice-app-tools-built.md`](../../references/voice-app-tools-built.md). Test counts for this range are not in the handoff. Open: hand check 8 of the Meetings capture note (voice key during a recording) decides if the guard can go; no live voice hand test is recorded.
+
 **2026-11-29, a seam for app tools that are not board tools (merge 8a272e60, from 98f67b94).**
 Three empty areas (Meetings control, Up next answers, small app tools), a checker for area
 tools, a route before `unknown_tool`, and a Confirm request with no board. No new tool; the

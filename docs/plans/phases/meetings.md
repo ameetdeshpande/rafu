@@ -320,6 +320,8 @@ Left as hand checks for the user (no agent can do them):
    worker).
 6. The live diagnostics events have no meeting id.
 
+**2026-11-29: voice and Meetings.** Built on `main`: voice controls recording (open, status, start with a Confirm card each time, stop, pause, resume) and, with the new switch `meetings.voiceAccess` ("Allow Voice to read your meetings", default off, read at each call), finds, reads, shows, asks about, copies and names the speakers of a meeting (the amendment in the decision about Meetings scope and agent access, ADR 0047). The voice session closes before a recording starts, and the voice key opens no session while a meeting records. The debug voice transcript never holds meeting tool arguments or output. Details: [`voice-app-tools-built.md`](../../references/voice-app-tools-built.md). Also fixed: the live-helper test "Two tracks that start at once share one live helper" had a test race (it did not await the request line); the product code was correct ([`time-sensitive-tests.md`](../../references/time-sensitive-tests.md)). Test counts are not in the handoff. Open: Meetings capture hand check 8 (the voice key during a recording) decides whether the voice key guard can be removed.
+
 ## Open questions
 
 The questions of 2026-11-22 are closed: the user or the advisor answered them (see the decisions above and the three

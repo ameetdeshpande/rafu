@@ -93,6 +93,11 @@ Mac17,13): 3 parallel runs with 30 `yes` processes plus ambient load of about 70
 95, each 495 tests and 3850 tests, all green. Main gate after the later merges:
 495 tests in 36 suites and 3870 tests in 314 suites, parallel and `--no-parallel`.
 
+## Later cases (2026-11-29)
+
+- **Meetings live-helper test: a test race, product code correct.** The test "Two tracks that start at once share one live helper" (`MeetingWorkerLiveAndEngineTests`, concurrent start) did not wait for the helper's request line before it checked. The test now awaits the request line. The product code did not change.
+- **Launcher IPC listener tests (time-sensitive, not changed).** Tests that use the launcher IPC listener fail **only under heavy parallel load** and pass alone and serially. They recurred across rounds with no code change between them, so they are time-sensitive tests and not code bugs. Nothing was changed. Test files: `Tests/RafuAppTests/LauncherRequestRouterTests.swift` and `Tests/RafuAppTests/Canvas/CanvasBridgeIPCTests.swift` (the handoff did not give the exact test names). The rule stays: re-run the single test alone, then serial; do not edit the test to make a gate green. This is scheduler starvation, so it is not recorded as a failing run or as a passing run.
+
 ## Why it matters
 
 CI runs serial, but a parallel run under load is the only mode that exposes a

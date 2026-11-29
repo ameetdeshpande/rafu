@@ -309,7 +309,7 @@ The user approved the floating voice companion (the orb's exact look stays open)
 ## Amendment (2026-11-29): app actions that are not board tools
 
 On the user's direction (the seven voice decisions of 2026-11-29; the user accepted every recommendation). Accepted;
-**not built**. Only the empty seam exists on `main` (three areas with no tool; see
+**built (2026-11-29, on `main`)**: Meetings control, Up next answers, small app actions and the meeting reads of items 3 to 7 have tools; see [`voice-app-tools-built.md`](../references/voice-app-tools-built.md). The text below is the decision as accepted. It was first only an empty seam (three areas with no tool; see
 [`voice-app-tool-seam.md`](../references/voice-app-tool-seam.md)). Decision 4 said "every action is an existing board
 tool". That sentence now has an exception.
 

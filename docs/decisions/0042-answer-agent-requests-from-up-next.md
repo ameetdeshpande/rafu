@@ -452,7 +452,7 @@ file-edit and tool-server dialogs at 80 and 120 columns), T-D3 (the neutral hook
 
 ## Amendment: answers by voice (2026-11-29)
 
-On the user's direction (voice decision 6 of 2026-11-29: yes, Up next answers by voice now). Accepted; **not built**.
+On the user's direction (voice decision 6 of 2026-11-29: yes, Up next answers by voice now). Accepted; **built on `main` (2026-11-29)** for Claude Code and Codex (the Antigravity key-press amendment above stays not built). Built form: the Confirm card shows the whole request or voice refuses, the request is read again before `choose`, and the card has Cancel as the default button; see [`voice-app-tools-built.md`](../references/voice-app-tools-built.md).
 This amends the decision about voice through the live voice service
 ([`0035-voice-through-gpt-live.md`](0035-voice-through-gpt-live.md), amendment of the same date) and uses the answer
 path of this record with no change.
