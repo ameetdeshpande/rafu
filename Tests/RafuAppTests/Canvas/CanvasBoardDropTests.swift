@@ -150,6 +150,36 @@ struct CanvasBoardDragPayloadTests {
                 try EditorDragPayload.file(path: "relative.swift").encodedData()) == nil)
     }
 
+    @Test("An agent-start payload holds the kind and the profile id only")
+    func agentStartPayload() throws {
+        let profileID = UUID()
+        let payload = CanvasBoardDragPayload.agentStart(kind: .codex, profile: profileID)
+        let data = try payload.encodedData()
+        #expect(CanvasBoardDragPayload.decode(data) == payload)
+        #expect(payload.agentStart?.kind == .codex)
+        #expect(payload.agentStart?.profile == profileID)
+        #expect(payload.sessionKey == nil)
+        #expect(payload.terminalGroupID == nil)
+        let text = String(decoding: data, as: UTF8.self)
+        #expect(text.contains("codex"))
+        #expect(text.contains(profileID.uuidString))
+        #expect(data.count < 200)
+        // The Default account has no id.
+        let defaultData = try CanvasBoardDragPayload.agentStart(kind: .claude, profile: nil)
+            .encodedData()
+        #expect(
+            CanvasBoardDragPayload.decode(defaultData)
+                == .agentStart(kind: .claude, profile: nil))
+    }
+
+    @Test("An agent-start payload with an unknown kind or a bad id is refused")
+    func agentStartPayloadRefusals() {
+        let unknownKind = Data(#"{"agentStart":{"kind":"gemini"}}"#.utf8)
+        #expect(CanvasBoardDragPayload.decode(unknownKind) == nil)
+        let badID = Data(#"{"agentStart":{"kind":"claude","profile":"not-a-uuid"}}"#.utf8)
+        #expect(CanvasBoardDragPayload.decode(badID) == nil)
+    }
+
     @Test("A terminal-group payload round-trips and names no Agent History session")
     func terminalGroupPayloadRoundTrip() async throws {
         let groupID = TerminalGroupID()

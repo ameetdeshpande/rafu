@@ -73,14 +73,17 @@ struct CanvasAgentProfileChoiceItems: View {
 /// name. Never a vendor mark: a menu draws an image in one colour.
 struct CanvasAgentProfileMenuLabel: View {
     let profile: AgentProfile
+    /// A word after the name, for example "Signed out".
+    var detail: String?
 
     var body: some View {
         let icon = profile.icon ?? AgentProfileIcon.fallback
+        let name = detail.map { "\(profile.name) (\($0))" } ?? profile.name
         switch icon.kind {
         case .symbol:
-            Label(profile.name, systemImage: AgentProfileSymbolAvailability.resolved(icon.value))
+            Label(name, systemImage: AgentProfileSymbolAvailability.resolved(icon.value))
         case .emoji:
-            Text("\(icon.value) \(profile.name)")
+            Text("\(icon.value) \(name)")
         }
     }
 }

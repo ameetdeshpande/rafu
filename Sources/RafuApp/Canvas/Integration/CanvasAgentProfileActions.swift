@@ -63,20 +63,81 @@ extension CanvasAgentProfiles {
         return lines
     }
 
-    /// The one entry point for a user action (for example a later Agents
-    /// pane) that adds a terminal node to `board` and starts `kind` with
-    /// `profile` (`nil`: the default account). The node gets that choice as
-    /// its own, so a board default never changes it. Returns the new node.
+    static let fullBoardNotice = "This Ensemble is full. Remove a card, then try again."
+
+    /// The one entry point for a user action (the Agents pane, the Add
+    /// palette, the menu bar, the command palette) that adds a terminal node
+    /// to `board` and starts `kind` with `profile` (`nil`: the default
+    /// account). The node gets that choice as its own, so a board default
+    /// never changes it. With `center` (board units) the node appears there;
+    /// otherwise at the middle of the visible board. A full board shows a
+    /// notice and starts nothing. `dropAt` (board units) is a drop instead:
+    /// the node lands on the nearest free spot around it, with the set-down
+    /// ring. Returns the new node.
     @discardableResult
     func addAgentNode(
         kind: AgentProfileKind, profile: AgentProfile?, board: CanvasBoardState,
-        session: WorkspaceSession
+        session: WorkspaceSession, center: CGPoint? = nil, dropAt: CGPoint? = nil
     ) -> CanvasCardID? {
-        guard let card = session.addCanvasStoppedTerminal(board.id) else { return nil }
+        board.creationCenter = center
+        guard let card = session.addCanvasStoppedTerminal(board.id, center: dropAt) else {
+            board.creationCenter = nil
+            board.showNotice(Self.fullBoardNotice)
+            return nil
+        }
         assignments.setNodeChoice(
             profile.map { .profile($0.id) } ?? .default, board: board.id, card: card, kind: kind)
         _ = board.queueTerminalLine(kind.rawValue, for: card)
         session.startCanvasTerminalCard(card, on: board.id)
         return card
+    }
+
+    /// Starts one catalogue entry; a disabled entry starts nothing.
+    @discardableResult
+    func addAgentNode(
+        _ entry: CanvasAgentStartCatalog.Entry, board: CanvasBoardState,
+        session: WorkspaceSession, center: CGPoint? = nil
+    ) -> CanvasCardID? {
+        guard entry.isEnabled else { return nil }
+        return addAgentNode(
+            kind: entry.kind, profile: entry.profile, board: board, session: session,
+            center: center)
+    }
+
+    static let removedProfileNotice =
+        "That profile is not in the list any more. Nothing started."
+
+    /// A dropped Agents-pane row: the profile id must name a profile of
+    /// `kind` in the list now. An unknown id shows a notice and starts
+    /// nothing; it never falls back to the Default account.
+    @discardableResult
+    func dropAgentStart(
+        kind: AgentProfileKind, profileID: UUID?, board: CanvasBoardState,
+        session: WorkspaceSession, at boardPoint: CGPoint
+    ) -> CanvasCardID? {
+        var profile: AgentProfile?
+        if let profileID {
+            guard let found = self.profile(id: profileID), found.kind == kind else {
+                board.showNotice(Self.removedProfileNotice)
+                return nil
+            }
+            profile = found
+        }
+        return addAgentNode(
+            kind: kind, profile: profile, board: board, session: session, dropAt: boardPoint)
+    }
+}
+
+extension WorkspaceSession {
+    /// An Agents-pane row dropped on a board at `point` (board view space).
+    func dropAgentStartOnCanvas(
+        kind: AgentProfileKind, profile: UUID?, boardID: CanvasID, at point: CGPoint
+    ) -> Bool {
+        guard let board = canvas.boards[boardID] else { return false }
+        board.clearDropPreview()
+        CanvasAgentProfiles.current.dropAgentStart(
+            kind: kind, profileID: profile, board: board, session: self,
+            at: CanvasBoardDropGeometry.boardPoint(point, viewport: board.viewport))
+        return true
     }
 }
