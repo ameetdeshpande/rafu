@@ -34,6 +34,7 @@ func agentCLIIconsResolveExhaustively() throws {
         .kimi: "agent-kimi",
         .geminiCLI: "agent-gemini",
         .cursor: "agent-cursor",
+        .antigravity: "agent-antigravity",
     ]
 
     #expect(expected.count == ConductorCLIID.allCases.count)

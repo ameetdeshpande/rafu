@@ -4,7 +4,7 @@ import SwiftTerm
 /// The Conductor contract surface (ADR 0018, conductor/C0-shim.md): every
 /// later phase (C1–C7) compiles against the names in this file verbatim —
 /// treat them as a binding, additive-only surface. `ConductorAdapterRegistry`
-/// lists the seven roster adapters; `ConductorCLIAdapter` is the one seam a
+/// lists the eight roster adapters; `ConductorCLIAdapter` is the one seam a
 /// vendor CLI is reached through, and no view or engine ever switches on
 /// `ConductorCLIID` directly.
 ///
@@ -35,6 +35,7 @@ nonisolated enum ConductorCLIID: String, CaseIterable, Codable, Sendable {
     case kimi
     case geminiCLI
     case cursor
+    case antigravity
 
     /// Human-readable label for Settings rows and role pickers. Pure — no
     /// localization table, no I/O.
@@ -47,6 +48,7 @@ nonisolated enum ConductorCLIID: String, CaseIterable, Codable, Sendable {
         case .kimi: "Kimi CLI"
         case .geminiCLI: "Gemini CLI"
         case .cursor: "Cursor CLI"
+        case .antigravity: "Antigravity"
         }
     }
 }

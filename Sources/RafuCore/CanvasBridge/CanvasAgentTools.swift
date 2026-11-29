@@ -1089,6 +1089,7 @@ public nonisolated enum CanvasAgentLaunch {
     public static let executables: [String: String] = [
         "claude": "claude", "codex": "codex", "opencode": "opencode", "gemini": "gemini",
         "cursor": "cursor-agent", "cursor-agent": "cursor-agent", "kimi": "kimi", "cline": "cline",
+        "agy": "agy", "antigravity": "agy",
     ]
 
     public static func executable(for agent: String) -> String? { executables[agent] }
@@ -1102,9 +1103,24 @@ public nonisolated enum CanvasAgentLaunch {
     }
 
     /// Claude Code and Codex accept an initial task as one positional argument
-    /// and stay interactive.
+    /// and stay interactive. Antigravity (`agy`) accepts it only as `-i <task>`
+    /// (agy 1.5.20 refuses a positional prompt) and also stays interactive.
     public static func acceptsPrompt(_ agent: String) -> Bool {
-        agent == "claude" || agent == "codex"
+        agent == "claude" || agent == "codex" || executable(for: agent) == antigravityExecutable
+    }
+
+    /// The Antigravity CLI executable. Its first task goes after `-i`.
+    public static let antigravityExecutable = "agy"
+
+    /// True when the line Rafu types for this `terminal_create` or
+    /// `terminal_send` call starts `agy`: the agent name `agy` or
+    /// `antigravity`, or a command whose program is `agy`. Typing such a line
+    /// is the launch record for the `agy` folder-trust watch.
+    public static func startsAntigravity(agent: String?, command: [String]?) -> Bool {
+        if let agent, executable(for: agent) == antigravityExecutable { return true }
+        guard let first = command?.first else { return false }
+        let program = first.split(separator: "/").last.map(String.init) ?? first
+        return program == antigravityExecutable
     }
 
     /// The argument vector that starts the agent with an optional first task.
@@ -1142,7 +1158,9 @@ public nonisolated enum CanvasAgentLaunch {
         .trimmingCharacters(in: .whitespaces)
         // A task that starts with "-" would be read as an option.
         guard !line.hasPrefix("-") else { return nil }
-        return line.isEmpty ? head : head + [line]
+        guard !line.isEmpty else { return head }
+        if executable == antigravityExecutable { return head + ["-i", line] }
+        return head + [line]
     }
 }
 
@@ -1463,7 +1481,7 @@ public nonisolated enum CanvasAgentToolCatalog {
             )
         case .terminalCreate:
             return (
-                "Add a terminal node. With agent (claude, codex, opencode, gemini, cursor, kimi, cline) or command (an argument array, never a shell string) Rafu starts the shell in the visible node and types that command. prompt gives claude or codex its first task. A prompt or command is typed as one line (see the limits on those arguments), so a long brief goes in a file or a note and the prompt names it. link true also adds a message link from your node to the new one: use it for every claude or codex peer, even one meant for the user (pause the link for quiet, do not skip it). Starting can move the user's view to the node. The reply has state: running means the shell is up and Rafu is typing the line; stopped means the node exists and the line is queued, not typed. Read state, then ensemble_describe and list_connections, before you tell the user an agent runs. The agent needs a few seconds to connect: wait until list_connections shows it connected, then send_message. Starting asks the user unless Agent control is Allow.",
+                "Add a terminal node. With agent (claude, codex, opencode, gemini, cursor, kimi, cline, agy) or command (an argument array, never a shell string) Rafu starts the shell in the visible node and types that command. prompt gives claude, codex or agy its first task. A prompt or command is typed as one line (see the limits on those arguments), so a long brief goes in a file or a note and the prompt names it. link true also adds a message link from your node to the new one: use it for every claude or codex peer, even one meant for the user (pause the link for quiet, do not skip it). Starting can move the user's view to the node. The reply has state: running means the shell is up and Rafu is typing the line; stopped means the node exists and the line is queued, not typed. Read state, then ensemble_describe and list_connections, before you tell the user an agent runs. The agent needs a few seconds to connect: wait until list_connections shows it connected, then send_message. Starting asks the user unless Agent control is Allow.",
                 schema(
                     [
                         "title": title,

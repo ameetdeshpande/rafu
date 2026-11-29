@@ -27,7 +27,7 @@ struct CanvasAgentFullAccessTests {
             CanvasAgentLaunch.argv(
                 agent: "codex", prompt: nil, model: nil, effort: nil, fullAccess: true)
                 == ["codex", bypass])
-        for agent in ["claude", "opencode", "gemini"] {
+        for agent in ["claude", "opencode", "gemini", "agy"] {
             #expect(
                 CanvasAgentLaunch.argv(
                     agent: agent, prompt: nil, model: nil, effort: nil, fullAccess: true) == nil)

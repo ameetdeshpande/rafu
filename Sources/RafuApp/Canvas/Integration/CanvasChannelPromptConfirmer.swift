@@ -13,8 +13,63 @@ nonisolated enum CanvasChannelPromptPreference {
     }
 }
 
+/// Settings ▸ Ensemble: "Trust the folder automatically when Rafu starts
+/// Antigravity". Default on (user decision, 2026-11-29). Effective for an
+/// Agent Terminal tab, and on a board only while its Agent control is Allow.
+nonisolated enum AntigravityFolderTrustPreference {
+    static let key = "agents.antigravity.trustFolder"
+
+    static func isOn(_ defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: key) as? Bool ?? true
+    }
+}
+
+/// One dialog the confirmer can answer: its gate, matcher, notices and log name.
+struct CanvasPromptKind {
+    /// Names the dialog in log lines. States only, never terminal content.
+    let logName: String
+    let taskName: String
+    /// The gate. `mode` is `nil` when the terminal is not on a board.
+    let eligible:
+        @MainActor (_ mode: CanvasAgentControlMode?, _ settingOn: Bool, _ launched: Bool)
+            -> Bool
+    let matches: @Sendable ([String]) -> Bool
+    let keepsWaiting: @Sendable ([String]) -> Bool
+    let confirmedNotice: String
+    let unconfirmedNotice: String
+
+    /// Claude Code's "Loading development channels" dialog for server:rafu. A
+    /// terminal with no board reads as Off.
+    static let claudeChannel = CanvasPromptKind(
+        logName: "Channel prompt",
+        taskName: "Watch for Claude's development-channel prompt",
+        eligible: { mode, settingOn, launched in
+            CanvasChannelPrompt.mayConfirm(
+                mode: mode ?? .off, settingOn: settingOn, launchedByRafu: launched)
+        },
+        matches: CanvasChannelPrompt.matches,
+        keepsWaiting: CanvasChannelPrompt.isFolderTrust,
+        confirmedNotice: CanvasChannelPrompt.confirmedNotice,
+        unconfirmedNotice: CanvasChannelPrompt.unconfirmedNotice)
+
+    /// The `agy` folder-trust dialog. A terminal with no board (an Agent
+    /// Terminal tab) may be answered; on a board only in Allow.
+    static let antigravityTrust = CanvasPromptKind(
+        logName: "Antigravity trust prompt",
+        taskName: "Watch for Antigravity's folder-trust prompt",
+        eligible: { mode, settingOn, launched in
+            AntigravityTrustPrompt.mayConfirm(
+                settingOn: settingOn, launchedByRafu: launched, boardMode: mode)
+        },
+        matches: AntigravityTrustPrompt.matches,
+        keepsWaiting: { _ in false },
+        confirmedNotice: AntigravityTrustPrompt.confirmedNotice,
+        unconfirmedNotice: AntigravityTrustPrompt.unconfirmedNotice)
+}
+
 /// Answers Claude Code's "Loading development channels" dialog for Rafu's own
-/// channel, once per launch (ADR 0026).
+/// channel, once per launch (ADR 0026), and, with the same bounds, the `agy`
+/// folder-trust dialog for an `agy` that Rafu started (`CanvasPromptKind`).
 ///
 /// The launch record is the trigger: `CanvasLiveBridge` calls `recordLaunch`
 /// only when Rafu's own `claude` launcher announces a start with the Rafu
@@ -32,12 +87,15 @@ final class CanvasChannelPromptConfirmer {
 
     /// Everything the watch needs from one terminal and its board.
     struct Hooks {
-        var mode: @MainActor () -> CanvasAgentControlMode
+        /// The board's Agent control, or `nil` when the terminal is not on a board.
+        var mode: @MainActor () -> CanvasAgentControlMode?
         var settingOn: @MainActor () -> Bool
         /// The visible rows, or `nil` when the terminal has no view mounted.
         var read: @MainActor () -> [String]?
         var sendReturn: @MainActor () -> Bool
         var notice: @MainActor (_ message: String, _ tone: CanvasBoardNotice.Tone) -> Void
+        /// Which dialog this launch watches for.
+        var kind: CanvasPromptKind = .claudeChannel
     }
 
     /// How one terminal is read and answered.
@@ -78,10 +136,11 @@ final class CanvasChannelPromptConfirmer {
         launched.insert(controllerID)
         let mode = hooks.mode()
         let settingOn = hooks.settingOn()
+        let kind = hooks.kind
         Self.logger.notice(
-            "Channel prompt watch started: agent control \(mode.rawValue, privacy: .public), setting \(settingOn ? "on" : "off", privacy: .public)"
+            "\(kind.logName, privacy: .public) watch started: agent control \(mode?.rawValue ?? "no board", privacy: .public), setting \(settingOn ? "on" : "off", privacy: .public)"
         )
-        tasks[controllerID] = Task(name: "Watch for Claude's development-channel prompt") {
+        tasks[controllerID] = Task(name: kind.taskName) {
             [weak self] in
             await self?.watch(controllerID: controllerID, hooks: hooks)
         }
@@ -113,13 +172,14 @@ final class CanvasChannelPromptConfirmer {
         defer {
             if !Task.isCancelled { end(controllerID) }
         }
-        var watch = CanvasChannelPromptWatch(startedAt: now())
+        let kind = hooks.kind
+        var watch = CanvasChannelPromptWatch(
+            startedAt: now(), matches: kind.matches, keepsWaiting: kind.keepsWaiting)
         var sawView = false
         var returnRefused = false
         while !Task.isCancelled {
-            let eligible = CanvasChannelPrompt.mayConfirm(
-                mode: hooks.mode(), settingOn: hooks.settingOn(),
-                launchedByRafu: launched.contains(controllerID))
+            let eligible = kind.eligible(
+                hooks.mode(), hooks.settingOn(), launched.contains(controllerID))
             // The rows are read only while the gates hold, or to see the result
             // of the one Return already sent.
             let lines = eligible || watch.hasSentReturn ? hooks.read() : nil
@@ -133,15 +193,15 @@ final class CanvasChannelPromptConfirmer {
             case .wait, .sendReturn:
                 break
             case .confirmed:
-                hooks.notice(CanvasChannelPrompt.confirmedNotice, .info)
+                hooks.notice(kind.confirmedNotice, .info)
             case .couldNotConfirm:
-                hooks.notice(CanvasChannelPrompt.unconfirmedNotice, .warn)
+                hooks.notice(kind.unconfirmedNotice, .warn)
             case .stop:
                 break
             }
             if watch.isFinished {
                 Self.logEnd(
-                    action, eligible: eligible, sentReturn: watch.hasSentReturn,
+                    action, kind: kind, eligible: eligible, sentReturn: watch.hasSentReturn,
                     returnRefused: returnRefused, sawView: sawView)
                 return
             }
@@ -150,12 +210,13 @@ final class CanvasChannelPromptConfirmer {
                 ? CanvasChannelPromptWatch.sampleInterval : CanvasChannelPromptWatch.idleInterval
             await sleep(.milliseconds(Int(interval * 1000)))
         }
-        Self.logger.notice("Channel prompt watch ended: cancelled")
+        Self.logger.notice("\(kind.logName, privacy: .public) watch ended: cancelled")
     }
 
     /// Why the watch ended. States only, never terminal content.
     private static func logEnd(
-        _ action: CanvasChannelPromptWatch.Action, eligible: Bool, sentReturn: Bool,
+        _ action: CanvasChannelPromptWatch.Action, kind: CanvasPromptKind, eligible: Bool,
+        sentReturn: Bool,
         returnRefused: Bool, sawView: Bool
     ) {
         let reason: String
@@ -174,6 +235,7 @@ final class CanvasChannelPromptConfirmer {
                 reason = "window elapsed, dialog never matched"
             }
         }
-        logger.notice("Channel prompt watch ended: \(reason, privacy: .public)")
+        logger.notice(
+            "\(kind.logName, privacy: .public) watch ended: \(reason, privacy: .public)")
     }
 }

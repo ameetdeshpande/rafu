@@ -787,7 +787,10 @@ enum CanvasAgentActions {
                 "Added a stopped terminal \"\(card.title)\".", state: "stopped", card: card,
                 call: call, caller: caller)
         }
-        let report = try await start(card, line: line, caller: caller)
+        let report = try await start(
+            card, line: line, caller: caller,
+            startsAntigravity: CanvasAgentLaunch.startsAntigravity(
+                agent: call.agent, command: call.command))
         // A fresh node holds no lines, so its first line is always queued. If that
         // ever changed, the node exists: report it instead of an error that
         // would promise "no node behind".
@@ -921,9 +924,10 @@ enum CanvasAgentActions {
     /// line, if any, on the board. The wait for the shell stays short so the
     /// agent's bridge call never outlasts its IPC timeout; typing continues
     /// after the reply (`CanvasTerminalStarter`).
-    static func start(_ card: CanvasCard, line: String?, caller: CanvasAgentCaller)
-        async throws -> CanvasTerminalStartReport
-    {
+    static func start(
+        _ card: CanvasCard, line: String?, caller: CanvasAgentCaller,
+        startsAntigravity: Bool = false
+    ) async throws -> CanvasTerminalStartReport {
         guard case .terminal(let groupID) = card.content else {
             throw CanvasAgentToolError.invalidArgument("node_id")
         }
@@ -932,7 +936,7 @@ enum CanvasAgentActions {
         let title = card.title
         return try await CanvasTerminalStarter.start(
             card: card, groupID: groupID, line: line, board: caller.board,
-            session: caller.session
+            session: caller.session, lineStartsAntigravity: startsAntigravity
         ) {
             CanvasAgentCenter.shared.record(
                 boardID, agent: agent, action: "Type into a terminal",
@@ -1060,7 +1064,10 @@ enum CanvasAgentActions {
             line = CanvasAgentText.singleLine(
                 text, maxBytes: CanvasAgentToolCall.maximumPromptBytes)
         }
-        let report = try await start(card, line: line, caller: caller)
+        let report = try await start(
+            card, line: line, caller: caller,
+            startsAntigravity: CanvasAgentLaunch.startsAntigravity(
+                agent: nil, command: call.command))
         guard !report.queueFull else { return .init(error: queueFullMessage(card.title)) }
         return ok(
             startMessage(
@@ -1387,6 +1394,7 @@ enum CanvasAgentKinds {
         case "cursor", "cursor-agent": "Cursor CLI"
         case "kimi": "Kimi CLI"
         case "cline": "Cline"
+        case "agy", "antigravity": "Antigravity"
         default: "Terminal"
         }
     }

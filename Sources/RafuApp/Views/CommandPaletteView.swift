@@ -1023,7 +1023,7 @@ struct CommandPaletteView: View {
                     id: "terminal.new-agent",
                     title: "New Agent Terminal…",
                     symbolName: AgentSymbols.agentTerminal,
-                    keywords: ["agent", "terminal", "claude", "codex"],
+                    keywords: ["agent", "terminal", "claude", "codex", "antigravity", "agy"],
                     shortcut: "⌘⇧A"
                 ) {
                     dismiss()

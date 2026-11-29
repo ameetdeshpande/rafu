@@ -18,7 +18,7 @@ extension AgentHookProvider {
         case .claudeCode: self = .claude
         case .codex: self = .codex
         case .cursor: self = .cursor
-        case .openCode, .cline, .kimi, .geminiCLI: return nil
+        case .openCode, .cline, .kimi, .geminiCLI, .antigravity: return nil
         }
     }
 }

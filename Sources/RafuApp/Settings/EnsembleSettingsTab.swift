@@ -10,6 +10,7 @@ struct EnsembleSettingsSection: View {
     @State private var installTask: Task<Void, Never>?
     @AppStorage(CanvasChannelPromptPreference.key) private var confirmsChannelPrompt = true
     @AppStorage(CanvasFullAccessPreference.key) private var allowsFullAccessAgents = false
+    @AppStorage(AntigravityFolderTrustPreference.key) private var trustsAntigravityFolder = true
 
     var body: some View {
         Section {
@@ -22,6 +23,15 @@ struct EnsembleSettingsSection: View {
             Text("Claude Code Prompt")
         } footer: {
             Text(EnsembleChannelPromptCopy.footer)
+        }
+
+        Section {
+            Toggle(EnsembleAntigravityTrustCopy.toggle, isOn: $trustsAntigravityFolder)
+                .help(EnsembleAntigravityTrustCopy.help)
+        } header: {
+            Text("Antigravity Prompt")
+        } footer: {
+            Text(EnsembleAntigravityTrustCopy.footer)
         }
 
         Section {
@@ -190,7 +200,19 @@ nonisolated enum EnsembleChannelPromptCopy {
         "Presses Return once on Claude Code's \"Loading development channels\" dialog for server:rafu."
 
     static let footer =
-        "When Rafu starts Claude Code in an Ensemble terminal, Claude asks you to confirm Rafu's own channel, server:rafu. With this on and the Ensemble's Agent control set to Allow, Rafu presses Return once to choose \"I am using this for local development\" and shows a notice. Rafu never answers any other prompt, such as folder trust, new MCP servers, or tool permissions. In Ask or Off, you answer the dialog yourself."
+        "When Rafu starts Claude Code in an Ensemble terminal, Claude asks you to confirm Rafu's own channel, server:rafu. With this on and the Ensemble's Agent control set to Allow, Rafu presses Return once to choose \"I am using this for local development\" and shows a notice. Rafu never answers any other Claude Code prompt, such as folder trust, new MCP servers, or tool permissions. In Ask or Off, you answer the dialog yourself."
+}
+
+/// Plain-words copy for the Antigravity folder-trust setting. It says what
+/// Rafu presses, for which terminals, and what a trusted folder allows.
+nonisolated enum EnsembleAntigravityTrustCopy {
+    static let toggle = "Trust the folder automatically when Rafu starts Antigravity"
+
+    static let help =
+        "Presses Return once on Antigravity's \"Do you trust the contents of this project?\" dialog to choose \"Yes, I trust this folder\"."
+
+    static let footer =
+        "On by default. When Rafu starts Antigravity (agy), it asks whether you trust the folder. With this on, Rafu presses Return once to choose \"Yes, I trust this folder\" and, in an Ensemble, shows a notice. This applies to an Agent Terminal tab, and to an Ensemble terminal only while the Ensemble's Agent control is Allow. A trusted folder lets Antigravity load hooks, MCP servers and plugins from that folder. Rafu never answers for an agy that you type yourself, and never answers any other Antigravity prompt, such as tool permissions."
 }
 
 /// Plain-words copy for the full-access switch (decision record "Full access

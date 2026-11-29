@@ -149,6 +149,7 @@ private struct UsageProviderBrandIcon: View {
         case .kimi: .kimi
         case .geminiCLI: .geminiCLI
         case .cursor: .cursor
+        case .antigravity: .antigravity
         default: nil
         }
     }

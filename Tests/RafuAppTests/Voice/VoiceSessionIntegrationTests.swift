@@ -1015,6 +1015,11 @@ struct VoiceArgumentsAndTranscriptTests {
                 as? String
         }
         #expect(agents == ["claude", "codex", "cursor-agent", "claude", "my-tool"])
+        let antigravity = ["Antigravity", "antigravity cli", "agy", "Google Antigravity"].map {
+            VoiceToolExecutor.cleanedArguments(["agent": $0], workspaceRoot: nil)["agent"]
+                as? String
+        }
+        #expect(antigravity == ["agy", "agy", "agy", "agy"])
         let unrooted = VoiceToolExecutor.cleanedArguments(["cwd": "/tmp"], workspaceRoot: nil)
         #expect(unrooted["cwd"] as? String == "/tmp")
     }

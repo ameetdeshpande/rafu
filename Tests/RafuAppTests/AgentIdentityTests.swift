@@ -17,6 +17,10 @@ struct AgentIdentityTests {
             ("cursor", .cursor),
             ("kimi", .kimi),
             ("cline", .cline),
+            ("agy", .antigravity),
+            ("agy -i \"fix it\"", .antigravity),
+            ("antigravity", .antigravity),
+            ("/Users/x/.local/bin/agy", .antigravity),
         ])
     func commandFirstWord(command: String, expected: ConductorCLIID) {
         #expect(ConductorCLIID.detect(command: command, title: nil) == expected)
@@ -73,6 +77,9 @@ struct AgentIdentityTests {
             ("Kimi CLI", .kimi),
             ("cline", .cline),
             ("claude — ~/work/rafu", .claudeCode),
+            ("agy", .antigravity),
+            ("Antigravity", .antigravity),
+            ("Antigravity CLI", .antigravity),
         ])
     func titles(title: String, expected: ConductorCLIID) {
         #expect(ConductorCLIID.detect(command: nil, title: title) == expected)
@@ -89,6 +96,16 @@ struct AgentIdentityTests {
     func commandWinsOverTitle() {
         #expect(ConductorCLIID.detect(command: "codex", title: "claude") == .codex)
         #expect(ConductorCLIID.detect(command: "zsh", title: "claude") == .claudeCode)
+    }
+
+    @Test("Antigravity's names are bare names, and its arguments are not")
+    func antigravityBareNames() {
+        for name in ["Antigravity", "agy", "antigravity cli", "antigravity-cli"] {
+            #expect(AgentIdentityMatcher.isBareName(name, of: .antigravity))
+        }
+        #expect(!AgentIdentityMatcher.isBareName("agy -i hello", of: .antigravity))
+        #expect(!AgentIdentityMatcher.isBareName("agy", of: .geminiCLI))
+        #expect(ConductorCLIID.detect(command: "echo agy", title: nil) == nil)
     }
 
     @Test("Every agent CLI has a menu fallback symbol")

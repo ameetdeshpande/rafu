@@ -1329,6 +1329,11 @@ final class WorkspaceTerminalController: Identifiable {
                 currentDirectory: launch.currentDirectory
             )
             registerProcessResources(for: view)
+            // Rafu started `agy` from its own spec: the launch record for the
+            // folder-trust watch. `CanvasLiveBridge.remove` ends it on exit.
+            if processSpec.agentProvider == .antigravity {
+                CanvasLiveBridge.shared.recordAntigravityLaunch(self)
+            }
         } else {
             let expectedGeneration = generation
             pendingShellStartup = Task { [weak self, weak view] in
