@@ -6,6 +6,7 @@ import SwiftUI
 struct CommandPaletteView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
     @Environment(\.rafuTheme) private var theme
     @AppStorage("themeChoice") private var themeChoice: String = RafuThemeChoice.system.rawValue
     @Bindable var session: WorkspaceSession
@@ -1051,6 +1052,36 @@ struct CommandPaletteView: View {
             )
         }
 
+        // Agent profiles live in Settings ▸ Agents; these open it there.
+        commands.append(contentsOf: [
+            .init(
+                id: "agent-profile.new", title: "New Agent Profile…",
+                symbolName: "person.crop.circle.badge.plus",
+                keywords: ["profile", "account", "claude", "codex", "new", "add"]
+            ) {
+                dismiss()
+                AgentProfilesModel.shared.pendingCreateRequest = true
+                openAgentSettings()
+            },
+            .init(
+                id: "agent-profile.check-all", title: "Check Agent Profiles",
+                symbolName: "checkmark.circle",
+                keywords: ["profile", "account", "claude", "codex", "check", "status", "sign in"]
+            ) {
+                dismiss()
+                AgentProfilesModel.shared.checkAll()
+                openAgentSettings()
+            },
+            .init(
+                id: "agent-profile.manage", title: "Manage Agent Profiles…",
+                symbolName: "person.crop.circle",
+                keywords: ["profile", "account", "claude", "codex", "settings", "manage"]
+            ) {
+                dismiss()
+                openAgentSettings()
+            },
+        ])
+
         if let openDiff = session.gitOpenDiff,
             !session.isGitBusy,
             !session.isGitHunkActionBusy,
@@ -1380,6 +1411,12 @@ struct CommandPaletteView: View {
                 session.resumeAgentSessionInEnsemble(summary)
             },
         ]
+    }
+
+    /// Settings ▸ Agents, where the Agent profiles section lives.
+    private func openAgentSettings() {
+        SettingsPaneRouter.shared.request(.agents)
+        openSettings()
     }
 
     private func launchAgentTerminal(_ option: AgentTerminalOption) {

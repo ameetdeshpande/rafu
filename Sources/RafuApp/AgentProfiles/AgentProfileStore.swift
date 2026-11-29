@@ -47,6 +47,10 @@ final class AgentProfileStore {
     static let key = "agents.profiles"
     static let limit = 16
 
+    /// The one list of the app. Settings and the Ensemble read the same
+    /// instance, so a change in one shows in the other at once.
+    static let shared = AgentProfileStore()
+
     private(set) var profiles: [AgentProfile]
 
     @ObservationIgnored private let defaults: UserDefaults
@@ -84,6 +88,7 @@ final class AgentProfileStore {
         cleansProviderVariables: Bool = true,
         expectedSignIn: AgentProfileSignInKind? = nil,
         createdByRafu: Bool = false,
+        icon: AgentProfileIcon? = nil,
         isDirectory: (String) -> Bool = AgentProfileStore.folderExists
     ) -> Result<AgentProfile, AgentProfileValidation.Problem> {
         guard profiles.count < Self.limit else { return .failure(.limitReached) }
@@ -105,7 +110,7 @@ final class AgentProfileStore {
         let profile = AgentProfile(
             kind: kind, name: validName, configDirectory: validFolder,
             cleansProviderVariables: cleansProviderVariables,
-            expectedSignIn: expectedSignIn, createdByRafu: createdByRafu)
+            expectedSignIn: expectedSignIn, createdByRafu: createdByRafu, icon: icon)
         profiles.append(profile)
         persist()
         return .success(profile)
@@ -126,6 +131,20 @@ final class AgentProfileStore {
         case .failure(let problem):
             return .failure(problem)
         }
+    }
+
+    /// Sets or clears the icon. The caller passes an icon that the app
+    /// catalogue validated.
+    @discardableResult
+    func setIcon(_ id: UUID, to icon: AgentProfileIcon?)
+        -> Result<AgentProfile, AgentProfileValidation.Problem>
+    {
+        guard let index = profiles.firstIndex(where: { $0.id == id }) else {
+            return .failure(.profileNotFound)
+        }
+        profiles[index].icon = icon
+        persist()
+        return .success(profiles[index])
     }
 
     /// Removes the profile from the list only. The folder stays on disk; a
