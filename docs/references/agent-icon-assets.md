@@ -148,6 +148,17 @@ Unifying file-tree vendor icons with this catalog is a possible future
 follow-up. It requires its own visual and regression review and is explicitly
 out of scope for AT-01.
 
+## Rafu's own marks: `RafuGlyph` (2026-11-29)
+
+- Applies to: `Sources/RafuApp/Support/RafuGlyph.swift` and `Resources/RafuGlyphs/`. Last verified: macOS 26 / Swift 6.2, 2026-11-30 (source read; no test counts in the handoff).
+- **Not vendor marks.** Rafu has two marks of its own: "agent head with thread" (`agents-head-thread.svg`, used for Agents, Start Agent and the Agent Terminal sheet) and "darn diamond" (`ensemble-darn-diamond.svg`, used for every Ensemble surface). Our design agent drew both on 2026-11-29. There is no third-party source, so the nominative-use rules above do not apply and there is no checksum table to keep. Both are 24 x 24, `stroke="currentColor"`, stroke width 1.75, round caps and joins, no fill (except one dot in the head mark).
+- **API.** `RafuGlyph` is `.system(String)` (a string literal is an SF Symbol name, so old call sites compile) or `.custom(name)`. `RafuGlyph.allCustom` lists the marks; a test loads each one from the bundle.
+- **Trap: an SVG `NSImage` draws at 1 x 1 pt inside an `NSMenu`.** This covers a SwiftUI `Menu`, a context menu and a `TabView` tab item. Rafu gives these an image from a drawing handler (`NSImage(size:flipped:drawingHandler:)`) with an explicit size (16 pt, `RafuGlyphAssets.menuSide`), set as a template. The vector source is drawn on demand, so it stays sharp at each scale. Use `menuGlyph:` for these places (`Label(_:menuGlyph:)`, `Button(_:menuGlyph:action:)`). A menu keeps only an `Image` icon, which is why `menuGlyph:` builds a plain `Image`.
+- **Everywhere else use `glyph:`** (`Label(_:glyph:)`, `RafuGlyphImage`). In SwiftUI the mark sits over a hidden SF Symbol (`square`) in an overlay, so it takes the same size and baseline as an SF Symbol in a `Label` and follows `.font`, `.imageScale` and Dynamic Type. The mark is hidden from VoiceOver, so the label must carry the name.
+- **Size match.** The marks keep about 2.4 units of margin. SF Symbols fill their bounds, so the mark is drawn from a 19.5-unit window (`visibleUnits`) to match an SF Symbol's visual size.
+- **Fallback.** A missing resource shows the SF Symbol `questionmark.square.dashed`, so a bad bundle is visible and not blank.
+- Verify: `swift test --filter RafuGlyph` (suite "Rafu glyphs" in `Tests/RafuAppTests/AgentSymbolsTests.swift`: both marks load from the bundle, the menu image is a cached template with an explicit size, the placeholder symbol exists). The handoff gives no test count.
+
 ## Related
 
 - [ADR 0021](../decisions/0021-agent-terminals.md)

@@ -18,10 +18,13 @@
 - A status command writes files into the profile folder (a lock file, a backup, a `tmp` folder). So a **missing folder is reported as "folder missing" without a run**: the command would make the folder and hide the fault.
 - Output is read once, parsed, then dropped. It is never logged. Answers are cached in memory (10 minutes by default).
 
-### Profiles in Settings
+### Profiles in the Agents pane (moved from Settings, 2026-11-30)
+
+The profile rows, status chips, lifecycle and the sign-in sheet moved from Settings to the Agents pane (the decision that agents live in the Agents pane, [`0054`](../decisions/0054-agents-and-their-setup-live-in-the-agents-pane.md); see [`agents-pane-and-connect.md`](agents-pane-and-connect.md)). Settings keeps the email switch. The profile rows also carry a play button that starts an Agent Terminal with the profile ([`agent-terminals.md`](agent-terminals.md), "Starting a profile in an Agent Terminal"), and the Add to Ensemble lists start a node with it (`CanvasAgentStartCatalog`). A start from the pane or the palette whose profile folder is missing stops with a message and never uses the default account.
 
 - Lifecycle: create (Rafu makes the folder, or the user picks one), rename, remove (Rafu deletes only a folder it made, `createdByRafu`).
-- Sign-in runs in a terminal sheet that starts the CLI's sign-in command **with no shell**. Its environment is `PATH` plus the one folder variable only. `TerminalHostView` is mounted inside a Settings sheet. A respawn guard stops the sheet from starting the CLI a second time when the view is rebuilt.
+- Sign-in runs in a terminal sheet that starts the CLI's sign-in command **with no shell**. Its environment is `PATH` plus the one folder variable only. `TerminalHostView` is mounted inside the sheet. A respawn guard stops the sheet from starting the CLI a second time when the view is rebuilt.
+- The sheet keeps the last text after the process ends (`keepsExitedContent`) and shows the exit status. SwiftTerm gives the raw wait status (`exit 3` arrives as 768), so the sheet decodes the low seven bits as a signal and the next byte as the exit code. See [`agent-terminals.md`](agent-terminals.md).
 
 ### Profiles on the Ensemble
 
@@ -55,9 +58,9 @@ swift test --filter AgentProfile
 ## Open
 
 - The hand tests H2 (path spelling with and without an end slash), H3 (Codex folder variable and Keychain store), H6 (gateway profile in a node), H9 (exit code of `claude auth login`), H10 (`authMethod` and `apiProvider` values), H11 (do the status commands need the network), H12 (Codex API key sign-in) are not done. Until H10 is done only the kind words "Subscription" and "ChatGPT" show.
-- Usage for each profile is a later package in the record. It is not part of this note.
+- Usage for each profile is built (2026-11-30). Its rules are in [`usage-provider-contract.md`](usage-provider-contract.md) (rule 14) and [`claude-keychain-usage-credential.md`](claude-keychain-usage-credential.md) (the profile Keychain name and credential files). Per-profile Connect needs a subscription (Claude Code) or ChatGPT (Codex) sign-in; Console and gateway profiles get no Connect.
 
 ## Related code, ADRs, and phases
 
-- Decision: [`0053-agent-profiles.md`](../decisions/0053-agent-profiles.md). Phase: [`ensemble-canvas.md`](../plans/phases/ensemble-canvas.md), status 2026-11-29 (agent profiles). There is no separate phase document for profiles.
+- Decisions: [`0053-agent-profiles.md`](../decisions/0053-agent-profiles.md), [`0054`](../decisions/0054-agents-and-their-setup-live-in-the-agents-pane.md) (Agents pane). Phase: [`ensemble-canvas.md`](../plans/phases/ensemble-canvas.md), status 2026-11-29 (agent profiles). There is no separate phase document for profiles.
 - [`agent-terminals.md`](agent-terminals.md), [`canvas-live-sessions.md`](canvas-live-sessions.md).

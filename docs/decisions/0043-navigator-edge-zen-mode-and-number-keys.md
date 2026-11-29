@@ -4,6 +4,10 @@
   key on screen, move the sidebar to the right edge with one command, and add a Zen mode that hides the sidebar).
   GUI checks pending (listed below).
 - **Date:** 2026-11-21
+- **Note 2026-11-30:** the rail has eight modes now. The number keys read Command 1 to Command 8: Files, Search,
+  Source Control, Terminals, Ensembles, Agents (Command 6), History (Command 7) and Meetings (Command 8). Agents needs no
+  open folder. See the decision that agents live in the Agents pane
+  ([`0054`](0054-agents-and-their-setup-live-in-the-agents-pane.md)). The text below keeps the 2026-11-21 numbers.
 - **Amends:** the framed workbench decision with one left Activity Rail, a raised deck and detached tabs
   ([`0030-framed-workbench-left-rail-and-detached-tabs.md`](0030-framed-workbench-left-rail-and-detached-tabs.md)):
   the rail and sidebar may now sit on the trailing edge by user preference. The left edge stays the default.

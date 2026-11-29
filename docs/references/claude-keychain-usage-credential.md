@@ -87,6 +87,17 @@ is a new app to the Keychain and the prompt returns once. Only a stable signing
 identity (a Developer ID certificate, in the distribution phase) removes this.
 Quitting and reopening after an update is still the first thing to try.
 
+## The credential of a Claude Code profile (2026-11-29)
+
+Last verified: Claude Code 2.1.332; macOS 26 / Swift 6.2 (baseline given by the coordinator). The name rule was read from the code of Claude Code 2.1.332 and checked on a real sign-in on 2026-11-29 (hand test H17, `security find-generic-password -s …`, attributes only, no `-w`; no item value was read). Built on `main` (`UsageOAuthConnector.claudeKeychainService(forProfileFolder:)`, `loadProfileCredential`).
+
+- **Where it is.** For a profile account Rafu reads, in this order: `<folder>/.credentials.json` (a usable file wins, nothing else is read); then the memory copy of that account; then, at most once in 15 minutes for that account, exactly one Keychain service: `Claude Code-credentials-` plus the first 8 lower-case hex characters of the SHA-256 of the profile folder's absolute path (NFC, UTF-8). Codex: `<folder>/auth.json` only.
+- **The text is used exactly as the profile stores it.** `~/` is already expanded and end slashes already removed by the profile store, and Rafu adds no slash change and no link resolution. A trailing slash gives a different name. Test vectors (`UsageProfileAccountTests`): `/Users/test/.claude-personal` gives `Claude Code-credentials-b7eb89f8`; the same path with a trailing slash gives `Claude Code-credentials-b7f93940`.
+- **Never a second name; never list or search.** "Not found" (`.unavailable`) gives `credentialsUnavailable` and Settings or the pane says "Connect again…". Rafu does not try the default service or another hash. It never enumerates the Keychain. If Claude Code changes the rule (re-check at each CLI update), the account shows "Connect again…" and nothing else breaks.
+- **Gates are for each account.** The 15-minute read gate, the denial stop, the 429 gate and the memory copy belong to one account; a denial for one profile does not stop another. macOS asks once for each item (and again after an ad-hoc rebuild; see above).
+- **Consent is checked three times around the read:** first, again right before the Keychain read, and once more after it. A Disconnect can happen while the read waits on a macOS prompt; the memory copy is then dropped and the result is `.unavailable`.
+- **Eligibility and what the service answers.** An organisation or single sign-on subscription sign-in is eligible with the user's consent (the user's decision, option A; the status check cannot tell it from a personal one). Console (API billing) and gateway sign-ins get no Connect and their credential is never read or sent. Hand results (2026-11-29, H18): an organisation account's `/usage` shows only a monthly "Usage credits $0 / $150" and the Session block, and no 5-hour or weekly limit; a Console account shows only the Session block. When the answer has no 5-hour or weekly limit the card shows the local numbers and says so; it never shows 0%. Showing the credit amount is parked (the raw answer was not captured).
+
 ## Not changed
 
 - The trust model: Rafu reads the item itself through `SecItemCopyMatching`
@@ -107,6 +118,7 @@ Quitting and reopening after an update is still the first thing to try.
 ## Verification commands
 
 ```sh
+swift test --filter UsageProfileAccount      # profile credential, Keychain name vectors, consent, account limit
 ./script/test.sh --filter ClaudeOAuth
 ./script/test.sh --filter UsageSettingsMessage
 RAFU_APP_NAME="Rafu Lightning" ./script/build_and_run.sh --stage   # non-launching

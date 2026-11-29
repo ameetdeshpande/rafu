@@ -57,7 +57,8 @@ schedule).
 
 ## Amendment 2026-11-29: one Keychain item for each connected Claude Code account
 
-On the user's direction (accepted; **not built**). The base decision says "No other Keychain item is queried". That
+On the user's direction (accepted; **built on `main`**, 2026-11-30; see
+[`claude-keychain-usage-credential.md`](../references/claude-keychain-usage-credential.md)). The base decision says "No other Keychain item is queried". That
 sentence changes for profiles (the decision about agent profiles,
 [`0053-agent-profiles.md`](0053-agent-profiles.md)):
 
@@ -76,7 +77,9 @@ sentence changes for profiles (the decision about agent profiles,
 4. If the item is not found (for example Claude Code changed its name rule), the account shows "Connect again".
    Rafu does not try another name.
 5. A turn-end event refreshes only the account of the node whose turn ended.
-6. Disconnect of one account clears only its memory copy and its consent.
+6. Disconnect of one account clears only its memory copy, its consent, its HTTP client and its 429 gate.
+7. Consent for the account is checked before the Keychain read, again right before it, and once more after it. A
+   Disconnect can happen while the read waits on a macOS prompt; the memory copy is then dropped.
 
 Revisit trigger: a Claude Code release that changes the Keychain service name rule (check at each CLI update; the
 note [`claude-keychain-usage-credential.md`](../references/claude-keychain-usage-credential.md) records the version).

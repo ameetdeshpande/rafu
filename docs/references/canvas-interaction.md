@@ -673,6 +673,27 @@ shows them. The message-activity dot is driven by a `TimelineView` that exists
 Reduce Motion on, the badge pulses instead of animating the dot. State is never
 carried by color alone.
 
+**Link reason `tools_not_connected` (2026-11-30).** A Disconnected link whose
+terminal runs Antigravity while Rafu's tool entry is not connected (or names
+another copy of Rafu) has the reason `tools_not_connected` (`CanvasLinkState`;
+`linkReason` in `list_connections`; message "Antigravity runs here without
+Rafu's tools. Connect them in Agents, then start agy again."). `notConnected`
+turns into `toolsNotConnected` only when the cached tool-entry state says
+not connected or stale; an unknown state keeps `notConnected` (no false reason).
+The other reasons are `agent_not_running`, `session_ended`,
+`conversation_changed` and `connection_lost`. Agents must not retry or restart
+the terminal for it. Last verified: macOS 26 / Swift 6.2, source read; no test
+counts in the handoff (the test is `CanvasBridgePeerLinkReasonTests`). Details:
+[`agents-pane-and-connect.md`](agents-pane-and-connect.md).
+
+**One start list for agent nodes (2026-11-30).** The Add palette's Agents
+section, the menu bar Ensemble ▸ Add to Ensemble ▸ Agent, the command palette
+and the Agents pane use one list, `CanvasAgentStartCatalog` (Default, then each
+profile, for each ready kind). `addAgentNode(center:)` puts the node at an exact
+board point; `dropAt:` is a drop and lands on the nearest free spot with the
+set-down ring. A dragged Agents row carries `agentStart(kind:profile:)` with ids
+only. See [`agents-pane-and-connect.md`](agents-pane-and-connect.md).
+
 ### Notes: Read and Edit modes
 
 - **Read mode** renders Markdown through MarkdownUI one top-level block at a
