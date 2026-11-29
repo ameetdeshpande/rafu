@@ -274,7 +274,8 @@ struct RafuAppCommands: Commands {
                 VoiceSession.shared.pendingConfirm?.isDestructive == true
                     ? nil : KeyboardShortcut(.return, modifiers: [.control, .option, .shift])
             )
-            .disabled(VoiceSession.shared.pendingConfirm == nil)
+            // A request that must be read whole is answered on its card only.
+            .disabled(VoiceSession.shared.pendingConfirm?.allowsQuickApproval != true)
 
             Button("Cancel Voice Request") {
                 VoiceSession.shared.answerConfirm(.cancel)

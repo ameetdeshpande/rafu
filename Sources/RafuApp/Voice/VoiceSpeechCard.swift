@@ -267,19 +267,27 @@ private struct VoiceInlineConfirm: View {
                 }
             }
             Spacer(minLength: 4)
-            Button {
-                session.answerConfirm(.allowOnce)
-            } label: {
-                Image(systemName: "checkmark")
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(
-                        request.isDestructive ? theme.palette.error : theme.palette.success
-                    )
-                    .frame(width: 24, height: 24)
+            if request.allowsQuickApproval {
+                Button {
+                    session.answerConfirm(.allowOnce)
+                } label: {
+                    Image(systemName: "checkmark")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(
+                            request.isDestructive ? theme.palette.error : theme.palette.success
+                        )
+                        .frame(width: 24, height: 24)
+                }
+                .buttonStyle(.plain)
+                .help(request.actionTitle)
+                .accessibilityLabel(request.actionTitle)
+            } else {
+                // The card shows only the first line; the answer is on the
+                // full card in the workspace window.
+                Text("Read the card in Rafu")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(theme.palette.textSecondary)
             }
-            .buttonStyle(.plain)
-            .help(request.actionTitle)
-            .accessibilityLabel(request.actionTitle)
             Button {
                 session.answerConfirm(.cancel)
             } label: {

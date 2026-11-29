@@ -160,6 +160,26 @@ struct VoiceRequestToolTests {
         #expect(Self.noRequestText(outcome))
     }
 
+    @Test("An answer card names its action, needs a full read, and Return does not approve")
+    func answerCardNeedsFullRead() async throws {
+        let allow = RequestHarness()
+        allow.add("Build")
+        _ = await allow.answer("allow")
+        let allowCard = try #require(allow.host.cards.first)
+        #expect(allowCard.actionTitle == "Allow")
+        #expect(allowCard.requiresFullCard)
+        #expect(allowCard.defaultActionID == nil)
+        #expect(!allowCard.allowsQuickApproval)
+        let deny = RequestHarness()
+        deny.add("Build")
+        _ = await deny.answer("deny")
+        let denyCard = try #require(deny.host.cards.first)
+        #expect(denyCard.actionTitle == "Deny")
+        #expect(denyCard.defaultActionID == nil)
+        #expect(!denyCard.allowsQuickApproval)
+        #expect(VoiceConfirmCard.actions(for: denyCard, answer: { _ in }).map(\.title) == ["Deny"])
+    }
+
     @Test("A tool call and a permissions request can be answered after their card")
     func otherAnswerableKinds() async {
         let harness = RequestHarness()

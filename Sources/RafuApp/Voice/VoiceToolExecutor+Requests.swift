@@ -157,7 +157,8 @@ extension VoiceToolExecutor {
             appTool: VoiceRequestTools.answerName,
             title: "\(answer == .allow ? "Allow" : "Deny") this \(agent) request?",
             summary: ["Terminal: \(VoiceRequestCard.displayTitle(entry.title))"] + lines,
-            isDestructive: false, offersSessionGrant: false)
+            isDestructive: false, offersSessionGrant: false,
+            actionTitle: answer == .allow ? "Allow" : "Deny", requiresFullCard: true)
         let confirmation = await host.confirm(card)
         // Only a plain "Allow Once" runs the answer. A session grant is never
         // offered; if one arrives it counts as a cancel.

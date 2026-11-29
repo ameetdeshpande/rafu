@@ -47,6 +47,12 @@ struct VoiceConfirmRequest: Equatable {
     /// An app action only: the stored answer of its package.
     private let appDestructive: Bool
     private let appOffersSessionGrant: Bool
+    /// An app action only: the button text, when it is not "Allow Once".
+    private let appActionTitle: String?
+    /// The user must read the whole card before answering. The inline card
+    /// and the menu then give no one-click approval, and Return does not
+    /// approve: Cancel is the default button.
+    let requiresFullCard: Bool
 
     static let appTitleLimit = 120
     static let appSummaryLines = 8
@@ -65,9 +71,19 @@ struct VoiceConfirmRequest: Equatable {
             ? appOffersSessionGrant && !appDestructive : !isDestructive && !grantsFullAccess
     }
     var actionTitle: String {
+        if let appActionTitle { return appActionTitle }
         if restartsAgent { return "Restart" }
         return isDestructive ? "Remove" : "Allow Once"
     }
+    /// The button that Return runs, or `nil` when Cancel is the default. A
+    /// destructive action and a card that needs a full read have no default
+    /// action.
+    var defaultActionID: String? {
+        isDestructive || requiresFullCard ? nil : actionTitle
+    }
+    /// A one-click approval (the inline ✓, the menu item) is allowed only for
+    /// a card the user does not have to read whole.
+    var allowsQuickApproval: Bool { !requiresFullCard }
 
     var message: String {
         guard tool != nil else {
@@ -85,6 +101,8 @@ struct VoiceConfirmRequest: Equatable {
         grantsFullAccess = call.grantsFullAccess
         appDestructive = false
         appOffersSessionGrant = false
+        appActionTitle = nil
+        requiresFullCard = false
         restartsAgent =
             call.tool == .agentConfigure
             && call.strategy == CanvasAgentConfigureStrategy.resume.rawValue
@@ -104,10 +122,13 @@ struct VoiceConfirmRequest: Equatable {
     /// bounded: a one-line title of at most 120 characters, at most 8 summary
     /// lines of at most 240 characters. It never restarts an agent and never
     /// grants full access. It offers a session grant only when asked and not
-    /// destructive; the default is to ask each time.
+    /// destructive; the default is to ask each time. `actionTitle` replaces
+    /// the button text. `requiresFullCard` makes Cancel the default button and
+    /// removes the one-click approvals.
     init(
         appTool name: String, title: String, summary: [String], isDestructive: Bool = false,
-        offersSessionGrant: Bool = false
+        offersSessionGrant: Bool = false, actionTitle: String? = nil,
+        requiresFullCard: Bool = false
     ) {
         tool = nil
         toolName = name
@@ -121,6 +142,8 @@ struct VoiceConfirmRequest: Equatable {
         grantsFullAccess = false
         appDestructive = isDestructive
         appOffersSessionGrant = offersSessionGrant
+        appActionTitle = actionTitle
+        self.requiresFullCard = requiresFullCard
     }
 
     /// A grant key: one tool on one Ensemble. A restart has its own key, so a
@@ -221,7 +244,7 @@ enum VoiceConfirmCard {
                     ? "arrow.clockwise" : (request.isDestructive ? "trash" : "waveform"),
                 title: request.title, message: request.message,
                 actions: actions(for: request, answer: answer),
-                defaultActionID: request.isDestructive ? nil : request.actionTitle
+                defaultActionID: request.defaultActionID
             ) {
                 answer(.cancel)
             }
