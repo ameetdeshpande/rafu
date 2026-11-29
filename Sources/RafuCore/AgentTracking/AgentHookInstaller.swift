@@ -31,7 +31,8 @@ public enum AgentHookInstaller {
         destination: URL,
         paths: AgentTrackingPaths,
         removing: Bool,
-        scope: AgentHookScope = .activity
+        scope: AgentHookScope = .activity,
+        identity: RafuAppIdentity = .current
     ) throws -> AgentHookChange {
         try AgentHookConfiguration.plan(
             provider: provider,
@@ -40,25 +41,38 @@ public enum AgentHookInstaller {
             helper: paths.helper,
             spool: paths.spool,
             removing: removing,
-            scope: scope)
+            scope: scope,
+            identity: identity)
     }
 
     /// Whether the provider file has Rafu's activity entries. `false` when
     /// unreadable.
     public static func isConnected(
-        provider: AgentHookProvider, destination: URL, paths: AgentTrackingPaths
+        provider: AgentHookProvider, destination: URL, paths: AgentTrackingPaths,
+        identity: RafuAppIdentity = .current
     ) -> Bool {
         AgentHookConfiguration.isConnected(
             provider: provider,
             existing: try? readConfiguration(at: destination),
-            helper: paths.helper)
+            helper: paths.helper,
+            identity: identity)
     }
 
     /// Whether the Claude Code file at `destination` has the answer entry.
     /// `false` when unreadable.
     public static func isAnswerConnected(destination: URL, paths: AgentTrackingPaths) -> Bool {
+        isAnswerConnected(provider: .claude, destination: destination, paths: paths)
+    }
+
+    /// Whether `provider`'s file at `destination` has the answer entry.
+    /// `false` when unreadable.
+    public static func isAnswerConnected(
+        provider: AgentHookProvider, destination: URL, paths: AgentTrackingPaths,
+        identity: RafuAppIdentity = .current
+    ) -> Bool {
         AgentHookConfiguration.isAnswerConnected(
-            existing: try? readConfiguration(at: destination), helper: paths.helper)
+            provider: provider, existing: try? readConfiguration(at: destination),
+            helper: paths.helper, identity: identity)
     }
 
     /// Keeps the installed helper equal to the bundled helper, so a Rafu

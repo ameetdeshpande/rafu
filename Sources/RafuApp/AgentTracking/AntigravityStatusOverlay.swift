@@ -1,0 +1,51 @@
+import Foundation
+import RafuCore
+
+/// One accepted Antigravity terminal status (OSC 7501) on a terminal
+/// controller. `sequence` grows by one for each accepted report, so a
+/// consumer can tell a new question from the same one.
+nonisolated struct AntigravityStatusSnapshot: Equatable, Sendable {
+    let status: AntigravityTerminalStatus
+    let sequence: Int
+    let receivedAt: Date
+}
+
+/// How Antigravity's terminal status changes the hook session that runs in
+/// the same terminal. `agy` has no permission-request or notification hook,
+/// so the terminal status is the only signal for "Needs you". Pure.
+nonisolated enum AntigravityStatusOverlay {
+    /// `session` as every surface should read it, given the terminal's newest
+    /// status:
+    ///
+    /// - `blocked`, `kind=permission` → waiting for permission, with the
+    ///   status message ("Approve Bash: date > b.txt");
+    /// - `blocked`, any other kind but `auth` → needs input, with the message;
+    /// - `working` → working;
+    /// - `done` or `idle` → the hook state, but a `working` session reads
+    ///   finished.
+    ///
+    /// The sign-in check (`kind=auth`, sent once at each start) changes
+    /// nothing. A session of another provider is returned as is.
+    static func apply(
+        _ status: AntigravityTerminalStatus?, to session: TrackedAgentSession
+    ) -> TrackedAgentSession {
+        guard session.provider == .agy, session.state != .ended, let status else {
+            return session
+        }
+        switch status.state {
+        case .blocked:
+            switch status.kind {
+            case .auth: return session
+            case .permission:
+                return session.overlaying(state: .waitingForPermission, message: status.message)
+            case .other, nil:
+                return session.overlaying(state: .needsInput, message: status.message)
+            }
+        case .working:
+            return session.overlaying(state: .working, message: nil)
+        case .done, .idle:
+            guard session.state == .working else { return session }
+            return session.overlaying(state: .finished, message: nil)
+        }
+    }
+}

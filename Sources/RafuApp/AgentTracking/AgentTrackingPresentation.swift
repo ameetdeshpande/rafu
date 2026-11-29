@@ -8,6 +8,7 @@ extension AgentHookProvider {
         case .claude: .claudeCode
         case .codex: .codex
         case .cursor: .cursor
+        case .agy: .antigravity
         }
     }
 
@@ -18,7 +19,8 @@ extension AgentHookProvider {
         case .claudeCode: self = .claude
         case .codex: self = .codex
         case .cursor: self = .cursor
-        case .openCode, .cline, .kimi, .geminiCLI, .antigravity: return nil
+        case .antigravity: self = .agy
+        case .openCode, .cline, .kimi, .geminiCLI: return nil
         }
     }
 }

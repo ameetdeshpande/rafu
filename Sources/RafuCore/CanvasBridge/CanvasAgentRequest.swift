@@ -343,6 +343,10 @@ public nonisolated struct CanvasAgentRequest: Codable, Hashable, Sendable {
     /// The agent can grant "allow for this session". False for a Claude Code
     /// request answered through its hook, which has no such answer.
     public let offersSessionAllow: Bool
+    /// The agent has a "cancel" answer besides "deny". False for an
+    /// Antigravity request: its dialog has one "No", so the row offers no
+    /// `.cancel`. An older peer does not send it and decodes `true`.
+    public let offersCancel: Bool
     public let receivedAt: Date
 
     /// Builds a sanitized approval. Text over a bound is cut; control
@@ -355,7 +359,8 @@ public nonisolated struct CanvasAgentRequest: Codable, Hashable, Sendable {
         grantRoot: String? = nil, permissions: [String] = [], fileChanges: [FileChange] = [],
         questions: [Question] = [], text: String? = nil, textIsCut: Bool = false,
         persistChoices: [PersistChoice] = [], stopsTurnOnCancel: Bool = true,
-        terminalOnly: Bool = false, offersSessionAllow: Bool = true, receivedAt: Date = Date()
+        terminalOnly: Bool = false, offersSessionAllow: Bool = true, offersCancel: Bool = true,
+        receivedAt: Date = Date()
     ) {
         // A plan or a notice is only shown: the terminal answers it.
         var restricted = terminalOnly || kind == .plan || kind == .notice
@@ -462,6 +467,7 @@ public nonisolated struct CanvasAgentRequest: Codable, Hashable, Sendable {
         self.stopsTurnOnCancel = stopsTurnOnCancel
         self.terminalOnly = restricted
         self.offersSessionAllow = offersSessionAllow
+        self.offersCancel = offersCancel
         self.receivedAt = receivedAt
     }
 
@@ -475,6 +481,11 @@ public nonisolated struct CanvasAgentRequest: Codable, Hashable, Sendable {
     /// A remember choice shows only when `policy` allows its kind, and never
     /// first: the first option is the primary button.
     public func options(policy: PersistPolicy) -> [Option] {
+        let all = allOptions(policy: policy)
+        return offersCancel ? all : all.filter { $0.decision != .cancel }
+    }
+
+    private func allOptions(policy: PersistPolicy) -> [Option] {
         guard !terminalOnly else { return [] }
         let remember = persistChoices.filter { policy.allows($0.kind) }.map {
             Option(decision: .acceptAndRemember($0.kind), label: $0.line)
@@ -551,7 +562,7 @@ public nonisolated struct CanvasAgentRequest: Codable, Hashable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case key, kind, isHumanCheckpoint, command, cwd, reason, grantRoot, permissions
         case fileChanges, questions, terminalOnly, offersSessionAllow, receivedAt
-        case text, textIsCut, persistChoices, stopsTurnOnCancel
+        case text, textIsCut, persistChoices, stopsTurnOnCancel, offersCancel
     }
 
     /// Decodes, then re-sanitizes. A value that the sanitizer would change is
@@ -581,6 +592,8 @@ public nonisolated struct CanvasAgentRequest: Codable, Hashable, Sendable {
             // An older peer does not send it; the Codex answers all allow a session.
             offersSessionAllow: container.decodeIfPresent(Bool.self, forKey: .offersSessionAllow)
                 ?? true,
+            // An older peer does not send it; every earlier agent had a cancel.
+            offersCancel: container.decodeIfPresent(Bool.self, forKey: .offersCancel) ?? true,
             receivedAt: container.decode(Date.self, forKey: .receivedAt),
             unchecked: ()
         )
@@ -592,7 +605,8 @@ public nonisolated struct CanvasAgentRequest: Codable, Hashable, Sendable {
             questions: decoded.questions, text: decoded.text, textIsCut: decoded.textIsCut,
             persistChoices: decoded.persistChoices, stopsTurnOnCancel: decoded.stopsTurnOnCancel,
             terminalOnly: decoded.terminalOnly,
-            offersSessionAllow: decoded.offersSessionAllow, receivedAt: decoded.receivedAt)
+            offersSessionAllow: decoded.offersSessionAllow, offersCancel: decoded.offersCancel,
+            receivedAt: decoded.receivedAt)
         guard sanitized == decoded else {
             throw DecodingError.dataCorrupted(
                 .init(
@@ -608,7 +622,8 @@ public nonisolated struct CanvasAgentRequest: Codable, Hashable, Sendable {
         reason: String?, grantRoot: String?, permissions: [String], fileChanges: [FileChange],
         questions: [Question], text: String?, textIsCut: Bool, persistChoices: [PersistChoice],
         stopsTurnOnCancel: Bool,
-        terminalOnly: Bool, offersSessionAllow: Bool, receivedAt: Date, unchecked: Void
+        terminalOnly: Bool, offersSessionAllow: Bool, offersCancel: Bool, receivedAt: Date,
+        unchecked: Void
     ) {
         self.key = key
         self.kind = kind
@@ -626,6 +641,7 @@ public nonisolated struct CanvasAgentRequest: Codable, Hashable, Sendable {
         self.stopsTurnOnCancel = stopsTurnOnCancel
         self.terminalOnly = terminalOnly
         self.offersSessionAllow = offersSessionAllow
+        self.offersCancel = offersCancel
         self.receivedAt = receivedAt
     }
 

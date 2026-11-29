@@ -1,4 +1,5 @@
 import AppKit
+import RafuCore
 import SwiftTerm
 
 /// `LocalProcessTerminalView` subclass that forwards BEL (terminal-manager.md
@@ -125,6 +126,13 @@ final class RafuTerminalView: LocalProcessTerminalView {
     /// `WorkspaceTerminalController.makeOrReuseView`.
     var onNotification: ((String) -> Void)?
 
+    /// Antigravity's terminal status (OSC 7501), parsed and bounded
+    /// (`AntigravityTerminalStatus.parse`). Registered with the other OSC
+    /// handlers in `installNotificationHandlers()`. Nothing is logged: a
+    /// `done` report carries the agent's final answer, which is never
+    /// decoded.
+    var onAgentStatus: ((AntigravityTerminalStatus) -> Void)?
+
     /// Byte-level output activity, for the zero-config quiescence detector
     /// (`TerminalQuiescencePolicy`): called with each pty read's byte count.
     /// Content is never passed — timing and volume only.
@@ -159,6 +167,10 @@ final class RafuTerminalView: LocalProcessTerminalView {
             guard parts.first == "notify" else { return }
             let message = parts.dropFirst().filter { !$0.isEmpty }.joined(separator: ": ")
             self?.onNotification?(message)
+        }
+        terminal.parser.oscHandlers[7501] = { [weak self] data in
+            guard let status = AntigravityTerminalStatus.parse(data) else { return }
+            self?.onAgentStatus?(status)
         }
     }
 

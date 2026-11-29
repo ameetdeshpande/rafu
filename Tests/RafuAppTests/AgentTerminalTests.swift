@@ -76,6 +76,29 @@ func agentTerminalSpecHasNoEnsembleCapability() throws {
 }
 
 @MainActor
+@Test("Only the Antigravity spec asks agy for its terminal status (OSC 7501)")
+func antigravitySpecTurnsOnTerminalStatus() throws {
+    let root = URL(fileURLWithPath: "/tmp/rafu-agent-terminal", isDirectory: true)
+    let service = AgentTerminalLaunchService(workspaceRoot: root)
+    let agy = try service.specification(
+        option: readyAgentTerminalOption(id: .antigravity), model: nil, startingDirectory: root)
+    #expect(agy.environment["AGY_CLI_OSC7501"] == "on")
+    #expect(
+        Set(agy.environment.keys) == Set([RafuConductorEnvironment.path, "AGY_CLI_OSC7501"]))
+    let claude = try service.specification(
+        option: readyAgentTerminalOption(id: .claudeCode), model: nil, startingDirectory: root)
+    #expect(claude.environment["AGY_CLI_OSC7501"] == nil)
+}
+
+@Test("A plain shell gets SwiftTerm's default environment plus the agy status key")
+func plainShellEnvironmentAddsOnlyTheStatusKey() {
+    let environment = WorkspaceTerminalController.plainShellEnvironment()
+    #expect(environment.last == "AGY_CLI_OSC7501=on")
+    #expect(environment.contains("TERM=xterm-256color"))
+    #expect(environment.filter { $0.hasPrefix("AGY_CLI_OSC7501=") }.count == 1)
+}
+
+@MainActor
 @Test("Executable directory is prepended only when it is outside the curated PATH")
 func agentTerminalPrependsOffPathExecutableDirectory() throws {
     let root = URL(fileURLWithPath: "/tmp/rafu-agent-terminal", isDirectory: true)

@@ -98,6 +98,11 @@ public struct TrackedAgentSession: Equatable, Identifiable, Sendable {
     public internal(set) var replyAt: Date?
     /// The helper's parent PID chain from the newest event that had one.
     public internal(set) var ancestorProcessIDs: [Int32]
+    /// The agent process's PID from the newest event that had one
+    /// (`AgentHookEvent.agentProcessID`). Antigravity only: it has no
+    /// session-end event, so the app ends the session when this process is
+    /// gone.
+    public internal(set) var agentProcessID: Int32?
     public let startedAt: Date
     public internal(set) var updatedAt: Date
     /// Active sub-agents, in start order. A parent `Stop` keeps them
@@ -166,6 +171,16 @@ public struct TrackedAgentSession: Equatable, Identifiable, Sendable {
         guard state == .finished, replyEventID != nil, let replyAt else { return false }
         let age = now.timeIntervalSince(replyAt)
         return age >= 0 && age < Self.replyFreshInterval
+    }
+
+    /// A copy with another state and waiting message, for a surface that
+    /// knows more than the hooks (Antigravity's terminal status). Pure; the
+    /// ledger is not changed.
+    public func overlaying(state: AgentSessionState, message: String?) -> TrackedAgentSession {
+        var copy = self
+        copy.state = state
+        copy.notificationMessage = message
+        return copy
     }
 
     /// The last path component of `cwd`, for display.
@@ -237,6 +252,7 @@ public struct AgentSessionLedger: Equatable, Sendable {
         if !event.cwd.isEmpty { row.cwd = event.cwd }
         if let turn = event.turnID { row.turnID = turn }
         if !event.ancestorProcessIDs.isEmpty { row.ancestorProcessIDs = event.ancestorProcessIDs }
+        if let agent = event.agentProcessID { row.agentProcessID = agent }
         if let tool = event.toolName { row.lastTool = tool }
         Self.fold(event, into: &row)
         Self.foldNotificationMessage(event, into: &row)
@@ -246,6 +262,23 @@ public struct AgentSessionLedger: Equatable, Sendable {
         }
         sessionsByKey[event.sessionKey] = row
         evictOverflow()
+        return true
+    }
+
+    /// Ends the session `sessionKey` at `date`, as a `SessionEnd` would: for
+    /// a provider with no session-end event, once its agent process is gone.
+    /// Returns whether anything changed.
+    @discardableResult
+    public mutating func end(sessionKey: String, at date: Date) -> Bool {
+        guard var row = sessionsByKey[sessionKey], row.state != .ended else { return false }
+        row.state = .ended
+        row.replyEventID = nil
+        row.notificationMessage = nil
+        row.subagents = []
+        row.pendingSpawns = []
+        row.lastEventName = "SessionEnd"
+        if date > row.updatedAt { row.updatedAt = date }
+        sessionsByKey[sessionKey] = row
         return true
     }
 

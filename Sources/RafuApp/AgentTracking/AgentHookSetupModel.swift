@@ -25,7 +25,7 @@ final class AgentHookSetupModel {
     }
 
     /// The providers offered, in row order.
-    static let providers: [AgentHookProvider] = [.claude, .codex, .cursor]
+    static let providers: [AgentHookProvider] = [.claude, .codex, .cursor, .agy]
 
     private(set) var statuses: [AgentHookProvider: Status] = [:]
     /// Claude Code's opt-in answer entry: `.unknown`, `.notConnected` or

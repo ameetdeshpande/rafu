@@ -71,6 +71,10 @@ final class AgentActivityStore {
     /// Answers Claude Code permission requests from Up next. Holds the watch
     /// lock only while `wantsAnswerWatch` is true.
     @ObservationIgnored let claudeAnswers: ClaudePermissionAnswerCoordinator
+    /// Whether a process id still names a running process. Antigravity has
+    /// no session-end event, so its session ends when the `agy` process is
+    /// gone. A test seam; the default is one `kill(pid, 0)`.
+    @ObservationIgnored private let isProcessAlive: (Int32) -> Bool
 
     /// `terminals` is a test seam: the live Rafu terminals an answerable
     /// event can belong to. The default reads every open workspace window.
@@ -78,10 +82,12 @@ final class AgentActivityStore {
         paths: AgentTrackingPaths = AgentTrackingPaths(identity: .current),
         defaults: UserDefaults = .standard,
         agentRequests: AgentRequestStore = .shared,
-        terminals: (@MainActor () -> [AgentTerminalCandidate])? = nil
+        terminals: (@MainActor () -> [AgentTerminalCandidate])? = nil,
+        isProcessAlive: @escaping (Int32) -> Bool = AgentActivityStore.processExists
     ) {
         self.paths = paths
         self.defaults = defaults
+        self.isProcessAlive = isProcessAlive
         let raw = defaults.stringArray(forKey: Self.connectedProvidersKey) ?? []
         connectedProviders = Set(raw.compactMap(AgentHookProvider.init(rawValue:)))
         claudeAnswersEnabled = defaults.bool(forKey: Self.claudeAnswersEnabledKey)
@@ -90,6 +96,13 @@ final class AgentActivityStore {
             channel: AgentAnswerChannel(spool: paths.spool),
             requests: agentRequests,
             terminals: terminals ?? Self.liveTerminalCandidates)
+    }
+
+    /// `false` only when the process is surely gone (`ESRCH`). A process of
+    /// another user (`EPERM`) still runs.
+    nonisolated static func processExists(_ processID: Int32) -> Bool {
+        guard processID > 1 else { return false }
+        return kill(processID, 0) == 0 || errno != ESRCH
     }
 
     /// Every live terminal in every open workspace window.
@@ -231,6 +244,7 @@ final class AgentActivityStore {
                 endedTurns.insert(event.provider)
             }
         }
+        if endGoneAgentSessions(at: date) { changed = true }
         if changed, Self.attentionMarks(ledger) != before { replyRevision += 1 }
         if ledger.expire(now: date) { changed = true }
         now = date
@@ -240,6 +254,19 @@ final class AgentActivityStore {
         claudeAnswers.handle(events)
         updateClock()
         if !endedTurns.isEmpty { onTurnEnded?(endedTurns) }
+    }
+
+    /// Ends each live session that recorded an agent process (Antigravity)
+    /// whose process is gone. One system call per such session; runs on each
+    /// fold and clock tick. Returns whether anything ended.
+    private func endGoneAgentSessions(at date: Date) -> Bool {
+        var ended = false
+        for (key, row) in ledger.sessionsByKey
+        where row.state != .ended && row.provider == .agy {
+            guard let processID = row.agentProcessID, !isProcessAlive(processID) else { continue }
+            if ledger.end(sessionKey: key, at: date) { ended = true }
+        }
+        return ended
     }
 
     /// What Voice announces per session: the reply, or the waiting state.
@@ -281,9 +308,20 @@ final class AgentActivityStore {
     // MARK: - Reading
 
     /// The live session that runs in `controller`, if any.
+    ///
+    /// An Antigravity session reads with the terminal's newest OSC 7501
+    /// status laid over it (`AntigravityStatusOverlay`), while `agy` is the
+    /// terminal's agent, so every surface (notch, Up next, node header,
+    /// `agent_configure`) shows one state.
     func trackedSession(for controller: WorkspaceTerminalController) -> TrackedAgentSession? {
-        guard !sessions.isEmpty, controller.hasLiveProcess else { return nil }
-        return AgentTerminalMatcher.session(for: Self.candidate(controller), in: sessions)
+        guard !sessions.isEmpty, controller.hasLiveProcess,
+            let session = AgentTerminalMatcher.session(
+                for: Self.candidate(controller), in: sessions)
+        else { return nil }
+        guard session.provider == .agy, let snapshot = controller.antigravityStatus,
+            controller.observedAgentProvider == .antigravity
+        else { return session }
+        return AntigravityStatusOverlay.apply(snapshot.status, to: session)
     }
 
     /// Live sessions that run outside every terminal in `controllers` and

@@ -1,4 +1,5 @@
 import Foundation
+import RafuCore
 
 nonisolated enum AgentTerminalAvailability: Equatable, Sendable {
     case ready(URL)
@@ -183,14 +184,20 @@ struct AgentTerminalLaunchService {
         }
 
         let shape = AgentTerminalLaunchShape.forCLI(option.id)
+        var environment = [
+            RafuConductorEnvironment.path: Self.curatedPath(prependingParentOf: executableURL)
+        ]
+        // `agy` reports its state (working, waiting for approval, done) over
+        // OSC 7501 only when the terminal asks for it.
+        if option.id == .antigravity {
+            environment[AntigravityTerminalStatus.environmentKey] =
+                AntigravityTerminalStatus.environmentValue
+        }
         return TerminalProcessSpec(
             executableURL: executableURL,
             arguments: shape.arguments(model: model),
             currentDirectoryPath: directory.path,
-            environment: [
-                RafuConductorEnvironment.path:
-                    Self.curatedPath(prependingParentOf: executableURL)
-            ],
+            environment: environment,
             roleBadge: option.displayName,
             resourceAttribution: "\(option.displayName) (agent terminal)",
             agentProvider: option.id
