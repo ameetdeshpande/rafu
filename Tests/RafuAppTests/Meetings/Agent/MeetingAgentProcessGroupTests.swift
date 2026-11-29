@@ -5,7 +5,7 @@ import Testing
 
 @testable import RafuApp
 
-@Suite("Hidden meeting agent: process group")
+@Suite("Hidden meeting agent: process group", .timeLimit(.minutes(2)))
 struct MeetingAgentProcessGroupTests {
     /// A shell starts a child that holds the output pipe, then waits. Ending
     /// only the shell would leave the pipe open for 30 s; ending the group

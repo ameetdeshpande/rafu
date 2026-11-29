@@ -42,7 +42,7 @@ private final class CapturingRecorder: MeetingDiagnosticsRecording {
 private struct ZipBroke: Error {}
 
 @MainActor
-@Suite("Meeting diagnostics: export flow")
+@Suite("Meeting diagnostics: export flow", .timeLimit(.minutes(2)))
 struct MeetingDiagnosticsExporterTests {
     @MainActor
     private struct Rig {
