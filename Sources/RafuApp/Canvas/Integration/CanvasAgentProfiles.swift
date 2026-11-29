@@ -47,11 +47,16 @@ final class CanvasAgentProfiles {
     static var current: CanvasAgentProfiles { override ?? shared }
 
     let assignments: AgentProfileAssignmentStore
-    private(set) var profiles: [AgentProfile]
+    /// The one profile list (`AgentProfileStore.shared` in the app). Read
+    /// through, so observation follows the Settings store.
+    var profiles: [AgentProfile] { loadProfiles() }
     /// The profile the launcher was last given, per node and kind (`nil` is
     /// the default account). Memory only, so the badge can say "A → B at next
     /// start" while an agent still runs on the old account.
     private(set) var inUse: [InUseKey: UUID?] = [:]
+    /// Message links whose two ends use different accounts of one agent kind,
+    /// per board. The link bar and the edge label show "Different accounts".
+    private(set) var differentAccountLinks: [CanvasID: Set<UUID>] = [:]
 
     nonisolated struct InUseKey: Hashable, Sendable {
         let board: CanvasID
@@ -61,35 +66,39 @@ final class CanvasAgentProfiles {
 
     @ObservationIgnored private let loadProfiles: @MainActor () -> [AgentProfile]
     @ObservationIgnored private let folderExists: @Sendable (String) async -> Bool
-    @ObservationIgnored private var defaultsObserver: (any NSObjectProtocol)?
+    /// The status of a profile before a cross-account question: the Settings
+    /// model's result, checked again when it is older than 10 minutes.
+    @ObservationIgnored let status: @MainActor (AgentProfile) async -> AgentProfileStatus?
 
     init(
         assignments: AgentProfileAssignmentStore = AgentProfileAssignmentStore(),
         loadProfiles: @escaping @MainActor () -> [AgentProfile] = {
-            AgentProfileStore().profiles
+            AgentProfileStore.shared.profiles
         },
         folderExists: @escaping @Sendable (String) async -> Bool = { path in
             await CanvasAgentProfiles.folderIsPresent(path)
         },
-        observesDefaults: Bool = true
+        status: @escaping @MainActor (AgentProfile) async -> AgentProfileStatus? = { profile in
+            await CanvasAgentProfiles.settingsStatus(profile)
+        }
     ) {
         self.assignments = assignments
         self.loadProfiles = loadProfiles
         self.folderExists = folderExists
-        profiles = loadProfiles()
-        guard observesDefaults else { return }
-        // Settings owns the profile list in its own store; a change there
-        // writes user defaults, and this list follows it.
-        defaultsObserver = NotificationCenter.default.addObserver(
-            forName: UserDefaults.didChangeNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.reloadProfiles() }
-        }
+        self.status = status
     }
 
-    func reloadProfiles() {
-        let next = loadProfiles()
-        if next != profiles { profiles = next }
+    /// The one status presentation is the Settings model's: its cached
+    /// result when fresh, else one check (5 s at most).
+    static func settingsStatus(_ profile: AgentProfile) async -> AgentProfileStatus? {
+        let model = AgentProfilesModel.shared
+        let row = AgentProfilesModel.Row(target: .profile(profile))
+        if case .checked(let status, let at) = model.state(of: row),
+            Date().timeIntervalSince(at) <= AgentProfileChecker.defaultMaximumAge
+        {
+            return status
+        }
+        return await model.checkNow(.profile(profile))
     }
 
     @concurrent
@@ -275,8 +284,86 @@ final class CanvasAgentProfiles {
         selectionChanged(in: Array(session.canvas.boards.values), session: session)
     }
 
-    /// Part 3 checks the message links here.
-    private func selectionChanged(in boards: [CanvasBoardState], session: WorkspaceSession) {}
+    /// After a selection change each Live message link is checked for two
+    /// accounts of one kind.
+    private func selectionChanged(in boards: [CanvasBoardState], session: WorkspaceSession) {
+        for board in boards { pauseLinksAcrossAccounts(in: board, session: session) }
+    }
+
+    // MARK: Links
+
+    /// The message links of `board` whose two ends run the same agent kind
+    /// on different accounts. A Claude Code to Codex link never counts.
+    func linksAcrossAccounts(
+        in board: CanvasBoardState, session: WorkspaceSession,
+        bridge: CanvasLiveBridge = .shared
+    ) -> Set<UUID> {
+        let workspace = session.canvas.workspace
+        var result = Set<UUID>()
+        for edge in board.connections where edge.isMessageLink {
+            guard let from = board.cards.first(where: { $0.id == edge.from }),
+                let to = board.cards.first(where: { $0.id == edge.to }),
+                let fromKind = runningKind(of: from, in: session, bridge: bridge),
+                let toKind = runningKind(of: to, in: session, bridge: bridge),
+                fromKind == toKind
+            else { continue }
+            let a = account(
+                at: .init(board: board.id, card: from.id, workspace: workspace), kind: fromKind)
+            let b = account(
+                at: .init(board: board.id, card: to.id, workspace: workspace), kind: toKind)
+            if !a.isSame(as: b) { result.insert(edge.id) }
+        }
+        return result
+    }
+
+    /// Recomputes the "Different accounts" links of `board` without pausing
+    /// any. `terminal_create` uses it after an approved start: the approval
+    /// was the user's consent, so that link stays Live.
+    func refreshLinks(
+        in board: CanvasBoardState, session: WorkspaceSession, bridge: CanvasLiveBridge = .shared
+    ) {
+        let links = linksAcrossAccounts(in: board, session: session, bridge: bridge)
+        if differentAccountLinks[board.id] ?? [] != links {
+            differentAccountLinks[board.id] = links.isEmpty ? nil : links
+        }
+    }
+
+    /// After a selection change: pauses each Live link that now joins two
+    /// accounts of one kind, and posts one notice with Resume.
+    func pauseLinksAcrossAccounts(
+        in board: CanvasBoardState, session: WorkspaceSession, bridge: CanvasLiveBridge = .shared
+    ) {
+        let before = differentAccountLinks[board.id] ?? []
+        refreshLinks(in: board, session: session, bridge: bridge)
+        let crossing = differentAccountLinks[board.id] ?? []
+        let paused = crossing.subtracting(before).filter { bridge.isEnabled($0, in: board) }
+        guard !paused.isEmpty else { return }
+        for edge in paused { bridge.pause(edge, in: board) }
+        guard let first = board.connections.first(where: { paused.contains($0.id) }) else { return }
+        let title: (CanvasCardID) -> String = { id in
+            board.cards.first { $0.id == id }.map {
+                CanvasAgentText.singleLine($0.title, limit: 40)
+            }
+                ?? "A node"
+        }
+        let message = Self.pausedNotice(from: title(first.from), to: title(first.to))
+        board.showNotice(
+            message, tone: .warn,
+            action: .init(title: "Resume") { [weak board] in
+                guard let board else { return }
+                for edge in paused { bridge.resume(edge, in: board) }
+            })
+    }
+
+    static func pausedNotice(from: String, to: String) -> String {
+        "Link paused: \(from) and \(to) use different accounts."
+    }
+
+    static let differentAccountsText = "Different accounts"
+
+    func hasDifferentAccounts(_ edge: UUID, in board: CanvasID) -> Bool {
+        differentAccountLinks[board]?.contains(edge) == true
+    }
 
     // MARK: Pruning
 

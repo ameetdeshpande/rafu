@@ -1295,7 +1295,16 @@ final class CanvasLiveBridge {
                     ? CanvasBridgePeer.mention(for: card.title) : nil,
                 linkState: states[edge.id]?.word.lowercased() ?? "related",
                 pending: targetID.map { heldMessageCount(for: $0) },
-                lastDelivery: targetID.flatMap { lastDeliveryProblem[$0] })
+                lastDelivery: targetID.flatMap { lastDeliveryProblem[$0] },
+                profile: provider.flatMap(AgentProfileKind.init(rawValue:)).flatMap { kind in
+                    let profiles = CanvasAgentProfiles.current
+                    return profiles.agentName(
+                        profiles.account(
+                            at: CanvasAgentProfilePlace(
+                                board: source.board.id, card: card.id,
+                                workspace: source.session.canvas.workspace),
+                            kind: kind))
+                })
         }
         // Bound both the launcher response and the MCP result's second JSON encoding.
         if let encoded = try? JSONEncoder().encode(CanvasBridgeResponse(peers: peers)),

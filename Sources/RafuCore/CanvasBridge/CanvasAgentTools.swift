@@ -233,6 +233,13 @@ public nonisolated struct CanvasAgentToolCall: Codable, Hashable, Sendable {
     /// `terminal_create`: `default` or `full` (Codex only). `full` starts
     /// Codex with no approval prompts and no sandbox (`CanvasAgentFullAccess`).
     public var access: String?
+    /// `terminal_create`: the name of one of the user's account profiles for
+    /// `claude` or `codex`. Never a folder; Rafu never passes Codex's own
+    /// `--profile` option.
+    public var profile: String?
+    /// `terminal_create`: set by the app, never parsed, when the new agent
+    /// uses another account than the caller. The question shows these lines.
+    public var profileLines: [String]?
     /// `agent_configure`: set by the app, never parsed, when the node already
     /// runs with full access, so the question says that the conversation
     /// keeps it.
@@ -272,6 +279,17 @@ public nonisolated struct CanvasAgentToolCall: Codable, Hashable, Sendable {
     /// not a measured tty limit.
     public static let maximumCommandArgumentBytes = 1_024
     public static let maximumNoteSliceScalars = 4_000
+    /// `terminal_create` `profile`: an agent profile name has 1 to 40 characters.
+    public static let maximumProfileNameLength = 40
+    /// The agents that have account profiles.
+    public static let profileAgents = ["claude", "codex"]
+    public static let profileAgentReason =
+        "profile is only for agent claude or codex. Other agents use the user's default account."
+    public static let profileCommandReason =
+        "a command may not select an agent profile. Use terminal_create with agent claude or codex and profile."
+    /// The rule an agent reads in the tool text and the server instructions.
+    public static let profileRule =
+        "profile selects one of the user's account profiles for claude or codex; without it the new agent uses your own profile. A different profile always asks the user. A profile used for the first time can wait for the user to sign in or trust the folder."
 
     /// The risk of the call itself. `terminal_send` into a live message link is
     /// downgraded by the app, which knows the link state.
@@ -326,6 +344,12 @@ public nonisolated struct CanvasAgentToolCall: Codable, Hashable, Sendable {
         add("Label", label)
         add("Folder", cwd)
         add("Agent", agent)
+        if let profileLines {
+            lines.append(
+                contentsOf: profileLines.map { CanvasAgentText.singleLine($0, limit: 240) })
+        } else {
+            add("Profile", profile)
+        }
         add("Model", model)
         add("Effort", effort)
         if grantsFullAccess {
@@ -390,7 +414,7 @@ public nonisolated struct CanvasAgentToolCall: Codable, Hashable, Sendable {
         case .terminalCreate:
             return placement.union([
                 "title", "cwd", "agent", "command", "prompt", "link", "model", "effort",
-                "access",
+                "access", "profile",
             ])
         case .terminalSend: return ["node_id", "text", "command"]
         case .edgeCreate: return ["from", "to", "kind", "label"]
@@ -518,6 +542,7 @@ public nonisolated struct CanvasAgentToolCall: Codable, Hashable, Sendable {
         call.effort = try string("effort")?.lowercased()
         call.strategy = try string("strategy")?.lowercased()
         call.access = try string("access")?.lowercased()
+        call.profile = try string("profile")?.trimmingCharacters(in: .whitespaces)
         if let value = arguments["queue"] {
             guard let flag = value as? Bool else { throw .invalidArgument("queue") }
             call.queue = flag
@@ -608,6 +633,12 @@ public nonisolated struct CanvasAgentToolCall: Codable, Hashable, Sendable {
         }
         if let access, !CanvasAgentFullAccess.accessValues.contains(access) {
             throw .invalidArgument("access")
+        }
+        if let profile,
+            profile.isEmpty || profile.count > Self.maximumProfileNameLength
+                || CanvasAgentText.hasControl(profile)
+        {
+            throw .invalidArgument("profile")
         }
         if let url, url.isEmpty || url.utf8.count > 2_048 || CanvasAgentText.hasControl(url) {
             throw .invalidArgument("url")
@@ -722,6 +753,14 @@ public nonisolated struct CanvasAgentToolCall: Codable, Hashable, Sendable {
             if access != nil, agent != CanvasAgentConfigureAgent.codex.rawValue {
                 throw .invalidArgumentReason(
                     key: "access", reason: CanvasAgentFullAccess.onlyCodexReason)
+            }
+            if profile != nil {
+                guard command == nil else {
+                    throw .invalidArgumentReason(key: "profile", reason: Self.profileCommandReason)
+                }
+                guard let agent, Self.profileAgents.contains(agent) else {
+                    throw .invalidArgumentReason(key: "profile", reason: Self.profileAgentReason)
+                }
             }
             if model != nil || effort != nil {
                 guard let agent, let known = CanvasAgentConfigureAgent(agent: agent) else {
@@ -1187,11 +1226,15 @@ public nonisolated struct CanvasAgentNodeSummary: Codable, Hashable, Sendable {
     public var state: String?
     public var agent: String?
     public var path: String?
+    /// A terminal node's agent profile name; `nil` for the default account.
+    public var profile: String?
 
     public init(
         id: String, kind: String, title: String, x: Double, y: Double, width: Double,
-        height: Double, state: String? = nil, agent: String? = nil, path: String? = nil
+        height: Double, state: String? = nil, agent: String? = nil, path: String? = nil,
+        profile: String? = nil
     ) {
+        self.profile = profile
         self.id = id
         self.kind = kind
         self.title = title
@@ -1202,6 +1245,18 @@ public nonisolated struct CanvasAgentNodeSummary: Codable, Hashable, Sendable {
         self.state = state
         self.agent = agent
         self.path = path
+    }
+}
+
+/// One of the user's agent profiles, as an agent may see it: the agent and
+/// the name. Never a folder, an email or an icon.
+public nonisolated struct CanvasAgentProfileSummary: Codable, Hashable, Sendable {
+    public var agent: String
+    public var name: String
+
+    public init(agent: String, name: String) {
+        self.agent = agent
+        self.name = name
     }
 }
 
@@ -1248,6 +1303,11 @@ public nonisolated struct CanvasAgentToolResult: Codable, Hashable, Sendable {
     public var ensemble: String?
     public var agentControl: String?
     public var callerNodeID: String?
+    /// `ensemble_describe`: the caller's own agent profile name; `nil` for
+    /// the default account.
+    public var callerProfile: String?
+    /// `ensemble_describe`: the user's agent profiles, names only.
+    public var profiles: [CanvasAgentProfileSummary]?
     public var nodes: [CanvasAgentNodeSummary]?
     public var edges: [CanvasAgentEdgeSummary]?
     public var nodeID: String?
@@ -1491,7 +1551,8 @@ public nonisolated enum CanvasAgentToolCatalog {
             )
         case .terminalCreate:
             return (
-                "Add a terminal node. With agent (claude, codex, opencode, gemini, cursor, kimi, cline, agy) or command (an argument array, never a shell string) Rafu starts the shell in the visible node and types that command. prompt gives claude, codex or agy its first task. A prompt or command is typed as one line (see the limits on those arguments), so a long brief goes in a file or a note and the prompt names it. link true also adds a message link from your node to the new one: use it for every claude, codex or agy peer, even one meant for the user (pause the link for quiet, do not skip it). Starting can move the user's view to the node. The reply has state: running means the shell is up and Rafu is typing the line; stopped means the node exists and the line is queued, not typed. Read state, then ensemble_describe and list_connections, before you tell the user an agent runs. The agent needs a few seconds to connect: wait until list_connections shows it connected, then send_message. Starting asks the user unless Agent control is Allow.",
+                "Add a terminal node. With agent (claude, codex, opencode, gemini, cursor, kimi, cline, agy) or command (an argument array, never a shell string) Rafu starts the shell in the visible node and types that command. prompt gives claude, codex or agy its first task. A prompt or command is typed as one line (see the limits on those arguments), so a long brief goes in a file or a note and the prompt names it. link true also adds a message link from your node to the new one: use it for every claude, codex or agy peer, even one meant for the user (pause the link for quiet, do not skip it). Starting can move the user's view to the node. The reply has state: running means the shell is up and Rafu is typing the line; stopped means the node exists and the line is queued, not typed. Read state, then ensemble_describe and list_connections, before you tell the user an agent runs. The agent needs a few seconds to connect: wait until list_connections shows it connected, then send_message. Starting asks the user unless Agent control is Allow. "
+                    + CanvasAgentToolCall.profileRule,
                 schema(
                     [
                         "title": title,
@@ -1529,6 +1590,12 @@ public nonisolated enum CanvasAgentToolCatalog {
                             "string",
                             "Codex only. default (Codex asks for approvals as usual) or full (Codex runs commands with no approval prompts and no sandbox). full is refused until the user turns on Settings > Ensemble > Allow Full access agents, and it always asks the user, also in Allow. The node shows a Full access badge.",
                             ["enum": CanvasAgentFullAccess.accessValues]),
+                        "profile": property(
+                            "string",
+                            "Optional account profile name (an Ensemble account profile, not Codex's --profile option). "
+                                + CanvasAgentToolCall.profileRule
+                                + " ensemble_describe lists the profiles.",
+                            ["maxLength": CanvasAgentToolCall.maximumProfileNameLength]),
                         "near": near, "x": x, "y": y,
                     ])
             )

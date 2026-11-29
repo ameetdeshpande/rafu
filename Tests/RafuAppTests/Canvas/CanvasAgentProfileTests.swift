@@ -11,6 +11,10 @@ final class CanvasAgentProfileWorld {
         var value: [AgentProfile] = []
     }
 
+    @MainActor final class StatusBox {
+        var value: AgentProfileStatus?
+    }
+
     actor FolderBox {
         private var folders: Set<String> = []
         func set(_ value: Set<String>) { folders = value }
@@ -22,17 +26,19 @@ final class CanvasAgentProfileWorld {
     let model: CanvasAgentProfiles
     private let profileBox = ProfileBox()
     private let folderBox = FolderBox()
+    let statusBox = StatusBox()
 
     init(profiles: [AgentProfile] = []) {
         folders = Set(profiles.map(\.configDirectory))
         profileBox.value = profiles
         let box = profileBox
         let folderBox = folderBox
+        let statusBox = statusBox
         model = CanvasAgentProfiles(
             assignments: AgentProfileAssignmentStore(
                 defaults: UserDefaults(suiteName: suiteName)!),
             loadProfiles: { box.value }, folderExists: { await folderBox.contains($0) },
-            observesDefaults: false)
+            status: { _ in statusBox.value })
     }
 
     var profiles: [AgentProfile] { profileBox.value }
@@ -44,7 +50,6 @@ final class CanvasAgentProfileWorld {
 
     func set(profiles next: [AgentProfile]) {
         profileBox.value = next
-        model.reloadProfiles()
     }
 
     deinit { TestDefaultsSuite.remove(suiteName) }

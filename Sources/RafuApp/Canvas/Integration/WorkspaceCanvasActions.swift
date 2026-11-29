@@ -285,6 +285,8 @@ extension WorkspaceSession {
             return
         }
         canvasResources[id]?.stop(cards: selected)
+        // The removed terminals' agent profile choices go with them.
+        CanvasAgentProfiles.current.prune(board)
         for groupID in groups
         where canvasTerminalOwners[groupID] == nil || canvasTerminalOwners[groupID] == id {
             canvasTerminalOwners[groupID] = nil

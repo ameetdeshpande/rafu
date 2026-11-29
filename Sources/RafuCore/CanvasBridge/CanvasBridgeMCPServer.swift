@@ -610,7 +610,7 @@ public nonisolated final class CanvasBridgeMCPServer: Sendable {
             [
                 "name": "list_connections",
                 "description":
-                    "List Ensemble peers with session names, providers, @mentions, and peer IDs, how many messages are held for each (pending), and whether the last message to it expired or failed (lastDelivery).",
+                    "List Ensemble peers with session names, providers, @mentions, and peer IDs, how many messages are held for each (pending), and whether the last message to it expired or failed (lastDelivery), and the account profile name of its agent (profile; none for the default account).",
                 "annotations": ["readOnlyHint": true],
                 "inputSchema": [
                     "type": "object", "properties": [:], "additionalProperties": false,

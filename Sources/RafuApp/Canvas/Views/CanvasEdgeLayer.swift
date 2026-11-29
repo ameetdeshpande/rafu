@@ -391,6 +391,11 @@ private struct CanvasEdgeView: View {
 
     private var isHovered: Bool { board.hoveredConnectionID == display.id }
     private var isSelected: Bool { board.selectedConnection?.id == display.id }
+    /// The two ends run one agent kind on different accounts (words, not colour).
+    private var differentAccounts: Bool {
+        display.isMessageLink
+            && CanvasAgentProfiles.current.hasDifferentAccounts(display.id, in: board.id)
+    }
 
     var body: some View {
         let _ = travelTick
@@ -402,9 +407,11 @@ private struct CanvasEdgeView: View {
             ? bridge.activity(of: display.id, in: board) : CanvasLinkActivity()
         let count = activity.visibleCount(
             at: Date(), resetAfter: CanvasLiveBridge.burstPolicy.resetAfter)
-        let tooltip = CanvasLinkText.tooltip(
-            from: display.fromTitle, to: display.toTitle, isMessageLink: display.isMessageLink,
-            state: display.state, count: count, label: display.connection.customLabel)
+        let tooltip =
+            CanvasLinkText.tooltip(
+                from: display.fromTitle, to: display.toTitle, isMessageLink: display.isMessageLink,
+                state: display.state, count: count, label: display.connection.customLabel)
+            + (differentAccounts ? "\n\(CanvasAgentProfiles.differentAccountsText)" : "")
         ZStack(alignment: .topLeading) {
             stroke(style)
             dot(activity: activity)
@@ -528,7 +535,10 @@ private struct CanvasEdgeView: View {
             case .glyphOnly: return .glyph(state.glyph)
             case .wordAndGlyph:
                 let label = tier.showsLabels ? display.connection.customLabel : nil
-                return .text(CanvasLinkText.badge(state: state, count: count, label: label))
+                let words = CanvasLinkText.badge(state: state, count: count, label: label)
+                return .text(
+                    differentAccounts
+                        ? "\(words) · \(CanvasAgentProfiles.differentAccountsText)" : words)
             }
         }
         guard tier.showsLabels, let label = display.connection.customLabel else { return .none }

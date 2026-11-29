@@ -122,6 +122,13 @@ private struct CanvasLinkStatusPopover: View {
                 if let reason = state.reason {
                     Text(reason).font(.caption2).foregroundStyle(.secondary)
                 }
+                if CanvasAgentProfiles.current.hasDifferentAccounts(link.id, in: board.id) {
+                    Label(
+                        CanvasAgentProfiles.differentAccountsText,
+                        systemImage: "person.2.slash"
+                    )
+                    .font(.caption2).foregroundStyle(.secondary)
+                }
             }
             Spacer(minLength: 8)
             Button(isPaused ? "Resume" : "Pause") {

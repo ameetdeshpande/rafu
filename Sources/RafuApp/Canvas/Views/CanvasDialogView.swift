@@ -444,7 +444,10 @@ private struct CanvasDeleteConfirmation: View {
                     dismiss()
                     Task {
                         guard session.rootURL == root else { return }
-                        _ = await session.canvas.deleteSaved(item)
+                        if await session.canvas.deleteSaved(item) {
+                            // Its agent profile choices on this Mac go too.
+                            CanvasAgentProfiles.current.assignments.removeBoard(item.id)
+                        }
                     }
                 }
             ],
