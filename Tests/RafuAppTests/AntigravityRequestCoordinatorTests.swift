@@ -155,6 +155,36 @@ struct AntigravityRequestCoordinatorTests {
         #expect(harness.current == nil)
     }
 
+    @Test("The brief message: hook and screen agree, so accept types one 1")
+    func briefMessageAccept() {
+        let harness = Harness()
+        defer { harness.tearDown() }
+        harness.coordinator.setWatching(true)
+        harness.coordinator.handle([preToolUse("mkdir capture-dir")])
+        harness.lines = screen("mkdir capture-dir")
+        harness.report(
+            AntigravityTerminalStatus(state: .blocked, kind: .permission, message: "Approve Bash"))
+        harness.runScheduled()
+        #expect(harness.current?.kind == .command)
+        #expect(harness.current?.command == "mkdir capture-dir")
+        harness.choose(.accept)
+        #expect(harness.digits == [1])
+    }
+
+    @Test("The brief message with another command on screen: a notice, no key")
+    func briefMessageScreenDisagrees() {
+        let harness = Harness()
+        defer { harness.tearDown() }
+        harness.coordinator.setWatching(true)
+        harness.coordinator.handle([preToolUse("mkdir a")])
+        harness.lines = screen("mkdir b")
+        harness.report(
+            AntigravityTerminalStatus(state: .blocked, kind: .permission, message: "Approve Bash"))
+        harness.runScheduled()
+        #expect(harness.current?.kind == .notice)
+        #expect(harness.digits.isEmpty)
+    }
+
     @Test("Deny types the No digit")
     func declineTypesFour() {
         let harness = Harness()

@@ -292,10 +292,20 @@ public nonisolated struct AntigravityPermissionMatch: Equatable, Sendable {
     /// grants off.
     public let conversation: AntigravityPermissionDialog.Row?
 
-    /// The status message `agy` sends for `command` of `toolName`, or `nil`
-    /// for a tool with no checked label.
-    public static func statusMessage(toolName: String, command: String) -> String? {
-        toolLabels[toolName].map { "Approve \($0): \(command)" }
+    /// The status messages `agy` may send for `command` of `toolName`, or
+    /// `[]` for a tool with no checked label:
+    ///
+    /// - "Approve Bash", the brief form (`AGY_CLI_OSC7501_MESSAGES=brief`,
+    ///   hand capture of `agy` 1.5.20);
+    /// - "Approve Bash: <command>", the default form, which the `agy`
+    ///   changelog says carries "details such as the pending command"
+    ///   (live capture with only `AGY_CLI_OSC7501=on`: "Approve Bash: date
+    ///   > b.txt").
+    ///
+    /// A detailed message that names another command never matches.
+    public static func statusMessages(toolName: String, command: String) -> [String] {
+        guard let label = toolLabels[toolName] else { return [] }
+        return ["Approve \(label)", "Approve \(label): \(command)"]
     }
 
     /// The match, or `nil` unless all of these hold:
@@ -303,10 +313,11 @@ public nonisolated struct AntigravityPermissionMatch: Equatable, Sendable {
     /// - the status is a permission question with an exact message;
     /// - the hook event is an Antigravity `PreToolUse` of `run_command` with
     ///   a whole command (`isComplete`);
-    /// - the message is exactly "Approve Bash: <that command>" (a brief
-    ///   message with no command is not enough);
+    /// - the message is one of `statusMessages` for that command: the brief
+    ///   "Approve Bash", or "Approve Bash: <that command>";
     /// - the screen shows the command dialog for that command, with one
-    ///   allow-once and one deny-once row.
+    ///   allow-once and one deny-once row. With the brief message, the hook
+    ///   and this fresh screen read are what name the command.
     public static func match(
         status: AntigravityTerminalStatus, event: AgentHookEvent,
         dialog: AntigravityPermissionDialog?
@@ -317,7 +328,7 @@ public nonisolated struct AntigravityPermissionMatch: Equatable, Sendable {
             let toolName = event.toolName, let summary = event.requestSummary,
             summary.classification == .command, summary.isComplete,
             let command = summary.command,
-            statusMessage(toolName: toolName, command: command) == message,
+            statusMessages(toolName: toolName, command: command).contains(message),
             let dialog, dialog.shows(command: command),
             let allow = dialog.row(.allowOnce), let deny = dialog.row(.denyOnce)
         else { return nil }

@@ -186,6 +186,25 @@ struct AntigravityPermissionDialogTests {
         #expect(match.conversation?.number == 2)
     }
 
+    @Test(
+        "The brief message (\"Approve Bash\", captured) matches; hook and screen name the command")
+    func briefMessage() throws {
+        let screen = AntigravityPermissionDialog.read(
+            dialog(command: ["mkdir capture-dir"], prefix: "mkdir"))
+        let brief = AntigravityTerminalStatus(
+            state: .blocked, kind: .permission, message: "Approve Bash")
+        let match = try #require(
+            AntigravityPermissionMatch.match(
+                status: brief, event: preToolUse("mkdir capture-dir"), dialog: screen))
+        #expect(match.command == "mkdir capture-dir")
+        #expect(
+            AntigravityPermissionMatch.statusMessages(toolName: "run_command", command: "ls")
+                == ["Approve Bash", "Approve Bash: ls"])
+        #expect(
+            AntigravityPermissionMatch.statusMessages(toolName: "write_file", command: "ls")
+                .isEmpty)
+    }
+
     @Test("Any disagreement gives no match")
     func noMatch() {
         let screen = AntigravityPermissionDialog.read(
@@ -195,11 +214,25 @@ struct AntigravityPermissionDialogTests {
         #expect(
             AntigravityPermissionMatch.match(
                 status: approve("date > c.txt"), event: event, dialog: screen) == nil)
-        // A brief message carries no command.
+        // A brief message, but the screen shows another command than the hook.
         let brief = AntigravityTerminalStatus(
             state: .blocked, kind: .permission, message: "Approve Bash")
+        let otherScreen = AntigravityPermissionDialog.read(
+            dialog(command: ["date > c.txt"], prefix: "date"))
         #expect(
-            AntigravityPermissionMatch.match(status: brief, event: event, dialog: screen) == nil)
+            AntigravityPermissionMatch.match(status: brief, event: event, dialog: otherScreen)
+                == nil)
+        // A brief message with no dialog on screen.
+        #expect(
+            AntigravityPermissionMatch.match(status: brief, event: event, dialog: nil) == nil)
+        // Another label, or a brief message with extra text.
+        for text in ["Approve Edit", "Approve Bash:", "Approve Bash please", "approve bash"] {
+            let status = AntigravityTerminalStatus(
+                state: .blocked, kind: .permission, message: text)
+            #expect(
+                AntigravityPermissionMatch.match(status: status, event: event, dialog: screen)
+                    == nil)
+        }
         // A cut or changed message.
         let inexact = AntigravityTerminalStatus(
             state: .blocked, kind: .permission, message: "Approve Bash: date > b.txt",
