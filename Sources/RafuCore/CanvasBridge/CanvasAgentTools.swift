@@ -727,7 +727,7 @@ public nonisolated struct CanvasAgentToolCall: Codable, Hashable, Sendable {
                 guard let agent, let known = CanvasAgentConfigureAgent(agent: agent) else {
                     throw .invalidArgumentReason(
                         key: model != nil ? "model" : "effort",
-                        reason: "model and effort need agent claude or codex")
+                        reason: "model and effort need agent claude, codex or agy")
                 }
                 if let effort, !known.efforts.contains(effort) || effort == "auto" {
                     throw .invalidArgumentReason(
@@ -1084,8 +1084,9 @@ public nonisolated enum CanvasAgentShellRefusal: Equatable, Sendable {
 }
 
 public nonisolated enum CanvasAgentLaunch {
-    /// Agent name → executable name on `PATH`. Only `claude` and `codex` attach
-    /// to the Ensemble bridge; the others run as ordinary terminal programs.
+    /// Agent name → executable name on `PATH`. Only `claude`, `codex` and `agy`
+    /// attach to the Ensemble bridge (`attachesToBridge`); the others run as
+    /// ordinary terminal programs.
     public static let executables: [String: String] = [
         "claude": "claude", "codex": "codex", "opencode": "opencode", "gemini": "gemini",
         "cursor": "cursor-agent", "cursor-agent": "cursor-agent", "kimi": "kimi", "cline": "cline",
@@ -1112,6 +1113,14 @@ public nonisolated enum CanvasAgentLaunch {
     /// The Antigravity CLI executable. Its first task goes after `-i`.
     public static let antigravityExecutable = "agy"
 
+    /// True for an agent that joins Ensemble message links through Rafu's
+    /// wrapper: Claude Code, Codex, and Antigravity (`agy` or `antigravity`).
+    /// Antigravity gets Rafu's tools only after the reviewed Connect in
+    /// Settings (`AntigravityToolServerConfiguration`).
+    public static func attachesToBridge(_ agent: String) -> Bool {
+        agent == "claude" || agent == "codex" || executable(for: agent) == antigravityExecutable
+    }
+
     /// True when the line Rafu types for this `terminal_create` or
     /// `terminal_send` call starts `agy`: the agent name `agy` or
     /// `antigravity`, or a command whose program is `agy`. Typing such a line
@@ -1130,7 +1139,8 @@ public nonisolated enum CanvasAgentLaunch {
     }
 
     /// The launch vector with model and effort flags before the task:
-    /// Claude `--model X --effort Y`, Codex `-m X -c model_reasoning_effort="Y"`.
+    /// Claude `--model X --effort Y`, Codex `-m X -c model_reasoning_effort="Y"`,
+    /// Antigravity `--model X --effort Y` (its task follows as `-i <task>`).
     /// `fullAccess` adds Codex's bypass flag first (Codex only). nil when
     /// model, effort or full access is given for another agent or fails its
     /// allowlist; `auto` is not a launch effort.
@@ -1481,7 +1491,7 @@ public nonisolated enum CanvasAgentToolCatalog {
             )
         case .terminalCreate:
             return (
-                "Add a terminal node. With agent (claude, codex, opencode, gemini, cursor, kimi, cline, agy) or command (an argument array, never a shell string) Rafu starts the shell in the visible node and types that command. prompt gives claude, codex or agy its first task. A prompt or command is typed as one line (see the limits on those arguments), so a long brief goes in a file or a note and the prompt names it. link true also adds a message link from your node to the new one: use it for every claude or codex peer, even one meant for the user (pause the link for quiet, do not skip it). Starting can move the user's view to the node. The reply has state: running means the shell is up and Rafu is typing the line; stopped means the node exists and the line is queued, not typed. Read state, then ensemble_describe and list_connections, before you tell the user an agent runs. The agent needs a few seconds to connect: wait until list_connections shows it connected, then send_message. Starting asks the user unless Agent control is Allow.",
+                "Add a terminal node. With agent (claude, codex, opencode, gemini, cursor, kimi, cline, agy) or command (an argument array, never a shell string) Rafu starts the shell in the visible node and types that command. prompt gives claude, codex or agy its first task. A prompt or command is typed as one line (see the limits on those arguments), so a long brief goes in a file or a note and the prompt names it. link true also adds a message link from your node to the new one: use it for every claude, codex or agy peer, even one meant for the user (pause the link for quiet, do not skip it). Starting can move the user's view to the node. The reply has state: running means the shell is up and Rafu is typing the line; stopped means the node exists and the line is queued, not typed. Read state, then ensemble_describe and list_connections, before you tell the user an agent runs. The agent needs a few seconds to connect: wait until list_connections shows it connected, then send_message. Starting asks the user unless Agent control is Allow.",
                 schema(
                     [
                         "title": title,
@@ -1501,19 +1511,19 @@ public nonisolated enum CanvasAgentToolCatalog {
                             ]),
                         "prompt": property(
                             "string",
-                            "First task for claude or codex, typed as one argument of the launch line: at most \(CanvasAgentToolCall.maximumCommandArgumentBytes) bytes, newlines become spaces. For a longer brief write a file or a note and pass a one-line prompt that names the path or note title and what to do with it. Do not tell the agent to wait or poll for messages; a message starts its next turn. If you will send more tasks to a linked peer, say so here, for example: Also do the tasks that <your @mention or node ID> sends you through the Ensemble channel, and reply to it with send_message. A Claude peer does channel tasks only when this prompt permits them.",
+                            "First task for claude, codex or agy, typed as one argument of the launch line: at most \(CanvasAgentToolCall.maximumCommandArgumentBytes) bytes, newlines become spaces. For a longer brief write a file or a note and pass a one-line prompt that names the path or note title and what to do with it. Do not tell the agent to wait or poll for messages; a message starts its next turn. If you will send more tasks to a linked peer, say so here, for example: Also do the tasks that <your @mention or node ID> sends you through the Ensemble channel, and reply to it with send_message. A Claude peer does channel tasks only when this prompt permits them.",
                             ["maxLength": CanvasAgentToolCall.maximumCommandArgumentBytes]),
                         "model": property(
                             "string",
-                            "Optional model for claude (--model) or codex (-m), for example sonnet or gpt-5. Lowercase letters, digits, '.', '-', '_'."
+                            "Optional model for claude (--model), codex (-m) or agy (--model), for example sonnet, gpt-5 or gemini-4-neon-high. Lowercase letters, digits, '.', '-', '_'."
                         ),
                         "effort": property(
                             "string",
-                            "Optional effort for claude (--effort: low, medium, high, xhigh, max) or codex (model_reasoning_effort: low, medium, high).",
+                            "Optional effort for claude (--effort: low, medium, high, xhigh, max), codex (model_reasoning_effort: low, medium, high) or agy (--effort: low, medium, high, xhigh, max).",
                             ["enum": ["low", "medium", "high", "xhigh", "max"]]),
                         "link": property(
                             "boolean",
-                            "Also add a message link from your node to the new terminal, Paused until you call link_set_state live. Do this for a claude or codex peer; the link turns Live when both run an agent."
+                            "Also add a message link from your node to the new terminal, Paused until you call link_set_state live. Do this for a claude, codex or agy peer; the link turns Live when both run an agent."
                         ),
                         "access": property(
                             "string",
@@ -1601,11 +1611,11 @@ public nonisolated enum CanvasAgentToolCatalog {
         let efforts = CanvasAgentConfigureAgent.allCases.map {
             "\($0.rawValue): \($0.efforts.joined(separator: ", "))"
         }.joined(separator: "; ")
-        let modes = CanvasAgentConfigureAgent.allCases.map {
+        let modes = CanvasAgentConfigureAgent.allCases.filter { !$0.modes.isEmpty }.map {
             "\($0.rawValue): \($0.modes.joined(separator: ", "))"
         }.joined(separator: "; ")
         return (
-            "Change the model, effort or mode of a claude or codex agent running in a terminal node, also in the middle of its conversation. Claude Code changes model and effort in place (Rafu types /model and /effort); a mode change, and every Codex change, uses strategy resume: the agent quits and resumes the same conversation with the new flags. Refused with agent_busy while the agent is mid-turn; pass queue true to run the change when the turn ends. The result has strategy (in_place, resume or queued), confirmed (the terminal showed the new value) and readback (the newest terminal lines, scrubbed). Say whether it was confirmed; never retry on your own. Only a terminal you created. Asks the user unless Agent control is Allow; a resume always asks. Codex mode full removes approval prompts and the sandbox: it is refused until the user turns on Settings > Ensemble > Allow Full access agents.",
+            "Change the model, effort or mode of a claude, codex or agy agent running in a terminal node, also in the middle of its conversation. Claude Code changes model and effort in place (Rafu types /model and /effort); a mode change, and every Codex change, uses strategy resume: the agent quits and resumes the same conversation with the new flags. Antigravity (agy) changes effort in place (/effort) and its model by resume in the same folder; Rafu does not change the agy mode. Refused with agent_busy while the agent is mid-turn; pass queue true to run the change when the turn ends. The result has strategy (in_place, resume or queued), confirmed (the terminal showed the new value) and readback (the newest terminal lines, scrubbed). Say whether it was confirmed; never retry on your own. Only a terminal you created. Asks the user unless Agent control is Allow; a resume always asks. Codex mode full removes approval prompts and the sandbox: it is refused until the user turns on Settings > Ensemble > Allow Full access agents.",
             schema(
                 [
                     "node_id": nodeID,
@@ -1621,7 +1631,7 @@ public nonisolated enum CanvasAgentToolCatalog {
                         ["enum": CanvasAgentConfigurePlan.allModes.sorted()]),
                     "strategy": property(
                         "string",
-                        "in_place (Claude Code only) or resume. Default: in_place for Claude Code, resume for Codex.",
+                        "in_place (Claude Code, and agy for effort only) or resume. Default: in_place for Claude Code, resume for Codex; for agy, resume with a model, else in_place.",
                         ["enum": CanvasAgentConfigureStrategy.allCases.map(\.rawValue)]),
                     "queue": property(
                         "boolean", "If the agent is mid-turn, run the change when the turn ends."),

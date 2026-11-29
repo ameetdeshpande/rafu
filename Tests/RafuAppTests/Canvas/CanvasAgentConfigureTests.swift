@@ -467,3 +467,116 @@ struct CanvasAgentConfigureFullAccessTests {
         #expect(fixture.base.fake.typed.isEmpty)
     }
 }
+
+@Suite("agent_configure for Antigravity")
+@MainActor
+struct CanvasAgentConfigureAntigravityTests {
+    /// `agy` quits on `/exit`, prints its resume hint, and starts again on
+    /// the typed resume line.
+    private func antigravity(hint: String?) -> FakeAgentTerminal {
+        let fake = FakeAgentTerminal()
+        fake.state = nil
+        fake.front = .agy
+        fake.sessionID = nil
+        fake.lines = ["Antigravity", "> "]
+        fake.answer = { fake, line in
+            if line == "/exit" {
+                fake.front = nil
+                if let hint { fake.lines.append(hint) }
+                fake.lines.append("$ ")
+            } else if line.hasPrefix("agy ") {
+                fake.front = .agy
+            }
+        }
+        return fake
+    }
+
+    @Test("Without a session id, the runner reads the fresh exit hint and resumes")
+    func resumeFromTheExitHint() async throws {
+        let fake = antigravity(hint: "Resume with: agy --conversation=abc-123")
+        // An old hint with another id is already on screen; only fresh lines count.
+        fake.lines.insert("agy --conversation=old-999", at: 0)
+        let plan = try CanvasAgentConfigurePlan.make(
+            agent: .agy, request: .init(model: "gemini-4-neon-high"), strategy: nil,
+            sessionID: nil)
+        let outcome = await CanvasAgentConfigureRunner.run(
+            plan, request: .init(model: "gemini-4-neon-high"), terminal: fake.terminal,
+            title: "Docs")
+        #expect(outcome.completed)
+        #expect(
+            fake.typed == ["/exit", "agy --conversation=abc-123 --model gemini-4-neon-high"])
+        #expect(outcome.message.contains("Antigravity in “Docs” quit"))
+    }
+
+    @Test("No exit hint: Rafu stops after the quit and says so")
+    func noHintStops() async throws {
+        let fake = antigravity(hint: nil)
+        let plan = try CanvasAgentConfigurePlan.make(
+            agent: .agy, request: .init(model: "m"), strategy: nil, sessionID: nil)
+        let outcome = await CanvasAgentConfigureRunner.run(
+            plan, request: .init(model: "m"), terminal: fake.terminal, title: "Docs")
+        #expect(!outcome.completed)
+        #expect(outcome.message == CanvasAgentConfigureRunner.exitHintMissing)
+        #expect(fake.typed == ["/exit"])
+    }
+
+    @Test("Effort in place: Rafu types /effort and reads Effort set to …")
+    func effortInPlace() async throws {
+        let fake = antigravity(hint: nil)
+        fake.answer = { fake, line in
+            if line.hasPrefix("/effort ") {
+                fake.lines.append("Effort set to \(line.dropFirst(8))")
+            }
+        }
+        let plan = try CanvasAgentConfigurePlan.make(
+            agent: .agy, request: .init(effort: "high"), strategy: nil, sessionID: nil)
+        let outcome = await CanvasAgentConfigureRunner.run(
+            plan, request: .init(effort: "high"), terminal: fake.terminal, title: "Docs")
+        #expect(outcome.confirmed)
+        #expect(fake.typed == ["/effort high"])
+    }
+
+    @Test(
+        "A model that agy models did not list is refused before the quit; an empty list does not block"
+    )
+    func modelCheck() async throws {
+        let fixture = try await ConfigureFixture(title: "Docs", agent: "agy")
+        let fake = antigravity(hint: nil)
+        let suite = TestDefaultsSuite.name("dev.rafu.agent-configure-agy-models")
+        defer { TestDefaultsSuite.remove(suite) }
+        let cache = ConductorDiscoveredModelCache(
+            store: ConductorDiscoveredModelStore(suiteName: suite))
+        let call = try fixture.call(["model": "gemini-9-unknown"])
+
+        let empty = CanvasAgentActions.prepareConfigure(
+            call, caller: fixture.caller(), terminal: fake.terminal, models: cache)
+        guard case .success(let prepared) = empty else {
+            Issue.record("An empty model list must not block")
+            return
+        }
+        #expect(prepared.plan.agent == .agy)
+        #expect(prepared.plan.strategy == .resume)
+
+        cache.setModels(
+            (1...8).map {
+                ConductorModelChoice(
+                    id: "gemini-\($0)", displayName: "Gemini \($0)", source: .discovered)
+            }, for: .antigravity)
+        let refused = CanvasAgentActions.prepareConfigure(
+            call, caller: fixture.caller(), terminal: fake.terminal, models: cache)
+        guard case .failure(let failure) = refused else {
+            Issue.record("An unknown model must be refused")
+            return
+        }
+        #expect(failure.code == "invalid_arguments")
+        #expect(failure.message.contains("gemini-9-unknown"))
+        #expect(failure.message.contains("gemini-6"))
+        #expect(!failure.message.contains("gemini-7"))
+        #expect(fake.typed.isEmpty)
+
+        let known = CanvasAgentActions.prepareConfigure(
+            try fixture.call(["model": "gemini-2"]), caller: fixture.caller(),
+            terminal: fake.terminal, models: cache)
+        if case .failure = known { Issue.record("A listed model must pass") }
+    }
+}

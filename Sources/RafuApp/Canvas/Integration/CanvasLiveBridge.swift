@@ -212,7 +212,7 @@ final class CanvasLiveBridge {
                 // reaches here, so PATH order after the user's own startup files
                 // is not guaranteed the way it is for every other shell.
                 notice =
-                    "Agent links are on. If your startup files change PATH, the claude and codex commands can start without Rafu."
+                    "Agent links are on. If your startup files change PATH, the claude, codex and agy commands can start without Rafu."
             }
             revision &+= 1
             return launch
@@ -423,12 +423,23 @@ final class CanvasLiveBridge {
             return endpoint.suspensionReason.status
         }
         guard endpoint.clientID != nil, now().timeIntervalSince(endpoint.lastSeen) < 15 else {
-            return "Run claude or codex to connect"
+            return "Run claude, codex or agy to connect"
         }
         if endpoint.provider == "codex", endpoint.threadID == nil {
             return "Codex: ask it to list Ensemble connections"
         }
-        return "\(endpoint.provider == "claude" ? "Claude" : "Codex") connected"
+        switch endpoint.provider {
+        case "claude": return "Claude connected"
+        case "agy": return "Antigravity connected"
+        default: return "Codex connected"
+        }
+    }
+
+    /// Providers whose messages wait in the terminal's inbox: Claude Code
+    /// (channel push, plus `receive_messages`) and Antigravity (only
+    /// `receive_messages`). Codex takes each message as a new turn.
+    private static func usesInbox(_ provider: String?) -> Bool {
+        provider == "claude" || provider == "agy"
     }
 
     private static let unregistered = CanvasBridgeResponse(
@@ -494,7 +505,7 @@ final class CanvasLiveBridge {
         guard
             [
                 "bind", "suspend", "resume", "release", "register", "list", "send", "receive",
-                "unregister",
+                "heartbeat", "unregister",
                 "tool", CanvasChannelPrompt.launchOperation, CanvasAgentFullAccess.grantOperation,
             ].contains(request.operation)
                 || CanvasAgentRequest.operations.contains(request.operation)
@@ -633,7 +644,7 @@ final class CanvasLiveBridge {
             return handleApproval(request, controllerID: controller.id, source: source)
         }
         if request.operation == "register" {
-            guard request.provider == "claude" || request.provider == "codex" else {
+            guard ["claude", "codex", "agy"].contains(request.provider) else {
                 return .init(error: "Unsupported session provider.")
             }
             if request.provider == "codex", request.endpoint != nil || request.executable != nil {
@@ -708,6 +719,11 @@ final class CanvasLiveBridge {
         endpoints[request.token] = source
         switch request.operation {
         case "list": return .init(peers: peers(for: controller.id))
+        case "heartbeat":
+            // Antigravity's heartbeat: the route stays fresh (above) and held
+            // messages are retried. It never takes a message out of the inbox.
+            scheduleFlush(for: controller.id)
+            return .init()
         case "tool":
             guard let call = request.agentCall, let provider = source.provider,
                 let place = location(of: controller.id)
@@ -728,7 +744,7 @@ final class CanvasLiveBridge {
         case "receive":
             // The heartbeat also retries held messages.
             scheduleFlush(for: controller.id)
-            guard source.provider == "claude" else { return .init() }
+            guard Self.usesInbox(source.provider) else { return .init() }
             source.inbox = source.inbox.filter { message in
                 guard let sender = liveTarget(from: controller.id, cardID: message.source) else {
                     return false
@@ -852,7 +868,7 @@ final class CanvasLiveBridge {
         guard var target = endpoints[targetToken] else { return .cancelled }
         sentAt.removeAll { now().timeIntervalSince($0) > 60 }
         guard sentAt.count < 20 else { return .rateLimited }
-        if target.provider == "claude" {
+        if Self.usesInbox(target.provider) {
             guard target.inbox.count < 16 else { return .inboxFull }
             target.inbox.append(message)
             endpoints[targetToken] = target
@@ -901,6 +917,11 @@ final class CanvasLiveBridge {
             // the text covers both cases.
             text +=
                 " Codex takes it as a new turn when its current turn ends. If Codex waits idle at its prompt and does not start, start it with terminal_send."
+        } else if endpoints.values.contains(where: {
+            $0.controller?.id == route.target && $0.provider == "agy"
+        }) {
+            text +=
+                " Antigravity reads it when it calls receive_messages. If it waits idle at its prompt, tell it with terminal_send to read its Ensemble messages."
         }
         var delivery = CanvasAgentToolResult(message: text)
         delivery.delivered = true

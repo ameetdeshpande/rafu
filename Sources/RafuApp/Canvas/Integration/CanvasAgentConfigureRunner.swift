@@ -69,6 +69,7 @@ extension CanvasAgentConfigureTerminal {
                 switch controller()?.observedAgentProvider {
                 case .claudeCode?: .claude
                 case .codex?: .codex
+                case .antigravity?: .agy
                 default: nil
                 }
             },
@@ -91,6 +92,7 @@ extension CanvasAgentConfigureAgent {
         switch hookProvider.cli {
         case .claudeCode: self = .claude
         case .codex: self = .codex
+        case .antigravity: self = .agy
         default: return nil
         }
     }
@@ -141,11 +143,15 @@ enum CanvasAgentConfigureRunner {
         let name = "\(plan.agent.displayName) in “\(CanvasAgentText.singleLine(title, limit: 40))”"
         var before = terminal.viewport() ?? []
         var readback: (confirmed: Bool, text: String)?
+        // The viewport just before the exit line: only lines new since then
+        // can hold the resume hint the agent prints when it quits.
+        var beforeExit: [String] = []
         for item in plan.steps {
             switch item {
             case .agentLine(let line):
                 guard await type(line, terminal) else { return notTyped(name) }
             case .exitAgent(let line):
+                beforeExit = terminal.viewport() ?? []
                 guard await type(line, terminal) else { return notTyped(name) }
                 _ = await wait(steps: typingSteps, terminal) { terminal.isTypingDone() }
                 let back = await wait(steps: exitSteps, terminal) {
@@ -163,6 +169,20 @@ enum CanvasAgentConfigureRunner {
                     return Outcome(
                         completed: false, confirmed: false, readback: nil,
                         message: "Rafu refused the resume line for \(name).")
+                }
+                guard await type(line, terminal) else { return notTyped(name) }
+                _ = await wait(steps: typingSteps, terminal) { terminal.isTypingDone() }
+            case .resumeFromExitHint(let flags):
+                let fresh = CanvasAgentReadbackMatcher(tokens: [], ignoredLineMarkers: [])
+                    .freshLines(before: beforeExit, after: terminal.viewport() ?? [])
+                guard let id = CanvasAgentExitHint.conversationID(freshLines: fresh),
+                    let base = AgentHistoryResumeCommand.arguments(
+                        for: AgentHistorySessionKey(provider: .antigravity, sessionID: id)),
+                    let line = CanvasAgentShell.commandLine(base + flags)
+                else {
+                    return Outcome(
+                        completed: false, confirmed: false, readback: nil,
+                        message: exitHintMissing)
                 }
                 guard await type(line, terminal) else { return notTyped(name) }
                 _ = await wait(steps: typingSteps, terminal) { terminal.isTypingDone() }
@@ -223,6 +243,10 @@ enum CanvasAgentConfigureRunner {
                 "\(name) quit and Rafu typed the resume line with \(change). Rafu does not read the change back after a resume; ask the user to check the terminal."
         }
     }
+
+    /// The answer when `agy` quit but printed no single, safe resume hint.
+    static let exitHintMissing =
+        "Antigravity quit, but Rafu could not read its conversation id, so it did not resume. Ask the user to run agy -c in that terminal. Do not retry."
 
     private static func notTyped(_ name: String) -> Outcome {
         Outcome(

@@ -31,8 +31,8 @@ public enum AgentHistoryResumeCommand {
     /// (`CanvasAgentConfigurePlan.validate`). Claude: `--model`, `--effort`,
     /// `--permission-mode`. Codex: `-c model="…"`,
     /// `-c model_reasoning_effort="…"`, `-c sandbox_mode="…"` after
-    /// `resume <id>`. Antigravity has no flags here yet: an empty request
-    /// gives the plain resume vector, any other request gives `nil`.
+    /// `resume <id>`. Antigravity: `--model`, `--effort` after
+    /// `--conversation=<id>`; it has no mode, so a mode gives `nil`.
     public static func arguments(
         for key: AgentHistorySessionKey, model: String?, effort: String?, mode: String?
     ) -> [String]? {
