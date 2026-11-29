@@ -108,6 +108,7 @@ An agent ran `pkill -f "swift test"` to stop its own test run. The pattern match
 - **Why.** One Mac holds many checkouts and agent sessions. A name or command-line pattern is global, and `pgrep -f "$w"` (the worktree sweep below) is only safe because it checks one worktree path.
 - **If a run of yours must stop and you have no pid.** Wait for it, or ask the coordinator. The AGENTS rule for Rafu apps is the same idea: `pgrep -x RafuLightning` only, never a bare `Rafu`.
 - **Evidence.** One incident; the "Terminated: 15" text was seen in the coordinator's serial run. No measurement.
+- **The launch script follows the same rule (2026-11-29).** `script/build_and_run.sh` used `pkill -x RafuLightning` before each launch, and `--verify` used `pgrep -x`. Each worktree stages its own `dist/Rafu Lightning.app` with the same process name, so a launch check in a worktree stopped the user's Rafu Lightning from the main checkout. The script now stops and checks only processes whose executable path (`ps -o comm=`) is this checkout's `$APP_BINARY` (`own_app_pids`). Check: start Rafu Lightning from `main`, run `./script/build_and_run.sh --verify` in a worktree, and `pgrep -x RafuLightning` still lists the `main` copy.
 
 ## Reclaiming worktree build caches (verified 2026-07-26)
 

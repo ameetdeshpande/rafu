@@ -94,8 +94,23 @@ APP_ICON_NAME="Rafu.icns"
 APP_ICON="$APP_RESOURCES/$APP_ICON_NAME"
 
 cd "$ROOT_DIR"
+
+# The process ids of the app bundle that THIS checkout builds. Each worktree
+# stages its own dist/ copy with the same process name, so a bare
+# `pkill -x` would also stop the copy that another checkout (or the user) runs.
+own_app_pids() {
+  local pid
+  for pid in $(pgrep -x "$APP_EXECUTABLE" 2>/dev/null); do
+    if [[ "$(ps -o comm= -p "$pid" 2>/dev/null)" == "$APP_BINARY" ]]; then
+      echo "$pid"
+    fi
+  done
+}
+
 if [[ "$STOPS_EXISTING_APP" == true ]]; then
-  pkill -x "$APP_EXECUTABLE" >/dev/null 2>&1 || true
+  for pid in $(own_app_pids); do
+    kill "$pid" >/dev/null 2>&1 || true
+  done
 fi
 
 # Stamp the selected SDK into every binary (LC_BUILD_VERSION `sdk`). SwiftPM's
@@ -527,7 +542,7 @@ case "$MODE" in
   --verify|verify)
     open_app
     for _ in {1..30}; do
-      if pgrep -x "$APP_EXECUTABLE" >/dev/null; then
+      if [[ -n "$(own_app_pids)" ]]; then
         exit 0
       fi
       sleep 0.1
