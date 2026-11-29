@@ -676,7 +676,7 @@ private func canvasToolText(_ reply: Data) throws -> (text: String, failed: Bool
 
 @Test func canvasMessagingToolDescriptionsStateHowCodexReceives() throws {
     let receive = try canvasToolDescription(provider: "codex", "receive_messages")
-    #expect(receive.contains("Claude Code only"))
+    #expect(receive.contains("Claude Code and Antigravity"))
     #expect(receive.contains("Codex: do not call this"))
     let send = try canvasToolDescription(provider: "codex", "send_message")
     #expect(send.contains("A Codex peer reads it when its current turn ends."))
@@ -735,4 +735,119 @@ private func canvasToolText(_ reply: Data) throws -> (text: String, failed: Bool
     let text = String(decoding: reply, as: UTF8.self)
     #expect(text.contains("Agent control is Off"))
     #expect(text.contains("\"isError\":true"))
+}
+
+// MARK: Antigravity (agy): a tools-only peer
+
+@Test func canvasAntigravityRegistersWithNoChannelCapability() throws {
+    let capture = CanvasExchangeCapture()
+    let server = capture.server(provider: "agy")
+    #expect(server.register())
+    #expect(capture.requests.withLock { $0.last?.provider } == "agy")
+    let data = try #require(server.handle(canvasRPC("initialize")))
+    let object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let result = try #require(object["result"] as? [String: Any])
+    let capabilities = try #require(result["capabilities"] as? [String: Any])
+    #expect(capabilities["experimental"] == nil)
+    #expect(capabilities["tools"] != nil)
+}
+
+@Test func canvasAntigravityHeartbeatNeverTakesAMessage() throws {
+    let capture = CanvasExchangeCapture()
+    capture.response.withLock {
+        $0 = CanvasBridgeResponse(messages: [.init(id: "m1", source: "peer", text: "Hello")])
+    }
+    let server = capture.server(provider: "agy")
+    #expect(server.register())
+    _ = try server.handle(canvasRPC("notifications/initialized", id: nil))
+    server.receiveChannelMessages()
+    server.receiveChannelMessages()
+    let operations = capture.operations()
+    #expect(operations.filter { $0 == "heartbeat" }.count == 2)
+    #expect(!operations.contains("receive"))
+    // No channel notification is ever written for agy.
+    #expect(capture.output.withLock { $0.isEmpty })
+}
+
+@Test func canvasAntigravityHeartbeatErrorRegistersAgain() throws {
+    let capture = CanvasExchangeCapture()
+    let server = capture.server(provider: "agy")
+    #expect(server.register())
+    _ = try server.handle(canvasRPC("notifications/initialized", id: nil))
+    capture.responses.withLock { $0["heartbeat"] = CanvasBridgeResponse(error: "Paused.") }
+    server.receiveChannelMessages()
+    #expect(!server.isRegistered)
+}
+
+@Test func canvasAntigravityReceiveMessagesGivesTheFramedText() throws {
+    let capture = CanvasExchangeCapture()
+    let source = UUID().uuidString
+    capture.responses.withLock {
+        $0["receive"] = CanvasBridgeResponse(messages: [
+            .init(id: "m1", source: source, text: "hello agy", sourceMention: "@lead")
+        ])
+    }
+    let server = capture.server(provider: "agy")
+    #expect(server.register())
+    let reply = try #require(
+        server.handle(canvasRPC("tools/call", params: ["name": "receive_messages"])))
+    let answer = try canvasToolText(reply)
+    #expect(answer.failed == false)
+    #expect(answer.text.contains("hello agy"))
+    #expect(answer.text.contains("@lead"))
+    #expect(!answer.text.contains("\"messages\""))
+
+    capture.responses.withLock { $0["receive"] = CanvasBridgeResponse() }
+    let empty = try canvasToolText(
+        try #require(server.handle(canvasRPC("tools/call", params: ["name": "receive_messages"]))))
+    #expect(empty.text == CanvasBridgeMCPServer.noMessageText)
+    #expect(empty.failed == false)
+}
+
+@Test func canvasAntigravityFramedMessagesKeepTheChannelBounds() {
+    let large = String(repeating: "a", count: CanvasBridgeMCPServer.maximumTextBytes + 1)
+    #expect(
+        CanvasBridgeMCPServer.framedMessages([.init(id: "m1", source: "peer", text: large)])
+            == nil)
+    let two = CanvasBridgeMCPServer.framedMessages([
+        .init(id: "m1", source: "peer", text: "one"), .init(id: "m2", source: "peer", text: "two"),
+    ])
+    #expect(two?.contains("\n\n") == true)
+}
+
+@Test func canvasAntigravityInstructionsTeachReceiveMessages() throws {
+    let agy = try canvasInitializeInstructions(provider: "agy")
+    #expect(agy.contains("Messages wait until you call receive_messages"))
+    #expect(agy.contains("Never poll."))
+    #expect(agy.contains("claude, codex or agy"))
+    #expect(agy.utf8.count < 4_000)
+    let claude = try canvasInitializeInstructions(provider: "claude")
+    #expect(!claude.contains("Messages wait until you call receive_messages"))
+    #expect(claude.utf8.count < 4_000)
+}
+
+@Test func canvasInertServerAnswersWithNoTools() throws {
+    func reply(_ data: Data) throws -> [String: Any] {
+        let answer = try #require(CanvasBridgeMCPServer.inertReply(to: data))
+        #expect(answer.last == 10)
+        return try #require(JSONSerialization.jsonObject(with: answer) as? [String: Any])
+    }
+    let initialize = try reply(canvasRPC("initialize"))
+    let result = try #require(initialize["result"] as? [String: Any])
+    #expect(result["instructions"] as? String == CanvasBridgeMCPServer.inertInstructions)
+    let capabilities = try #require(result["capabilities"] as? [String: Any])
+    #expect(capabilities["experimental"] == nil)
+    let list = try reply(canvasRPC("tools/list", id: 2))
+    #expect(((list["result"] as? [String: Any])?["tools"] as? [Any])?.isEmpty == true)
+    let ping = try reply(canvasRPC("ping", id: 3))
+    #expect(ping["result"] is [String: Any])
+    let unknown = try reply(canvasRPC("tools/call", params: ["name": "list_connections"], id: 4))
+    #expect((unknown["error"] as? [String: Any])?["code"] as? Int == -32601)
+    let bad = try reply(Data("{not json".utf8))
+    #expect((bad["error"] as? [String: Any])?["code"] as? Int == -32700)
+    #expect(
+        CanvasBridgeMCPServer.inertReply(to: try canvasRPC("notifications/initialized", id: nil))
+            == nil)
+    let oversized = Data(repeating: 0x20, count: CanvasBridgeMCPServer.maximumFrameBytes + 1)
+    #expect(try reply(oversized)["error"] != nil)
 }

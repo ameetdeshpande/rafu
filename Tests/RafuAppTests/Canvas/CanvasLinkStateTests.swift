@@ -29,6 +29,9 @@ struct CanvasLinkStateTests {
             CanvasLinkStateMapper.resolve(
                 isEnabled: true, from: .notConnected, to: .connected, failure: nil)
                 == .disconnected(.agentNotRunning))
+        #expect(
+            CanvasLinkDisconnectReason.agentNotRunning.message
+                == "Run claude, codex or agy in both terminals to use this link.")
     }
 
     @Test("A changed conversation or lost transport is a disconnect with its own reason")

@@ -27,7 +27,7 @@ struct CanvasAgentCaller {
     var agentName: String {
         // A voice call is the user speaking through Rafu, not a terminal agent.
         if provider == "voice" { return "Rafu (voice)" }
-        let vendor = provider == "codex" ? "Codex" : "Claude"
+        let vendor = CanvasAgentNoticeText.vendor(provider: provider)
         return "\(vendor) — \(CanvasAgentText.singleLine(card.title, limit: 40))"
     }
 }
@@ -804,7 +804,7 @@ enum CanvasAgentActions {
             report, title: card.title, kind: .create, lineBytes: line.utf8.count,
             isVoice: isVoice)
         // Voice has no node to link from (ADR 0035).
-        if !isVoice, call.link != true, call.agent == "claude" || call.agent == "codex" {
+        if !isVoice, call.link != true, call.agent.map(CanvasAgentLaunch.attachesToBridge) == true {
             message += " Next: edge_create kind message to it, then link_set_state live."
         }
         if call.grantsFullAccess {
@@ -870,7 +870,7 @@ enum CanvasAgentActions {
         do {
             let linkState = try linkSetState(live, board: caller.board)
             let connects =
-                call.agent == "claude" || call.agent == "codex"
+                call.agent.map(CanvasAgentLaunch.attachesToBridge) == true
                 ? "Its agent needs a few seconds to connect: wait until list_connections shows it connected, then send_message."
                 : nil
             result.message = [
@@ -1140,7 +1140,7 @@ enum CanvasAgentActions {
         let state = CanvasLiveBridge.shared.linkState(of: edge, in: board)
         var message = "The link is \(state.word.lowercased())."
         if call.state == "live", state.kind != .live {
-            message += " It turns Live when both terminals run claude or codex."
+            message += " It turns Live when both terminals run claude, codex or agy."
         }
         return ok(message, edge: edge.id)
     }

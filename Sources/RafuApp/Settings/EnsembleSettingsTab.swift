@@ -2,8 +2,9 @@ import RafuCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Settings > Ensemble: installs the Rafu agent skill that teaches Claude Code
-/// and Codex to use the Ensemble tools.
+/// Settings > Ensemble: the agent prompt switches, the reviewed Antigravity
+/// tool entry, and the Rafu agent skill that teaches Claude Code, Codex and
+/// Antigravity to use the Ensemble tools.
 struct EnsembleSettingsSection: View {
     @State private var model = EnsembleSettingsModel()
     @State private var isFolderImporterPresented = false
@@ -33,6 +34,8 @@ struct EnsembleSettingsSection: View {
         } footer: {
             Text(EnsembleAntigravityTrustCopy.footer)
         }
+
+        AntigravityToolServerSettingsSection()
 
         Section {
             Toggle(EnsembleFullAccessCopy.toggle, isOn: $allowsFullAccessAgents)

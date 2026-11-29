@@ -78,6 +78,18 @@ struct CanvasAgentProvenanceTests {
                 == "Codex moved Terminal 2")
         #expect(CanvasAgentNoticeText.vendor(provider: "codex") == "Codex")
         #expect(CanvasAgentNoticeText.vendor(provider: "claude") == "Claude")
+        #expect(CanvasAgentNoticeText.vendor(provider: "agy") == "Antigravity")
+    }
+
+    @Test("An Antigravity edit shows the Antigravity mark")
+    func antigravityMark() {
+        let mark = CanvasAgentProvenanceRecord(
+            boardID: CanvasID(), cardID: CanvasCardID(), agentName: "Antigravity",
+            provider: "agy", action: CanvasAgentTool.noteCreate.actionTitle, verb: "added",
+            date: Date(), changeStamp: 1)
+        #expect(mark.cli == .antigravity)
+        #expect(mark.byline == "Added by Antigravity")
+        #expect(mark.symbol == nil)
     }
 
     @Test("The store keeps 200 records and returns the newest for a card")

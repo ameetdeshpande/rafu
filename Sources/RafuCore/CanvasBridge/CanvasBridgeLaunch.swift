@@ -23,7 +23,10 @@ public nonisolated enum CanvasBridgeLaunch {
     /// entry in the same pid is a loop through a wrapper, never a nested agent start.
     public static let launchPIDKey = "RAFU_CANVAS_LAUNCH_PID"
 
-    /// The exact text of the `claude`/`codex` wrapper in a terminal's private folder.
+    /// The commands that get a Rafu wrapper in each Ensemble terminal's private folder.
+    public static let wrapperProviders = ["claude", "codex", "agy"]
+
+    /// The exact text of a provider wrapper in a terminal's private folder.
     /// The terminal bootstrap writes it and `resolve` recognizes it: one source of truth.
     public static func wrapperScript(provider: String) -> String {
         "#!/bin/sh\nexec \"$RAFU_CANVAS_BRIDGE_CLI\" _canvas-agent \(provider) \"$@\""
@@ -41,7 +44,7 @@ public nonisolated enum CanvasBridgeLaunch {
         defer { try? handle.close() }
         guard let data = try? handle.read(upToCount: 256) else { return false }
         let text = String(decoding: data, as: UTF8.self)
-        return ["claude", "codex"].contains { provider in
+        return wrapperProviders.contains { provider in
             let script = wrapperScript(provider: provider)
             return text == script || text == script + "\n"
         }
@@ -50,13 +53,29 @@ public nonisolated enum CanvasBridgeLaunch {
     public static func plan(
         provider: String, arguments: [String], environment: [String: String]
     ) throws -> CanvasBridgeAgentLaunch {
-        guard provider == "claude" || provider == "codex" else {
+        try plan(
+            provider: provider, arguments: arguments, environment: environment, identity: nil,
+            sendsPermissionRules: AntigravityToolServerConfiguration.sendsPermissionRules)
+    }
+
+    /// `identity` names the app variant for the Antigravity entry (`nil`: the
+    /// running app). Tests pass both seams.
+    static func plan(
+        provider: String, arguments: [String], environment: [String: String],
+        identity: RafuAppIdentity?, sendsPermissionRules: Bool
+    ) throws -> CanvasBridgeAgentLaunch {
+        guard wrapperProviders.contains(provider) else {
             throw LaunchError.unsupportedProvider
         }
         let executable = try resolve(provider: provider, environment: environment)
         var launch = CanvasBridgeAgentLaunch(
             executable: executable, arguments: arguments, environment: environment)
         launch.environment[launchPIDKey] = String(getpid())
+        if provider == "agy" {
+            return try antigravityPlan(
+                launch, arguments: arguments, environment: environment, identity: identity,
+                sendsPermissionRules: sendsPermissionRules)
+        }
         guard shouldAttach(provider: provider, arguments: arguments) else { return launch }
         guard let token = environment["RAFU_CANVAS_TOKEN"], !token.isEmpty,
             let cli = environment["RAFU_CANVAS_BRIDGE_CLI"], cli.hasPrefix("/"),
@@ -96,6 +115,46 @@ public nonisolated enum CanvasBridgeLaunch {
                     // flags reach this terminal's private app-server, never
                     // ~/.codex/config.toml, and no other MCP server is affected.
                     "-c", "mcp_servers.rafu.default_tools_approval_mode=\(try quoted("approve"))",
+                ] + arguments
+        }
+        return launch
+    }
+
+    /// The Antigravity launch. `agy` has no per-launch tool server, so Rafu's
+    /// tools come from the one global entry (`AntigravityToolServerConfiguration`).
+    /// The launcher only sets the marker that makes that entry's server
+    /// active, and only for an interactive start while the entry is connected.
+    /// A read error counts as not connected and never stops the launch.
+    private static func antigravityPlan(
+        _ plain: CanvasBridgeAgentLaunch, arguments: [String], environment: [String: String],
+        identity: RafuAppIdentity?, sendsPermissionRules: Bool
+    ) throws -> CanvasBridgeAgentLaunch {
+        var launch = plain
+        // A marker inherited from an outer agy (a command that agy runs) must not
+        // make a nested print-mode agy take over the terminal's route.
+        launch.environment.removeValue(forKey: AntigravityToolServerConfiguration.attachKey)
+        guard shouldAttach(provider: "agy", arguments: arguments) else { return launch }
+        guard let token = environment["RAFU_CANVAS_TOKEN"], !token.isEmpty,
+            let cli = environment["RAFU_CANVAS_BRIDGE_CLI"], cli.hasPrefix("/"),
+            let socket = environment["RAFU_CANVAS_SOCKET"], socket.hasPrefix("/")
+        else { throw LaunchError.missingBridgeEnvironment }
+        // The terminal status (OSC 7501) that the terminal reads for Up next.
+        launch.environment["AGY_CLI_OSC7501"] = "on"
+        let home =
+            environment["HOME"].flatMap { $0.hasPrefix("/") ? $0 : nil } ?? NSHomeDirectory()
+        let entryName = AntigravityToolServerConfiguration.entryName(for: identity ?? .current)
+        guard
+            AntigravityToolServerConfiguration.readStatus(
+                home: URL(fileURLWithPath: home, isDirectory: true), cliPath: cli,
+                entryName: entryName) == .connected
+        else { return launch }
+        launch.environment[AntigravityToolServerConfiguration.attachKey] = "1"
+        let userSettings = arguments.contains { $0 == "--settings" || $0.hasPrefix("--settings=") }
+        if sendsPermissionRules, !userSettings {
+            launch.arguments =
+                [
+                    "--settings",
+                    AntigravityToolServerConfiguration.settingsArgument(entryName: entryName),
                 ] + arguments
         }
         return launch
@@ -196,33 +255,55 @@ public nonisolated enum CanvasBridgeLaunch {
         {
             return false
         }
-        if provider == "claude" {
+        if provider == "claude" || provider == "agy" {
             if arguments.contains(where: {
                 $0 == "-p" || $0 == "--print" || $0.hasPrefix("--print=")
             }) {
                 return false
             }
-            let subcommands: Set<String> = [
-                "auth", "mcp", "plugin", "plugins", "doctor", "install", "update", "upgrade",
-                "setup-token", "help",
-            ]
-            return !subcommands.contains(firstPositionalArgument(arguments) ?? "")
+            let subcommands: Set<String> =
+                provider == "agy"
+                ? [
+                    "acp", "agent", "agents", "changelog", "conversations", "help", "install",
+                    "mcp", "mic-serve", "models", "plugin", "plugins", "remote-control", "update",
+                ]
+                : [
+                    "auth", "mcp", "plugin", "plugins", "doctor", "install", "update", "upgrade",
+                    "setup-token", "help",
+                ]
+            return !subcommands.contains(
+                firstPositionalArgument(arguments, provider: provider) ?? "")
         }
         let subcommands: Set<String> = [
             "exec", "e", "review", "login", "logout", "mcp", "mcp-server", "app-server",
             "completion", "sandbox", "debug", "apply", "a", "cloud", "features", "help", "app",
             "resume", "fork", "agents",
         ]
-        return !subcommands.contains(firstPositionalArgument(arguments) ?? "")
+        return !subcommands.contains(firstPositionalArgument(arguments, provider: provider) ?? "")
     }
 
-    private static func firstPositionalArgument(_ arguments: [String]) -> String? {
-        let valuedOptions: Set<String> = [
+    /// Options that take the next argument as their value. `agy` has its own
+    /// table: its `-c` is "continue" and takes no value, and its `-p` is print.
+    private static func valuedOptions(provider: String) -> Set<String> {
+        if provider == "agy" {
+            return [
+                "--model", "--effort", "--mode", "--agent", "--add-dir", "--conversation", "-r",
+                "--resume", "--settings", "--project", "--log-file", "--output-format",
+                "--input-format", "--json-schema", "--print-timeout", "-i", "--prompt-interactive",
+            ]
+        }
+        return [
             "--model", "-m", "--profile", "-p", "--config", "-c",
             "--cd", "-C", "--add-dir", "--permission-mode", "--mcp-config", "--system-prompt",
             "--append-system-prompt", "--allowedTools", "--disallowedTools",
             "-a", "--ask-for-approval", "-s", "--sandbox", "--enable", "--disable", "-i", "--image",
         ]
+    }
+
+    private static func firstPositionalArgument(_ arguments: [String], provider: String)
+        -> String?
+    {
+        let valuedOptions = valuedOptions(provider: provider)
         var skipValue = false
         for argument in arguments {
             if skipValue {

@@ -1,7 +1,7 @@
 import Foundation
 
-// `agent_configure`: change the model, effort or mode of a Claude Code or Codex
-// agent that runs in an Ensemble terminal, also in the middle of a
+// `agent_configure`: change the model, effort or mode of a Claude Code, Codex
+// or Antigravity (`agy`) agent that runs in an Ensemble terminal, also in the middle of a
 // conversation. Everything here is pure: allowlists, the ordered steps of each
 // strategy, and the readback matcher. Every typed line is a fixed template
 // plus allowlisted tokens; nothing from the caller is typed as free text.
@@ -11,16 +11,27 @@ import Foundation
 public nonisolated enum CanvasAgentConfigureAgent: String, CaseIterable, Sendable {
     case claude
     case codex
+    case agy
 
-    /// `claude` or `codex` (a `CanvasAgentLaunch` agent name).
+    /// `claude`, `codex`, or an agent name whose executable is `agy`
+    /// (`agy`, `antigravity`; a `CanvasAgentLaunch` agent name).
     public init?(agent: String) {
-        self.init(rawValue: agent)
+        if let known = Self(rawValue: agent) {
+            self = known
+        } else if CanvasAgentLaunch.executable(for: agent)
+            == CanvasAgentLaunch.antigravityExecutable
+        {
+            self = .agy
+        } else {
+            return nil
+        }
     }
 
     public var displayName: String {
         switch self {
         case .claude: "Claude Code"
         case .codex: "Codex"
+        case .agy: "Antigravity"
         }
     }
 
@@ -30,6 +41,7 @@ public nonisolated enum CanvasAgentConfigureAgent: String, CaseIterable, Sendabl
         switch self {
         case .claude: ["low", "medium", "high", "xhigh", "max", "auto"]
         case .codex: ["low", "medium", "high"]
+        case .agy: ["low", "medium", "high", "xhigh", "max"]
         }
     }
 
@@ -38,10 +50,13 @@ public nonisolated enum CanvasAgentConfigureAgent: String, CaseIterable, Sendabl
     /// `full` (`CanvasAgentFullAccess`): no approval prompts and no sandbox,
     /// which the app allows only with the user's Settings switch on and
     /// always asks for. Claude `bypassPermissions` is deliberately absent.
+    /// Antigravity: none. Rafu does not change its mode; the user cycles it
+    /// with Shift+Tab in the terminal.
     public var modes: [String] {
         switch self {
         case .claude: ["default", "accept_edits", "plan"]
         case .codex: ["read_only", "workspace_write", CanvasAgentFullAccess.fullAccess]
+        case .agy: []
         }
     }
 
@@ -60,16 +75,26 @@ public nonisolated enum CanvasAgentConfigureAgent: String, CaseIterable, Sendabl
 
     /// The default strategy: Claude changes model and effort in place; Codex
     /// has no in-place form (its `/model` opens a picker), so it resumes.
-    public var defaultStrategy: CanvasAgentConfigureStrategy {
-        self == .claude ? .inPlace : .resume
+    /// Antigravity changes effort in place (`/effort`), but its `/model` opens
+    /// a picker, so a model change resumes.
+    public func defaultStrategy(for request: CanvasAgentConfigureRequest)
+        -> CanvasAgentConfigureStrategy
+    {
+        switch self {
+        case .claude: .inPlace
+        case .codex: .resume
+        case .agy: request.model == nil ? .inPlace : .resume
+        }
     }
 
     /// The line that quits the agent and leaves the shell. Unverified for
-    /// both CLIs (`/exit`, `/quit`); see the reference note.
+    /// Claude Code and Codex (`/exit`, `/quit`); see the reference note.
+    /// Antigravity: `/exit`, after which it prints `agy --conversation=<id>`.
     public var exitLine: String {
         switch self {
         case .claude: "/exit"
         case .codex: "/quit"
+        case .agy: "/exit"
         }
     }
 }
@@ -187,6 +212,11 @@ public nonisolated enum CanvasAgentConfigureStep: Equatable, Sendable {
     case waitForAgent
     /// Read the viewport and match the agent's answer.
     case readback(CanvasAgentReadbackMatcher)
+    /// Antigravity with no known conversation id: read the resume hint that
+    /// `agy` printed when it quit (`CanvasAgentExitHint`) from the lines that
+    /// are new since the exit step, then type
+    /// `agy --conversation=<id>` plus these flags into the shell.
+    case resumeFromExitHint(flags: [String])
 }
 
 /// Why a plan cannot be made. `code` is the stable word for the caller.
@@ -216,8 +246,16 @@ public nonisolated enum CanvasAgentConfigureRefusal: Error, Equatable, Sendable 
             return
                 "\(agent.displayName) accepts effort \(agent.efforts.joined(separator: ", "))."
         case .invalidMode(let agent):
+            if agent.modes.isEmpty {
+                return
+                    "Rafu does not change the \(agent.displayName) mode. Change it in the terminal with Shift+Tab."
+            }
             return "\(agent.displayName) accepts mode \(agent.modes.joined(separator: ", "))."
         case .unsupportedInPlace(let agent):
+            if agent == .agy {
+                return
+                    "Antigravity cannot change its model in place: /model opens a picker. Use strategy resume: Antigravity quits and resumes the same conversation with the new model."
+            }
             if agent == .codex {
                 return
                     "Codex cannot change its model in place. Use strategy resume: Codex quits and resumes the same conversation."
@@ -278,20 +316,26 @@ public nonisolated struct CanvasAgentConfigurePlan: Equatable, Sendable {
     }
 
     /// The strategy a call runs: the requested one, else the agent's default.
-    /// A Claude mode change has no in-place form.
+    /// A Claude mode change and an Antigravity model change have no in-place
+    /// form.
     public static func strategy(
         for request: CanvasAgentConfigureRequest, agent: CanvasAgentConfigureAgent,
         requested: CanvasAgentConfigureStrategy?
     ) throws(CanvasAgentConfigureRefusal) -> CanvasAgentConfigureStrategy {
-        let strategy = requested ?? agent.defaultStrategy
+        let strategy = requested ?? agent.defaultStrategy(for: request)
         if strategy == .inPlace {
-            if agent == .codex || request.mode != nil { throw .unsupportedInPlace(agent: agent) }
+            if agent == .codex || request.mode != nil
+                || (agent == .agy && request.model != nil)
+            {
+                throw .unsupportedInPlace(agent: agent)
+            }
         }
         return strategy
     }
 
     /// The plan. `sessionID` is the conversation to resume; a resume without
-    /// a safe one is refused.
+    /// a safe one is refused, except for Antigravity with no id at all: it
+    /// reads the id from the resume hint that `agy` prints when it quits.
     public static func make(
         agent: CanvasAgentConfigureAgent, request: CanvasAgentConfigureRequest,
         strategy requested: CanvasAgentConfigureStrategy?, sessionID: String?
@@ -316,6 +360,18 @@ public nonisolated struct CanvasAgentConfigurePlan: Equatable, Sendable {
                         tokens: tokens, ignoredLineMarkers: ["/model", "/effort"])))
             return CanvasAgentConfigurePlan(agent: agent, strategy: strategy, steps: steps)
         case .resume:
+            if agent == .agy, sessionID == nil {
+                // `agy` prints `agy --conversation=<id>` when it quits.
+                return CanvasAgentConfigurePlan(
+                    agent: agent, strategy: strategy,
+                    steps: [
+                        .exitAgent(agent.exitLine),
+                        .resumeFromExitHint(
+                            flags: agent.flags(
+                                model: request.model, effort: request.effort, resume: true)),
+                        .waitForAgent,
+                    ])
+            }
             guard let sessionID,
                 let argv = AgentHistoryResumeCommand.arguments(
                     for: AgentHistorySessionKey(
@@ -325,6 +381,10 @@ public nonisolated struct CanvasAgentConfigurePlan: Equatable, Sendable {
             var steps: [CanvasAgentConfigureStep] = [
                 .exitAgent(agent.exitLine), .shellCommand(argv),
             ]
+            if agent == .agy {
+                // No readback: `agy` prints no reliable model line on resume.
+                steps.append(.waitForAgent)
+            }
             if agent == .codex {
                 // Codex prints its model and effort for `/status` (format
                 // unverified). Claude's banner is not a reliable readback.
@@ -416,23 +476,23 @@ extension CanvasAgentConfigureAgent {
         switch self {
         case .claude: .claudeCode
         case .codex: .codex
+        case .agy: .antigravity
         }
     }
 
-    /// `nil` for a provider that `agent_configure` does not support yet
-    /// (Antigravity).
     init?(historyProvider: AgentHistoryProvider) {
         switch historyProvider {
         case .claudeCode: self = .claude
         case .codex: self = .codex
-        case .antigravity: return nil
+        case .antigravity: self = .agy
         }
     }
 
     /// Launch and resume flags for model and effort. Claude: `--model`,
     /// `--effort` (no `auto` at launch: the flag is left out). Codex: `-m`
     /// at launch, `-c model="…"` on `resume` (where `-m` is refused), and
-    /// `-c model_reasoning_effort="…"` (key name unverified).
+    /// `-c model_reasoning_effort="…"` (key name unverified). Antigravity:
+    /// `--model` and `--effort`, at launch and on `--conversation=<id>`.
     func flags(model: String?, effort: String?, resume: Bool) -> [String] {
         var flags: [String] = []
         switch self {
@@ -442,6 +502,9 @@ extension CanvasAgentConfigureAgent {
         case .codex:
             if let model { flags += resume ? ["-c", "model=\"\(model)\""] : ["-m", model] }
             if let effort { flags += ["-c", "model_reasoning_effort=\"\(effort)\""] }
+        case .agy:
+            if let model { flags += ["--model", model] }
+            if let effort { flags += ["--effort", effort] }
         }
         return flags
     }
@@ -457,6 +520,44 @@ extension CanvasAgentConfigureAgent {
                 return [CanvasAgentFullAccess.codexBypassFlag]
             }
             return ["-c", "sandbox_mode=\"\(value)\""]
+        case .agy:
+            return []
         }
+    }
+}
+
+/// Reads the conversation id from the resume hint that `agy` prints when it
+/// quits: `agy --conversation=<id>` (CHECKED with agy 1.5.20).
+public nonisolated enum CanvasAgentExitHint {
+    static let marker = "agy --conversation="
+
+    /// The one conversation id in `freshLines`, the lines that are new since
+    /// the exit step. `nil` for zero ids, two different ids, or an id that
+    /// `AgentHistoryResumeCommand` would not type. The id is the run of
+    /// letters, digits, `-`, `_` and `.` after the marker, without a trailing
+    /// `.` (the end of a sentence).
+    public static func conversationID(freshLines: [String]) -> String? {
+        var found = Set<String>()
+        for line in freshLines {
+            var searchStart = line.startIndex
+            while let range = line.range(of: marker, range: searchStart..<line.endIndex) {
+                let tail = line[range.upperBound...]
+                var id = String(
+                    String.UnicodeScalarView(
+                        tail.unicodeScalars.prefix { scalar in
+                            switch scalar {
+                            case "a"..."z", "A"..."Z", "0"..."9", "-", "_", ".": true
+                            default: false
+                            }
+                        }))
+                while id.hasSuffix(".") { id.removeLast() }
+                found.insert(id)
+                searchStart = range.upperBound
+            }
+        }
+        guard found.count == 1, let id = found.first,
+            AgentHistoryResumeCommand.isSafeSessionID(id)
+        else { return nil }
+        return id
     }
 }
