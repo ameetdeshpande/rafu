@@ -52,7 +52,9 @@ struct ConductorSettingsSection: View {
                         }
                         .width(min: 140, ideal: 170)
                     }
-                    .frame(height: 30 + 28 * CGFloat(model.rows.count))
+                    // Rows hold a menu picker, so each is about 32 pt, not the
+                    // 28 pt default; a smaller height hid the last agent row.
+                    .frame(height: 32 + 34 * CGFloat(model.rows.count))
                 }
             } header: {
                 Text("Agent CLIs")
