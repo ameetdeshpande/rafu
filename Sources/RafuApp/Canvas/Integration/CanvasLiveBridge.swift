@@ -507,6 +507,7 @@ final class CanvasLiveBridge {
                 "bind", "suspend", "resume", "release", "register", "list", "send", "receive",
                 "heartbeat", "unregister",
                 "tool", CanvasChannelPrompt.launchOperation, CanvasAgentFullAccess.grantOperation,
+                CanvasBridgeAgentProfile.profileOperation,
             ].contains(request.operation)
                 || CanvasAgentRequest.operations.contains(request.operation)
         else {
@@ -517,6 +518,9 @@ final class CanvasLiveBridge {
         }
         if request.operation == CanvasAgentFullAccess.grantOperation {
             return fullAccessGrant(request, controller: controller)
+        }
+        if request.operation == CanvasBridgeAgentProfile.profileOperation {
+            return await agentProfileAnswer(request, controller: controller)
         }
         if request.operation == "suspend" {
             guard request.provider == "codex", source.provider == "codex",
@@ -1134,6 +1138,25 @@ final class CanvasLiveBridge {
         return .init()
     }
 
+    /// The launcher asks, before each `claude` or `codex` start in this
+    /// terminal, which account the node uses. Each refusal makes the launcher
+    /// start nothing; only the `none` answer keeps today's environment.
+    private func agentProfileAnswer(
+        _ request: CanvasBridgeRequest, controller: WorkspaceTerminalController
+    ) async -> CanvasBridgeResponse {
+        guard let provider = request.provider, let kind = AgentProfileKind(rawValue: provider)
+        else { return .init(error: "Only claude and codex have agent profiles.") }
+        guard let place = location(of: controller.id) else {
+            return .init(error: "This terminal session is no longer available.")
+        }
+        let answer = await CanvasAgentProfiles.current.answer(
+            at: CanvasAgentProfilePlace(
+                board: place.board.id, card: place.card.id,
+                workspace: place.session.canvas.workspace),
+            kind: kind, recordsUse: request.attached == true)
+        return .init(agentProfile: answer)
+    }
+
     private func recordClaudeLaunch(
         _ request: CanvasBridgeRequest, controller: WorkspaceTerminalController,
         source: Endpoint
@@ -1272,7 +1295,16 @@ final class CanvasLiveBridge {
                     ? CanvasBridgePeer.mention(for: card.title) : nil,
                 linkState: states[edge.id]?.word.lowercased() ?? "related",
                 pending: targetID.map { heldMessageCount(for: $0) },
-                lastDelivery: targetID.flatMap { lastDeliveryProblem[$0] })
+                lastDelivery: targetID.flatMap { lastDeliveryProblem[$0] },
+                profile: provider.flatMap(AgentProfileKind.init(rawValue:)).flatMap { kind in
+                    let profiles = CanvasAgentProfiles.current
+                    return profiles.agentName(
+                        profiles.account(
+                            at: CanvasAgentProfilePlace(
+                                board: source.board.id, card: card.id,
+                                workspace: source.session.canvas.workspace),
+                            kind: kind))
+                })
         }
         // Bound both the launcher response and the MCP result's second JSON encoding.
         if let encoded = try? JSONEncoder().encode(CanvasBridgeResponse(peers: peers)),

@@ -382,6 +382,8 @@ enum VoiceToolExecutor {
         var call: CanvasAgentToolCall
         do {
             call = try CanvasAgentToolCall.parse(tool: name, arguments: arguments)
+            // Set only by the app below; never trusted from a request.
+            call.profileLines = nil
             try call.validate()
         } catch {
             return failure("invalid_arguments", error.message)
@@ -417,6 +419,19 @@ enum VoiceToolExecutor {
                 if prepared.plan.restartsAgent { decision = .confirm }
             }
         }
+        // A start on another account always shows the Confirm card, also in
+        // Allow and with a session grant, and the card names the profile. It
+        // offers no session grant (`VoiceConfirmRequest.crossesAccounts`).
+        if let planned = await CanvasAgentProfiles.current.createPlan(for: call, caller: caller) {
+            switch planned {
+            case .failure(let error): return failure("invalid_arguments", error.message)
+            case .success(let plan) where plan.crossesAccounts:
+                call.profileLines = await CanvasAgentProfiles.current.questionLines(
+                    plan, caller: caller)
+                decision = .confirm
+            case .success: break
+            }
+        }
         // The same 30-per-minute limit as an agent (`CanvasAgentActions.handle`):
         // a looping backend cannot flood the board.
         if call.risk != .read, !CanvasAgentCenter.shared.admit(host.callerID) {
@@ -424,7 +439,7 @@ enum VoiceToolExecutor {
         }
         if case .confirm = decision {
             let request = VoiceConfirmRequest(call: call, board: board)
-            if !host.hasSessionGrant(request.grantKey) {
+            if request.crossesAccounts || !host.hasSessionGrant(request.grantKey) {
                 if let refused = await askConfirm(request, call: call, caller: caller, host: host) {
                     return refused
                 }
@@ -455,7 +470,9 @@ enum VoiceToolExecutor {
         host: any VoiceToolHost
     ) async -> VoiceToolOutcome? {
         let answer = await host.confirm(request)
-        if answer == .allowForSession { host.grantForSession(request.grantKey) }
+        if answer == .allowForSession, !request.crossesAccounts {
+            host.grantForSession(request.grantKey)
+        }
         guard let refusal = confirmRefusal(for: answer) else { return nil }
         if let log = refusal.log {
             CanvasAgentCenter.shared.record(

@@ -54,7 +54,9 @@ final class CanvasAgentApproval: Identifiable {
 
     var summary: [String] { call.approvalSummary }
     /// A full-access call asks every time; "Always" never covers it.
-    var allowsAlways: Bool { call.risk == .edit && !call.grantsFullAccess }
+    var allowsAlways: Bool {
+        call.risk == .edit && !call.grantsFullAccess && call.profileLines == nil
+    }
 
     fileprivate init(
         boardID: CanvasID, agentName: String, call: CanvasAgentToolCall, created: Date,
@@ -240,6 +242,9 @@ final class CanvasAgentCenter {
 @MainActor
 enum CanvasAgentActions {
     static let deniedMessage = "The user denied this action in Rafu. Do not retry it."
+    /// A start on another account has no question to show. Nothing was started.
+    static let accountChangedReason =
+        "This start uses another account than this node, and the user was not asked. Nothing started. Call terminal_create again."
     static let pendingMessage =
         "Waiting for the user to approve this action in Rafu. Call action_status with this request_id later."
     static let hiddenMessage =
@@ -266,6 +271,8 @@ enum CanvasAgentActions {
         -> CanvasBridgeResponse
     {
         var call = original
+        // Set only by the app below; never trusted from a request.
+        call.profileLines = nil
         do { try call.validate() } catch { return .init(error: error.message) }
         let center = CanvasAgentCenter.shared
         if call.tool == .actionStatus, let id = call.requestID.flatMap(UUID.init(uuidString:)) {
@@ -295,11 +302,35 @@ enum CanvasAgentActions {
         // name the strategy in the question. A resume always asks.
         let denied: Bool
         if case .deny = decision { denied = true } else { denied = false }
+        // A start on another account always asks, also in Allow, and the
+        // question names the profile. Off still refuses.
+        if !denied,
+            let planned = await CanvasAgentProfiles.current.createPlan(
+                for: call, caller: caller)
+        {
+            switch planned {
+            case .failure(let error): return .init(error: error.message)
+            case .success(let plan) where plan.crossesAccounts:
+                call.profileLines = await CanvasAgentProfiles.current.questionLines(
+                    plan, caller: caller)
+                if decision == .allow { decision = .ask }
+            case .success: break
+            }
+        }
         if call.tool == .agentConfigure, !denied {
             switch prepareConfigure(call, caller: caller) {
             case .failure(let failure): return .init(error: failure.agentText)
             case .success(let prepared):
                 call = prepared.call
+                // A resume after a profile change would carry the old
+                // session id to the new account.
+                if prepared.plan.restartsAgent,
+                    CanvasAgentProfiles.current.hasPendingChange(
+                        card: prepared.card, agent: prepared.plan.agent.rawValue,
+                        board: board, session: caller.session)
+                {
+                    return .init(error: CanvasAgentProfiles.pendingResumeMessage)
+                }
                 if prepared.plan.restartsAgent, decision == .allow { decision = .ask }
             }
         }
@@ -453,12 +484,27 @@ enum CanvasAgentActions {
         result.ensemble = board.title
         result.agentControl = board.agentControlMode.rawValue
         result.callerNodeID = caller.card.id.rawValue.uuidString
+        // Profile names only: never a folder, an email or an icon.
+        let profiles = CanvasAgentProfiles.current
+        let summaries = profiles.profileSummaries()
+        result.profiles = summaries.isEmpty ? nil : summaries
+        if caller.provider != CanvasAgentCaller.voiceProvider {
+            result.callerProfile = profiles.agentNodeProfile(
+                at: CanvasAgentProfilePlace(board: board, card: caller.card.id, session: session),
+                runningKind: AgentProfileKind(rawValue: caller.provider))
+        }
         result.nodes = board.cards.map { card in
             var state: String?
             var agent: String?
             var path: String?
+            var profile: String?
             switch card.content {
             case .terminal(let groupID):
+                defer {
+                    profile = profiles.agentNodeProfile(
+                        at: CanvasAgentProfilePlace(board: board, card: card.id, session: session),
+                        runningKind: agent.flatMap(AgentProfileKind.init(rawValue:)))
+                }
                 let pane = session.terminal.terminalGroup(groupID)?.panes.first
                 state = pane.map { terminalState($0.status) } ?? "unavailable"
                 agent = pane?.sessionID.flatMap { bridge.connectedProvider(controllerID: $0) }
@@ -473,7 +519,8 @@ enum CanvasAgentActions {
             return CanvasAgentNodeSummary(
                 id: card.id.rawValue.uuidString, kind: CanvasAgentKinds.kind(of: card.content),
                 title: card.title, x: card.rect.x, y: card.rect.y, width: card.rect.width,
-                height: card.rect.height, state: state, agent: agent, path: path)
+                height: card.rect.height, state: state, agent: agent, path: path,
+                profile: profile)
         }
         let states = bridge.linkStates(in: board)
         result.edges = board.connections.map { edge in
@@ -745,6 +792,22 @@ enum CanvasAgentActions {
         // Build and check the typed line before anything exists, so a refused
         // prompt or command leaves no node behind.
         let line = try launchLine(for: call)
+        // The account of the new agent, checked again before the node exists.
+        let profiles = CanvasAgentProfiles.current
+        var profilePlan: CanvasAgentProfileCreatePlan?
+        switch await profiles.createPlan(for: call, caller: caller) {
+        case .failure(let error): throw error
+        case .success(let plan):
+            // A start on another account runs only after the question that
+            // names the profile (`handle`, or the voice Confirm card). This
+            // also stops a selection change made while an approval waits.
+            guard !plan.crossesAccounts || call.profileLines != nil else {
+                throw CanvasAgentToolError.invalidArgumentReason(
+                    key: "profile", reason: Self.accountChangedReason)
+            }
+            profilePlan = plan
+        case nil: break
+        }
         let folder = try await startingFolder(call.cwd, session: session)
         let vendor = call.agent.map { CanvasAgentKinds.displayName(agent: $0) }
         let requested = call.title ?? vendor ?? "Terminal"
@@ -771,6 +834,17 @@ enum CanvasAgentActions {
             content: .terminal(groupID: snapshot.id),
             fullAccess: call.grantsFullAccess ? true : nil)
         try insert(card, into: board)
+        if let profilePlan, let choice = profilePlan.choice {
+            // A node choice of its own: a later board default never moves
+            // this agent to another account.
+            profiles.assignments.setNodeChoice(
+                choice, board: board.id, card: card.id, kind: profilePlan.kind)
+        }
+        defer {
+            // An approved cross-account link starts Live; only the words
+            // "Different accounts" show it.
+            profiles.refreshLinks(in: board, session: session)
+        }
         if call.grantsFullAccess {
             // The user approved this request: one grant for the node's next
             // Codex start, which the launcher asks for over the private token.

@@ -285,6 +285,10 @@ extension WorkspaceSession {
             return
         }
         canvasResources[id]?.stop(cards: selected)
+        // Only the in-memory "in use" record goes. The stored profile choices
+        // stay so that Edit > Undo restores the node with its profile; they
+        // are pruned when a board opens.
+        CanvasAgentProfiles.current.forgetInUse(board)
         for groupID in groups
         where canvasTerminalOwners[groupID] == nil || canvasTerminalOwners[groupID] == id {
             canvasTerminalOwners[groupID] = nil

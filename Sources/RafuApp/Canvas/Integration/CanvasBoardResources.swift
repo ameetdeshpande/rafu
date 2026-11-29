@@ -210,6 +210,8 @@ extension WorkspaceSession {
 
     func installCanvasResources(for board: CanvasBoardState) {
         if canvasResources[board.id]?.board === board { return }
+        // A board opens: stored profile choices of cards it no longer has go.
+        CanvasAgentProfiles.current.prune(board)
         canvasResources[board.id]?.stopAll()
         canvasResources[board.id] = CanvasBoardResources(board: board, session: self)
         canvas.onBoardHidden = { [weak self] id in self?.canvasResources[id]?.stopAll() }

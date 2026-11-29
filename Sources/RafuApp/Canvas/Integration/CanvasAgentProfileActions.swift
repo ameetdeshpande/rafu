@@ -1,0 +1,82 @@
+import Foundation
+import RafuCore
+
+extension CanvasAgentProfiles {
+    /// Every profile as agent and name, for `ensemble_describe`.
+    func profileSummaries() -> [CanvasAgentProfileSummary] {
+        profiles.map { CanvasAgentProfileSummary(agent: $0.kind.rawValue, name: $0.name) }
+    }
+
+    /// The profile name an agent sees for a node: the account of the kind
+    /// that runs there, else the first kind with a profile; `nil` for the
+    /// default account.
+    func agentNodeProfile(at place: CanvasAgentProfilePlace, runningKind: AgentProfileKind?)
+        -> String?
+    {
+        if let runningKind { return agentName(account(at: place, kind: runningKind)) }
+        for kind in AgentProfileKind.allCases {
+            let account = account(at: place, kind: kind)
+            if !account.isSame(as: .default) { return agentName(account) }
+        }
+        return nil
+    }
+
+    static let pendingResumeMessage =
+        "The user changed the agent profile of this node. A resume would move the conversation to another account. Ask the user to select Restart Agent Now or keep the profile."
+
+    /// True when the node's running agent got another account than the one
+    /// its next start would get ("A → B at next start").
+    func hasPendingChange(
+        card: CanvasCard, agent: String, board: CanvasBoardState, session: WorkspaceSession
+    ) -> Bool {
+        guard let kind = AgentProfileKind(rawValue: agent) else { return false }
+        let place = CanvasAgentProfilePlace(board: board, card: card.id, session: session)
+        guard let used = profileInUse(at: place, kind: kind) else { return false }
+        return used != resolution(at: place, kind: kind).profileID
+    }
+
+    /// The question lines for a start on another account: who starts what
+    /// with which profile, which account the caller's node uses, and, when
+    /// the status is known, a line for a profile that is signed out. The
+    /// email shows only with the Settings switch on.
+    func questionLines(_ plan: CanvasAgentProfileCreatePlan, caller: CanvasAgentCaller) async
+        -> [String]
+    {
+        var target = accountWords(plan.target)
+        var signedOut: String?
+        if case .profile(let id) = plan.target, let profile = profile(id: id),
+            let status = await status(profile)
+        {
+            if AgentProfileEmailPreference.isOn(), let email = status.email {
+                target += " (\(email))"
+            }
+            if status.state == .signedOut || status.state == .expired {
+                signedOut =
+                    "\(profile.name): \(AgentProfileStatusPresentation.word(status.state)). The new agent will ask you to sign in."
+            }
+        }
+        var lines = [
+            "\(caller.agentName) wants to start \(plan.kind.displayName) with \(target).",
+            "This node uses \(accountWords(plan.callerAccount)).",
+        ]
+        if let signedOut { lines.append(signedOut) }
+        return lines
+    }
+
+    /// The one entry point for a user action (for example a later Agents
+    /// pane) that adds a terminal node to `board` and starts `kind` with
+    /// `profile` (`nil`: the default account). The node gets that choice as
+    /// its own, so a board default never changes it. Returns the new node.
+    @discardableResult
+    func addAgentNode(
+        kind: AgentProfileKind, profile: AgentProfile?, board: CanvasBoardState,
+        session: WorkspaceSession
+    ) -> CanvasCardID? {
+        guard let card = session.addCanvasStoppedTerminal(board.id) else { return nil }
+        assignments.setNodeChoice(
+            profile.map { .profile($0.id) } ?? .default, board: board.id, card: card, kind: kind)
+        _ = board.queueTerminalLine(kind.rawValue, for: card)
+        session.startCanvasTerminalCard(card, on: board.id)
+        return card
+    }
+}

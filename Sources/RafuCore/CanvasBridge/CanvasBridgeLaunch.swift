@@ -13,7 +13,27 @@ public nonisolated enum CanvasBridgeLaunch {
         case unsupportedProvider
         case missingBridgeEnvironment
         case executableNotFound
+        /// The node names an agent profile that is not there, or the app
+        /// refused. The launcher starts nothing.
+        case profileUnavailable
+        /// The app did not answer the question in time, twice. The launcher
+        /// starts nothing; the user starts the agent again.
+        case noAnswer
     }
+
+    /// The one line the launcher prints when it refuses a start for the node's
+    /// agent profile. It has no path and no token.
+    public static let profileUnavailableNotice =
+        "Rafu: This terminal's agent profile is not available. Select a profile for this node in Rafu, then start the agent again."
+
+    /// The one line the launcher prints when the app did not answer the
+    /// profile question in time (two tries). It has no path and no token.
+    public static let noAnswerNotice = "Rafu did not answer. Start the agent again."
+
+    /// The time limit of one `agent_profile` exchange. The app answers on the
+    /// main actor, which can be busy, so the limit is 5 seconds, like the
+    /// Full access grant. The launcher tries two times before it refuses.
+    static let profileExchangeSeconds = 5
 
     /// Every Rafu terminal puts its private wrapper folder on `PATH`. The folder name starts
     /// with this prefix, so another terminal's folder can be recognized by name.
@@ -160,17 +180,137 @@ public nonisolated enum CanvasBridgeLaunch {
         return launch
     }
 
+    // MARK: Agent profile
+
+    /// Asks the app which account this terminal node uses for `provider`.
+    /// Only `claude` and `codex` ask. With no bridge token or socket no node
+    /// is known, so the answer is `none` (today's behaviour) and no exchange
+    /// runs. Otherwise a thrown exchange is tried one more time; a second
+    /// failure throws `noAnswer`, and a refusal or a response with no answer
+    /// throws `profileUnavailable`. It never falls back to the default
+    /// account. `attaches` is true for an interactive start that attaches the
+    /// bridge: only then does the app record the profile as in use.
+    static func profileAnswer(
+        provider: String, environment: [String: String], attaches: Bool = false,
+        exchange: (CanvasBridgeRequest) throws -> CanvasBridgeResponse
+    ) throws -> CanvasBridgeAgentProfile {
+        guard AgentProfileKind(rawValue: provider) != nil else { return .defaultAccount }
+        guard let token = environment["RAFU_CANVAS_TOKEN"], !token.isEmpty,
+            let socket = environment["RAFU_CANVAS_SOCKET"], !socket.isEmpty
+        else { return .defaultAccount }
+        let request = CanvasBridgeRequest(
+            token: token, operation: CanvasBridgeAgentProfile.profileOperation,
+            provider: provider, attached: attaches ? true : nil)
+        let response: CanvasBridgeResponse
+        do {
+            response = try exchange(request)
+        } catch {
+            guard let second = try? exchange(request) else { throw LaunchError.noAnswer }
+            response = second
+        }
+        guard response.error == nil, let answer = response.agentProfile else {
+            throw LaunchError.profileUnavailable
+        }
+        return answer
+    }
+
+    /// Applies the app's answer to the environment of one agent start.
+    /// `none` returns the input unchanged. `profile` sets the kind's one folder
+    /// variable to the folder text exactly as given, and removes each name of
+    /// `removes` only when it is in the kind's fixed list. `missing` (or a
+    /// `profile` answer with no folder) throws `profileUnavailable`.
+    /// `report` gets one line when the incoming folder variable named another
+    /// folder (for example a hand-typed launcher script).
+    static func applying(
+        _ answer: CanvasBridgeAgentProfile, provider: String, to environment: [String: String],
+        report: (String) -> Void = { _ in }
+    ) throws -> [String: String] {
+        switch answer.state {
+        case .none:
+            return environment
+        case .missing:
+            throw LaunchError.profileUnavailable
+        case .profile:
+            guard let kind = AgentProfileKind(rawValue: provider),
+                let folder = answer.configDirectory, folder.hasPrefix("/")
+            else { throw LaunchError.profileUnavailable }
+            var result = environment
+            let allowed = Set(kind.removedVariables)
+            for name in answer.removes where allowed.contains(name) {
+                result.removeValue(forKey: name)
+            }
+            if let incoming = environment[kind.folderVariable], incoming != folder {
+                let name = answer.name.map { CanvasAgentText.singleLine($0, limit: 40) }
+                report(
+                    name.map { "Rafu: This node uses the profile \($0)." }
+                        ?? "Rafu: This node uses another agent profile.")
+            }
+            result[kind.folderVariable] = folder
+            return result
+        }
+    }
+
+    /// The environment for one start: the answer, applied. A seam for tests.
+    static func profiledEnvironment(
+        provider: String, environment: [String: String], attaches: Bool = false,
+        exchange: (CanvasBridgeRequest) throws -> CanvasBridgeResponse,
+        report: (String) -> Void
+    ) throws -> [String: String] {
+        let answer = try profileAnswer(
+            provider: provider, environment: environment, attaches: attaches,
+            exchange: exchange)
+        return try applying(answer, provider: provider, to: environment, report: report)
+    }
+
+    /// The exchange on this terminal's private socket.
+    private static func socketExchange(environment: [String: String])
+        -> (CanvasBridgeRequest) throws -> CanvasBridgeResponse
+    {
+        { request in
+            guard let socket = environment["RAFU_CANVAS_SOCKET"], socket.hasPrefix("/") else {
+                throw LaunchError.missingBridgeEnvironment
+            }
+            let client = LauncherIPCClient(
+                socketURL: URL(fileURLWithPath: socket), timeoutSeconds: profileExchangeSeconds)
+            let response = try client.exchange(
+                LauncherIPCEnvelope(kind: .canvasBridge, canvasBridge: request))
+            guard case .canvasBridge(let result) = response else {
+                throw LaunchError.missingBridgeEnvironment
+            }
+            return result
+        }
+    }
+
+    private static func writeStandardError(_ line: String) {
+        try? FileHandle.standardError.write(contentsOf: Data((line + "\n").utf8))
+    }
+
     /// Replaces only this CLI process. Failure returns a shell-compatible status without printing secrets.
     public static func run(
         provider: String, arguments: [String],
-        environment: [String: String] = ProcessInfo.processInfo.environment
+        environment incoming: [String: String] = ProcessInfo.processInfo.environment
     ) -> Int32 {
-        if isReentry(environment: environment, pid: getpid()) {
+        if isReentry(environment: incoming, pid: getpid()) {
             try? FileHandle.standardError.write(
                 contentsOf: Data(
                     ("Rafu: The \(provider) command leads back to Rafu's launcher. "
                         + "Open a new terminal; if this repeats, remove old "
                         + "rafu-canvas-shell folders from PATH.\n").utf8))
+            return 127
+        }
+        // The node's agent profile is applied before `plan`, so it also holds
+        // for a command that does not attach (`claude auth login`, `codex login`).
+        let environment: [String: String]
+        do {
+            environment = try profiledEnvironment(
+                provider: provider, environment: incoming,
+                attaches: shouldAttach(provider: provider, arguments: arguments),
+                exchange: socketExchange(environment: incoming), report: writeStandardError)
+        } catch LaunchError.noAnswer {
+            writeStandardError(noAnswerNotice)
+            return 127
+        } catch {
+            writeStandardError(profileUnavailableNotice)
             return 127
         }
         do {
