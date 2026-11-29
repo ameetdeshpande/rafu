@@ -9,6 +9,7 @@ extension AgentHistoryProvider {
         switch cli {
         case .claudeCode?: self = .claudeCode
         case .codex?: self = .codex
+        case .antigravity?: self = .antigravity
         default: return nil
         }
     }

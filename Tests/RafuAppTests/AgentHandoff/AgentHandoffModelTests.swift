@@ -206,6 +206,13 @@ private func loadedModel(_ fixture: Fixture) async -> AgentHandoffModel {
 @Test func handoffProviderMapsFromTheAgentCLI() {
     #expect(AgentHistoryProvider(cli: .claudeCode) == .claudeCode)
     #expect(AgentHistoryProvider(cli: .codex) == .codex)
+    #expect(AgentHistoryProvider(cli: .antigravity) == .antigravity)
     #expect(AgentHistoryProvider(cli: .geminiCLI) == nil)
     #expect(AgentHistoryProvider(cli: nil) == nil)
+}
+
+@Test func handoffCardMenuOffersEveryOtherAgent() {
+    #expect(AgentHandoffCardMenuItems.targets(for: .claudeCode) == [.codex, .antigravity])
+    #expect(AgentHandoffCardMenuItems.targets(for: .codex) == [.claudeCode, .antigravity])
+    #expect(AgentHandoffCardMenuItems.targets(for: .antigravity) == [.claudeCode, .codex])
 }

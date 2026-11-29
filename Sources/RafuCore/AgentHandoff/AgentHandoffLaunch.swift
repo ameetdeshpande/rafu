@@ -10,6 +10,11 @@ import Foundation
 ///   takes one or more values, so the prompt comes first and each file gets
 ///   its own flag, and a path with a comma is listed in the prompt instead,
 ///   because the flag splits its value at commas).
+/// - Antigravity: `agy -i "<prompt>"` answers and stays interactive. A
+///   positional prompt is refused ("Prompts are read only from -p/--print,
+///   -i/--prompt-interactive, or stdin"), so the prompt always follows `-i`.
+///   An image flag is not verified, so image paths are listed in the prompt.
+///   The prompt starts with "Read ", so it is never read as a flag.
 public enum AgentHandoffLaunch {
     /// The longest prompt, in UTF-8 bytes.
     public static let maximumPromptBytes = 4_096
@@ -80,6 +85,13 @@ public enum AgentHandoffLaunch {
             var result = ["codex", prompt]
             for path in flagged { result += ["--image", path] }
             return result
+        case .antigravity:
+            guard
+                let prompt = prompt(
+                    source: source, title: title, handoffPath: handoffPath,
+                    listedImagePaths: images)
+            else { return nil }
+            return ["agy", "-i", prompt]
         }
     }
 

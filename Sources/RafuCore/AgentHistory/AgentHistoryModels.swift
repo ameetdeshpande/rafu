@@ -1,18 +1,22 @@
 import Foundation
 
 // Read-only Agent History (round-2 X12). These value types describe the chat
-// transcripts that Claude Code and Codex already keep on this Mac. Rafu only
+// transcripts that Claude Code, Codex and Antigravity already keep on this Mac. Rafu only
 // reads those files; it never writes, moves, uploads, or logs them.
 
 /// The agent CLIs whose local transcripts Rafu can read.
 public enum AgentHistoryProvider: String, CaseIterable, Codable, Hashable, Sendable {
     case claudeCode
     case codex
+    /// The Antigravity CLI (`agy`). Its list comes from a read-only SQLite
+    /// index, not from one file per session.
+    case antigravity
 
     public var displayName: String {
         switch self {
         case .claudeCode: "Claude Code"
         case .codex: "Codex"
+        case .antigravity: "Antigravity"
         }
     }
 }
@@ -126,12 +130,14 @@ public enum AgentHistoryProviderFilter: String, CaseIterable, Hashable, Sendable
     case all
     case claudeCode
     case codex
+    case antigravity
 
     public var title: String {
         switch self {
         case .all: "All"
         case .claudeCode: "Claude Code"
         case .codex: "Codex"
+        case .antigravity: "Antigravity"
         }
     }
 
@@ -140,6 +146,7 @@ public enum AgentHistoryProviderFilter: String, CaseIterable, Hashable, Sendable
         case .all: true
         case .claudeCode: provider == .claudeCode
         case .codex: provider == .codex
+        case .antigravity: provider == .antigravity
         }
     }
 }

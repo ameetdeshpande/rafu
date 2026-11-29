@@ -181,6 +181,9 @@ public enum AgentHandoffLoader {
                 let payload = AgentHistoryJSON.dictionary(entry["payload"])
             else { return [] }
             return AgentHandoffImageExtractor.codexImages(payload)
+        case .antigravity:
+            // The transcript records no image data that Rafu reads.
+            return []
         }
     }
 }
@@ -233,6 +236,7 @@ struct AgentHandoffCollector {
     private var primaryDropped = 0
     private var fallbackDropped = 0
     private var toolNames: [String: String] = [:]
+    private var antigravityState = AntigravityHistoryParser.StepState()
     private var pendingAttachments: [String] = []
     private var nextImageID = 0
 
@@ -245,6 +249,8 @@ struct AgentHandoffCollector {
         switch provider {
         case .claudeCode: addClaude(entry, lineOffset: lineOffset, lineLength: lineLength)
         case .codex: addCodex(entry, lineOffset: lineOffset, lineLength: lineLength)
+        case .antigravity:
+            addAntigravity(entry, lineOffset: lineOffset, lineLength: lineLength)
         }
     }
 
@@ -344,6 +350,20 @@ struct AgentHandoffCollector {
             let path = AgentHistoryJSON.nonEmptyString(object["file_path"])
         else { return [] }
         return [path]
+    }
+
+    // MARK: Antigravity
+
+    private mutating func addAntigravity(
+        _ entry: [String: Any], lineOffset: UInt64, lineLength: Int
+    ) {
+        var builder = AgentTranscriptBuilder(limits: AgentHandoffLoader.limits)
+        AntigravityHistoryParser.append(entry, to: &builder, state: &antigravityState)
+        guard !builder.items.isEmpty else { return }
+        append(
+            builder.items, found: [], toolPaths: AntigravityHistoryParser.toolFilePaths(entry),
+            lineOffset: lineOffset, lineLength: lineLength, into: \.primary,
+            dropped: \.primaryDropped)
     }
 
     // MARK: Shared

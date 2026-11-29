@@ -30,7 +30,8 @@ extension WorkspaceSession {
     }
 
     /// The agent and the folders of a running terminal card on a board, or
-    /// `nil` when the card is not a Claude Code or Codex terminal.
+    /// `nil` when the card is not a Claude Code, Codex or Antigravity
+    /// terminal.
     func agentHandoffNode(for card: CanvasCard) -> (
         provider: AgentHistoryProvider, folders: [String]
     )? {
