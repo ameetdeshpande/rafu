@@ -54,6 +54,12 @@ jobs:
         # execution avoids the starvation and, if a single test genuinely
         # hangs, makes it identifiable: it is the LAST "started" line in the
         # log before the stall.
+        # RAFU_TEST_WATCHDOG_SECONDS: the suite normally ends in a few minutes.
+        # The test host pipes its log in 64 KB bursts, so a hung test is
+        # invisible in the log. After 25 minutes script/test.sh prints the live
+        # event file (it names the hung test), the process list and a stack
+        # sample of the test host, then stops the run.
         env:
           RAFU_TEST_FLAGS: --no-parallel
+          RAFU_TEST_WATCHDOG_SECONDS: "1500"
         run: ./script/verify.sh

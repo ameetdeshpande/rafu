@@ -4,6 +4,7 @@ import Testing
 
 @testable import RafuApp
 
+@Suite(.timeLimit(.minutes(2)))
 struct CanvasTerminalBootstrapTests {
     @Test func preservesShellEnvironmentAndReplacesBridgeOverridesOnce() async throws {
         let launch = try await CanvasTerminalBootstrap.prepare(

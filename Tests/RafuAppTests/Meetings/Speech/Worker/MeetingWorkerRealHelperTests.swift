@@ -11,7 +11,7 @@ import Testing
 /// `whisperkit-large-v3-626mb`, `nemotron-3-fast32`, `speakerkit-pyannote`),
 /// each in the layout its load call needs. `RAFU_MEETINGS_TEST_AUDIO` can
 /// name a short synthetic speech file; else the test makes 4 s of noise.
-@Suite("Meetings speech worker, real helper", .serialized)
+@Suite("Meetings speech worker, real helper", .serialized, .timeLimit(.minutes(2)))
 struct MeetingWorkerRealHelperTests {
     static let environment = ProcessInfo.processInfo.environment
 

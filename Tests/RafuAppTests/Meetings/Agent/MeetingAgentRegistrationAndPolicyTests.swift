@@ -49,7 +49,9 @@ struct MeetingAgentRegistrationAndPolicyTests {
     /// The real process path with system tools (no agent CLI): the packet
     /// reaches standard input and comes back on standard output; terminate
     /// ends a process that waits; the registry forgets each ended process.
-    @Test("The system process writes standard input, reads standard output and terminates")
+    @Test(
+        "The system process writes standard input, reads standard output and terminates",
+        .timeLimit(.minutes(2)))
     func systemProcess() async throws {
         let registry = MeetingAgentProcessRegistry()
         let runner = MeetingAgentSystemProcessRunner(registry: registry)

@@ -5,7 +5,7 @@ import Testing
 
 @testable import RafuApp
 
-@Suite("Hidden meeting agent: Codex tool-list capture")
+@Suite("Hidden meeting agent: Codex tool-list capture", .timeLimit(.minutes(2)))
 struct MeetingAgentCaptureTests {
     /// One HTTP request over a plain loopback socket (no proxy, no cache).
     private static func send(_ request: String, port: UInt16) -> String {
