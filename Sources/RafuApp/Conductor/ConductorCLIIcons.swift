@@ -1,6 +1,6 @@
 import Foundation
 
-/// The static, seven-provider icon catalog shared by every agent-aware
+/// The static, eight-provider icon catalog shared by every agent-aware
 /// surface. Vendor SVGs are template-tinted and always retain a system-symbol
 /// fallback so a missing asset degrades without hiding the provider's name.
 nonisolated enum ConductorCLIIcons {
@@ -20,6 +20,8 @@ nonisolated enum ConductorCLIIcons {
             agentIcon(assetName: "agent-gemini")
         case .cursor:
             agentIcon(assetName: "agent-cursor")
+        case .antigravity:
+            agentIcon(assetName: "agent-antigravity")
         }
     }
 

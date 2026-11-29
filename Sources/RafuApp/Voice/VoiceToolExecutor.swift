@@ -169,7 +169,8 @@ enum VoiceToolExecutor {
     nonisolated static let agentAliases: [String: String] = [
         "claude code": "claude", "claude-code": "claude", "claude_code": "claude",
         "claudecode": "claude", "codex cli": "codex", "gemini cli": "gemini",
-        "cursor agent": "cursor-agent",
+        "cursor agent": "cursor-agent", "antigravity": "agy", "antigravity cli": "agy",
+        "anti gravity": "agy", "google antigravity": "agy",
     ]
     /// Model names the backend says aloud, mapped to the CLI alias.
     nonisolated static let modelAliases: [String: String] = [

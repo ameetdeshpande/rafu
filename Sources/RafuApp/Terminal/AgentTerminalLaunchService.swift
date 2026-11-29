@@ -83,6 +83,11 @@ nonisolated struct AgentTerminalLaunchShape: Equatable, Sendable {
         case .cursor:
             AgentTerminalLaunchShape(
                 interactiveArguments: [], modelFlag: "--model", verification: .verified)
+        case .antigravity:
+            // `agy` 1.5.20 `--help`: `--model` sets the session model. No
+            // `--mode`, no skip-permissions flag: Rafu passes neither.
+            AgentTerminalLaunchShape(
+                interactiveArguments: [], modelFlag: "--model", verification: .verified)
         }
     }
 

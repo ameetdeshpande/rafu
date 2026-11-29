@@ -1,6 +1,6 @@
 import Foundation
 
-/// The seven-CLI roster (conductor/README.md), in the SAME order as
+/// The eight-CLI roster (conductor/README.md), in the SAME order as
 /// `ConductorCLIID`'s case list — mirroring `UsageProviderRegistry` exactly.
 /// Settings, role pickers, and the run engine all iterate `all`; nothing in
 /// Rafu switches on `ConductorCLIID` to reach an adapter, which is what lets
@@ -19,6 +19,7 @@ nonisolated enum ConductorAdapterRegistry {
         KimiAdapter(),
         GeminiCLIAdapter(),
         CursorAdapter(),
+        AntigravityAdapter(),
     ]
 
     static func adapter(for id: ConductorCLIID) -> (any ConductorCLIAdapter)? {

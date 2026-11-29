@@ -60,6 +60,9 @@ nonisolated enum AgentIdentityMatcher {
         "kimi": .kimi,
         "kimi-cli": .kimi,
         "cline": .cline,
+        "agy": .antigravity,
+        "antigravity": .antigravity,
+        "antigravity-cli": .antigravity,
     ]
 
     /// Two-word product names that appear as terminal titles.
@@ -71,6 +74,7 @@ nonisolated enum AgentIdentityMatcher {
         ("cursor agent", .cursor),
         ("cursor cli", .cursor),
         ("kimi cli", .kimi),
+        ("antigravity cli", .antigravity),
     ]
 
     static func match(command: String) -> ConductorCLIID? {

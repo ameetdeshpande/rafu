@@ -249,3 +249,26 @@ func openAgentTerminalBoundaryUsesTerminalGroupCapacityError() throws {
             == TerminalGroupCapacityError.liveSessionLimitExceeded(current: 200, requested: 1)
             .localizedDescription)
 }
+
+@MainActor
+@Test("Antigravity launches with `--model` only, never a mode or skip-permissions flag")
+func antigravityLaunchShape() throws {
+    let shape = AgentTerminalLaunchShape.forCLI(.antigravity)
+    #expect(shape.verification == .verified)
+    #expect(shape.arguments(model: "gemini-4-neon-high") == ["--model", "gemini-4-neon-high"])
+    #expect(shape.arguments(model: nil) == [])
+    #expect(shape.arguments(model: "  ") == [])
+
+    let root = URL(fileURLWithPath: "/tmp/rafu-agent-terminal", isDirectory: true)
+    let option = readyAgentTerminalOption(
+        id: .antigravity, executablePath: "/Users/test/.local/bin/agy")
+    let spec = try AgentTerminalLaunchService(workspaceRoot: root).specification(
+        option: option, model: nil, startingDirectory: root)
+    #expect(spec.executableURL.path == "/Users/test/.local/bin/agy")
+    #expect(spec.arguments == [])
+    #expect(spec.agentProvider == .antigravity)
+    #expect(spec.resourceAttribution == "Antigravity (agent terminal)")
+    for forbidden in ["--mode", "--dangerously-skip-permissions", "--remote-control"] {
+        #expect(!spec.arguments.contains(forbidden))
+    }
+}

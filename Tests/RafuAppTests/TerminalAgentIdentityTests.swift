@@ -326,6 +326,14 @@ struct TerminalAgentIdentityTests {
                 .geminiCLI
             ),
             (TerminalProcessDescription(name: "cursor-agent"), .cursor),
+            // agy is a native binary, so the process name is `agy`.
+            (TerminalProcessDescription(name: "agy"), .antigravity),
+            (
+                TerminalProcessDescription(
+                    name: "agy", executablePath: "/Users/me/.local/bin/agy",
+                    arguments: ["agy", "-i", "hello"]),
+                .antigravity
+            ),
             (
                 TerminalProcessDescription(
                     name: "node",

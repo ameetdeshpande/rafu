@@ -19,7 +19,7 @@ import Testing
 @Test("The registry lists exactly the ConductorCLIID roster, in case order")
 func registryMatchesTheRoster() {
     #expect(ConductorAdapterRegistry.all.map(\.id) == ConductorCLIID.allCases)
-    #expect(ConductorAdapterRegistry.all.count == 7)
+    #expect(ConductorAdapterRegistry.all.count == 8)
     for id in ConductorCLIID.allCases {
         #expect(ConductorAdapterRegistry.adapter(for: id)?.id == id)
     }

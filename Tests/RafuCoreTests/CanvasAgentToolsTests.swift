@@ -236,6 +236,64 @@ private let nodeB = "7F9619FF-8B86-D011-B42D-00C04FC964FF"
     #expect(CanvasAgentLaunch.argv(agent: "sh", prompt: nil) == nil)
 }
 
+/// agy 1.5.20 refuses a positional prompt ("Prompts are read only from
+/// -p/--print, -i/--prompt-interactive, or stdin"); `-i` keeps it interactive.
+@Test func antigravityLaunchUsesTheInteractivePromptFlag() throws {
+    #expect(CanvasAgentLaunch.executable(for: "agy") == "agy")
+    #expect(CanvasAgentLaunch.executable(for: "antigravity") == "agy")
+    #expect(CanvasAgentLaunch.acceptsPrompt("agy"))
+    #expect(CanvasAgentLaunch.acceptsPrompt("antigravity"))
+    #expect(!CanvasAgentLaunch.acceptsPrompt("gemini"))
+    #expect(CanvasAgentLaunch.argv(agent: "agy", prompt: nil) == ["agy"])
+    #expect(CanvasAgentLaunch.argv(agent: "agy", prompt: "   ") == ["agy"])
+    #expect(
+        CanvasAgentLaunch.argv(agent: "agy", prompt: "Line 1\nLine 2")
+            == ["agy", "-i", "Line 1 Line 2"])
+    #expect(
+        CanvasAgentLaunch.argv(agent: "antigravity", prompt: "Line 1\nLine 2")
+            == ["agy", "-i", "Line 1 Line 2"])
+    // A task that starts with "-" would be read as an option.
+    #expect(CanvasAgentLaunch.argv(agent: "agy", prompt: "--mode plan") == nil)
+    // Model, effort and full access stay refused for agy in this step.
+    #expect(CanvasAgentLaunch.argv(agent: "agy", prompt: nil, model: "x", effort: nil) == nil)
+    #expect(CanvasAgentLaunch.argv(agent: "agy", prompt: nil, model: nil, effort: "high") == nil)
+    #expect(
+        CanvasAgentLaunch.argv(agent: "agy", prompt: nil, model: nil, effort: nil, fullAccess: true)
+            == nil)
+    // A typed `agy` line is recognised as that agent.
+    #expect(CanvasAgentLaunch.agent(forCommand: ["agy", "-i", "x"]) == "agy")
+    #expect(CanvasAgentLaunch.agent(forCommand: ["/Users/x/.local/bin/agy"]) == "agy")
+
+    let call = try CanvasAgentToolCall.parse(
+        tool: "terminal_create", arguments: ["agent": "agy", "prompt": "Fix tests"])
+    #expect(call.agent == "agy")
+    #expect(call.startsProcess)
+    let alias = try CanvasAgentToolCall.parse(
+        tool: "terminal_create", arguments: ["agent": "Antigravity", "prompt": "Fix tests"])
+    #expect(alias.agent == "antigravity")
+    #expect(
+        throws: CanvasAgentToolError.invalidArgumentReason(
+            key: "model", reason: "model and effort need agent claude or codex")
+    ) {
+        try CanvasAgentToolCall.parse(
+            tool: "terminal_create", arguments: ["agent": "agy", "model": "gemini-4-neon-high"])
+    }
+    #expect(
+        throws: CanvasAgentToolError.invalidArgumentReason(
+            key: "effort", reason: "model and effort need agent claude or codex")
+    ) {
+        try CanvasAgentToolCall.parse(
+            tool: "terminal_create", arguments: ["agent": "agy", "effort": "high"])
+    }
+    #expect(
+        throws: CanvasAgentToolError.invalidArgumentReason(
+            key: "access", reason: CanvasAgentFullAccess.onlyCodexReason)
+    ) {
+        try CanvasAgentToolCall.parse(
+            tool: "terminal_create", arguments: ["agent": "agy", "access": "full"])
+    }
+}
+
 @Test func typedLineIsBoundedInBytesNotScalars() throws {
     let limit = CanvasAgentToolCall.maximumPromptBytes
     // Two-byte and four-byte scalars: a scalar count would allow twice or four

@@ -1387,6 +1387,7 @@ enum CanvasAgentKinds {
         case "cursor", "cursor-agent": "Cursor CLI"
         case "kimi": "Kimi CLI"
         case "cline": "Cline"
+        case "agy", "antigravity": "Antigravity"
         default: "Terminal"
         }
     }

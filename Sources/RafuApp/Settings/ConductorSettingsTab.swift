@@ -359,6 +359,7 @@ private func conductorAgentSymbol(_ id: ConductorCLIID) -> String {
     case .kimi: "k.square"
     case .geminiCLI: "sparkles"
     case .cursor: "cursorarrow"
+    case .antigravity: "atom"
     }
 }
 
