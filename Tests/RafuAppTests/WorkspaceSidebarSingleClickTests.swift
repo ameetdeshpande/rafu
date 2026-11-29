@@ -14,7 +14,7 @@ struct WorkspaceSidebarSingleClickTests {
         let session = fixture.session
         let node = fileNode()
 
-        item(session: session, node: node).activateRow()
+        item(session: session, node: node).activateRow(flags: [])
 
         #expect(session.selectedTreePath == node.url.path)
         #expect(session.openDocuments.count == 1)
@@ -29,13 +29,13 @@ struct WorkspaceSidebarSingleClickTests {
         let session = fixture.session
         let node = fileNode()
         let row = item(session: session, node: node)
-        row.activateRow()
+        row.activateRow(flags: [])
         let document = try #require(session.selectedDocument)
         document.isDirty = true
         document.pendingDirtyText = "unsaved text"
         session.newUntitledDocument()
 
-        row.activateRow()
+        row.activateRow(flags: [])
 
         #expect(session.selectedDocument === document)
         #expect(session.openDocuments.count == 2)
@@ -55,12 +55,30 @@ struct WorkspaceSidebarSingleClickTests {
             isDirectory: true)
         session.expandedDirectories = [node.relativePath]
 
-        item(session: session, node: node).activateRow()
+        item(session: session, node: node).activateRow(flags: [])
 
         #expect(session.selectedTreePath == node.url.path)
         #expect(session.selectedDocument === document)
         #expect(session.openDocuments.count == 1)
         #expect(session.expandedDirectories == [node.relativePath])
+    }
+
+    @Test("A held Control or Command key changes a plain click as the click rules say")
+    func heldModifierFollowsClickRules() {
+        let fixture = SidebarSessionFixture()
+        defer { fixture.remove() }
+        let session = fixture.session
+        let node = fileNode()
+
+        // Control-click is the context menu: nothing changes.
+        item(session: session, node: node).activateRow(flags: .control)
+        #expect(session.selectedTreePath == nil)
+        #expect(session.openDocuments.isEmpty)
+
+        // Command-click selects without opening.
+        item(session: session, node: node).activateRow(flags: .command)
+        #expect(session.selectedTreePath == node.url.path)
+        #expect(session.openDocuments.isEmpty)
     }
 
     @Test("File activation belongs to its workspace window")
@@ -75,7 +93,7 @@ struct WorkspaceSidebarSingleClickTests {
         let second = secondFixture.session
         let node = fileNode()
 
-        item(session: first, node: node).activateRow()
+        item(session: first, node: node).activateRow(flags: [])
 
         #expect(first.selectedTreePath == node.url.path)
         #expect(second.selectedTreePath == nil)

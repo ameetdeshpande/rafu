@@ -508,7 +508,14 @@ struct WorkspaceFileTreeItem: View {
     /// activation call `activateRow(.none)` instead, so held keys never
     /// turn them into a selection change.
     func activateRow() {
-        guard let modifier = FileTreeClickModifier(flags: NSEvent.modifierFlags) else { return }
+        activateRow(flags: NSEvent.modifierFlags)
+    }
+
+    /// The pointer click with the modifier state passed in. `NSEvent.modifierFlags`
+    /// is the live keyboard of the whole login session, so a test must pass
+    /// its own flags instead of reading it.
+    func activateRow(flags: NSEvent.ModifierFlags) {
+        guard let modifier = FileTreeClickModifier(flags: flags) else { return }
         activateRow(modifier)
     }
 
