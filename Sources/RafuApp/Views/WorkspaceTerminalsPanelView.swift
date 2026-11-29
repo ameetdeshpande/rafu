@@ -588,7 +588,7 @@ private struct AgentStartMenuView: View {
             Button {
                 isPresented = true
             } label: {
-                Label("Start Agent", systemImage: AgentSymbols.agentTerminal)
+                Label("Start Agent", glyph: AgentSymbols.agentTerminal)
             }
             .buttonStyle(RafuIconButtonStyle(size: 24))
         case .emptyStateButton:
@@ -1062,7 +1062,7 @@ private struct TerminalGroupManagerRowView: View {
             // The placement glyph stays beside the title; the second line also
             // says it in a word ("Ensemble", "Hidden").
             if row.isCanvasOwned {
-                Image(systemName: CanvasBoardState.ensembleSymbol)
+                RafuGlyphImage(CanvasBoardState.ensembleSymbol)
                     .font(.system(size: 9))
                     .foregroundStyle(theme.palette.textMuted)
                     .accessibilityLabel("On an Ensemble")

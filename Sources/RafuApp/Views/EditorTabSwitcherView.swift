@@ -166,7 +166,7 @@ struct EditorTabSwitcherOverlay: View {
         if let fileIcon = item.fileIcon {
             FileIconView(icon: fileIcon, size: 16)
         } else {
-            Image(systemName: item.symbolName)
+            RafuGlyphImage(item.symbolName)
                 .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(theme.palette.textSecondary)
         }
@@ -244,7 +244,7 @@ struct EditorTabSwitcherOverlay: View {
                 detail: terminalDetail(controller.status, isPresented: isPresented),
                 fileIcon: EditorTabSwitcherAgentIdentity.icon(
                     for: controller.resolvedAgentProvider),
-                symbolName: terminalSymbol(controller.status)
+                symbolName: .system(terminalSymbol(controller.status))
             )
 
         case .terminalGroup(let groupID):
@@ -319,7 +319,7 @@ struct EditorTabSwitcherOverlay: View {
         let title: String
         let detail: String
         var fileIcon: FileIconProvider.Icon?
-        let symbolName: String
+        let symbolName: RafuGlyph
         var isDirty = false
     }
 }

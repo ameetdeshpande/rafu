@@ -169,7 +169,8 @@ struct EditorTabAndGroupPresentationTests {
     @Test("An Ensemble has its own glyph, distinct from a Terminal Group's, everywhere")
     func ensembleGlyphIsDistinct() throws {
         let terminalGroupSymbol = "rectangle.3.group"
-        #expect(CanvasBoardState.ensembleSymbol != terminalGroupSymbol)
+        #expect(CanvasBoardState.ensembleSymbol != .system(terminalGroupSymbol))
+        #expect(CanvasBoardState.ensembleSymbol == .ensemble)
 
         let tab = try Self.source("Sources/RafuApp/Canvas/Views/CanvasEditorTabItem.swift")
         #expect(!tab.contains(terminalGroupSymbol))
@@ -178,9 +179,9 @@ struct EditorTabAndGroupPresentationTests {
 
         let editor = try Self.editorCanvasSource()
         for line in [
-            #"Button("New Ensemble", systemImage: CanvasBoardState.ensembleSymbol)"#,
-            #"Button("Move to Ensemble", systemImage: CanvasBoardState.ensembleSymbol)"#,
-            "systemImage: CanvasBoardState.ensembleSymbol)",
+            #"Button("New Ensemble", menuGlyph: CanvasBoardState.ensembleSymbol)"#,
+            #"Button("Move to Ensemble", menuGlyph: CanvasBoardState.ensembleSymbol)"#,
+            "glyph: CanvasBoardState.ensembleSymbol)",
             "glyph: CanvasBoardState.ensembleSymbol,",
         ] {
             #expect(editor.contains(line))
@@ -199,7 +200,7 @@ struct EditorTabAndGroupPresentationTests {
         let history = try Self.source("Sources/RafuApp/AgentHistory/AgentHistoryPanelView.swift")
         #expect(
             history.contains(
-                #"Button("Resume in Ensemble", systemImage: CanvasBoardState.ensembleSymbol)"#))
+                #"Button("Resume in Ensemble", menuGlyph: CanvasBoardState.ensembleSymbol)"#))
         let terminals = try Self.source("Sources/RafuApp/Views/WorkspaceTerminalsPanelView.swift")
         let badge = try Self.section(
             named: "if row.isCanvasOwned {", until: #"accessibilityLabel("On an Ensemble")"#,

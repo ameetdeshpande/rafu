@@ -267,7 +267,7 @@ private struct CanvasNavigatorNodeRowView: View {
     var body: some View {
         let status = agentStatus
         CanvasNavigatorRowLabel(
-            symbol: row.symbol, title: row.title, caption: row.caption,
+            symbol: .system(row.symbol), title: row.title, caption: row.caption,
             isSelected: isSelected, isCurrent: false,
             spokenValue: CanvasNavigatorModel.nodeAccessibilityValue(row, status: status),
             activate: activate
@@ -295,7 +295,7 @@ private struct CanvasNavigatorNodeRowView: View {
 }
 
 private struct CanvasNavigatorRowLabel<Trailing: View>: View {
-    let symbol: String
+    let symbol: RafuGlyph
     let title: String
     let caption: String
     let isSelected: Bool
@@ -309,7 +309,7 @@ private struct CanvasNavigatorRowLabel<Trailing: View>: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: symbol)
+            RafuGlyphImage(symbol)
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(theme.palette.textSecondary)
                 .frame(width: 16)

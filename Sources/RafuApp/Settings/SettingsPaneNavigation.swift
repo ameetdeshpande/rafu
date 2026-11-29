@@ -35,7 +35,7 @@ nonisolated enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
         }
     }
 
-    var systemImage: String {
+    var systemImage: RafuGlyph {
         switch self {
         case .general: "gearshape"
         case .appearance: "paintpalette"
@@ -44,7 +44,7 @@ nonisolated enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
         case .languageServers: "server.rack"
         case .usage: "gauge.medium"
         case .agents: "person.2.badge.gearshape"
-        case .ensemble: "circle.hexagongrid"
+        case .ensemble: CanvasBoardState.ensembleSymbol
         case .meetings: "waveform.and.person.filled"
         }
     }

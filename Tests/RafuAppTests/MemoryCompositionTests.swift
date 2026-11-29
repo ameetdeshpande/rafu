@@ -24,7 +24,7 @@ struct MemoryCompositionTests {
         let first = rows[1]
         #expect(first.label == "Rafu AI")
         #expect(first.value == "4 cards")
-        #expect(first.symbol == "circle.hexagongrid")
+        #expect(first.symbol == CanvasBoardState.ensembleSymbol)
         #expect(first.note == "2 images · 1 terminal · 1 web live · ≈ 4.0 MB images (shared)")
         // A zero-card Ensemble still appears: it is an open tab.
         #expect(rows[2].value == "0 cards")

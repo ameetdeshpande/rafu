@@ -1294,7 +1294,7 @@ struct RafuSidebarSectionHeader: View {
 /// navigator panels' 260 pt column. The regular size is for window-sized
 /// surfaces.
 struct RafuPanelEmptyState<Action: View>: View {
-    let icon: String
+    let icon: RafuGlyph
     let title: String
     let message: String
     let compact: Bool
@@ -1305,7 +1305,7 @@ struct RafuPanelEmptyState<Action: View>: View {
     @ScaledMetric(relativeTo: .body) private var compactIconSize: CGFloat = 20
 
     init(
-        icon: String,
+        icon: RafuGlyph,
         title: String,
         message: String,
         compact: Bool = false,
@@ -1320,7 +1320,7 @@ struct RafuPanelEmptyState<Action: View>: View {
 
     var body: some View {
         VStack(spacing: compact ? RafuMetrics.space2 : RafuMetrics.space3) {
-            Image(systemName: icon)
+            RafuGlyphImage(icon)
                 .font(.system(size: compact ? compactIconSize : iconSize, weight: .medium))
                 .foregroundStyle(compact ? theme.palette.textMuted : theme.palette.textSecondary)
                 .accessibilityHidden(true)
@@ -1343,7 +1343,7 @@ struct RafuPanelEmptyState<Action: View>: View {
 }
 
 extension RafuPanelEmptyState where Action == EmptyView {
-    init(icon: String, title: String, message: String, compact: Bool = false) {
+    init(icon: RafuGlyph, title: String, message: String, compact: Bool = false) {
         self.init(icon: icon, title: title, message: message, compact: compact) {
             EmptyView()
         }

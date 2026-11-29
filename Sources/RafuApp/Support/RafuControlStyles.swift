@@ -666,7 +666,7 @@ extension View {
 /// stack. Used by every custom sheet restyled under ADR 0012 so their
 /// headers read consistently.
 struct RafuSheetHeader: View {
-    let icon: String
+    let icon: RafuGlyph
     let title: String
     var subtitle: String? = nil
 
@@ -674,7 +674,7 @@ struct RafuSheetHeader: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: RafuMetrics.space2) {
-            Image(systemName: icon)
+            RafuGlyphImage(icon)
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(theme.palette.textSecondary)
                 .frame(width: 20)

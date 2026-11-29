@@ -32,7 +32,7 @@ nonisolated enum WorkspaceNavigatorMode: String, CaseIterable, Codable, Sendable
         }
     }
 
-    var symbolName: String {
+    var glyph: RafuGlyph {
         switch self {
         case .files: "folder"
         case .search: "magnifyingglass"

@@ -498,6 +498,9 @@ test -f "$APP_RESOURCES/FileIcons/agent-claude-code.svg" && test -f "$APP_RESOUR
 test -f "$APP_RESOURCES/FileIcons/agent-opencode.svg" && test -f "$APP_RESOURCES/FileIcons/agent-cline.svg"
 test -f "$APP_RESOURCES/FileIcons/agent-kimi.svg" && test -f "$APP_RESOURCES/FileIcons/agent-gemini.svg"
 test -f "$APP_RESOURCES/FileIcons/agent-cursor.svg" && test -f "$APP_RESOURCES/FileIcons/agent-antigravity.svg"
+# Rafu's own line glyphs for Agents and Ensemble (`RafuGlyphAssets`).
+test -f "$APP_RESOURCES/RafuGlyphs/agents-head-thread.svg"
+test -f "$APP_RESOURCES/RafuGlyphs/ensemble-darn-diamond.svg"
 # First-launch onboarding ("The Unfolding") — stills for both grades.
 # Video and the score were both cut from the experience (2026-07-27):
 # stills + motion design only.

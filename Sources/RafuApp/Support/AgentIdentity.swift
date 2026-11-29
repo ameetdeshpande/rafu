@@ -34,14 +34,16 @@ extension ConductorCLIID {
     nonisolated var menuFallbackSymbolName: String { "terminal" }
 }
 
-/// SF Symbols for agent surfaces that do not show a specific vendor mark.
+/// Glyphs for agent surfaces that do not show a specific vendor mark.
 ///
 /// One constant so the call sites cannot drift. `terminal.badge` looked
 /// plausible but is not an SF Symbol: `NSImage(systemSymbolName:)` returns
-/// `nil` and SwiftUI draws nothing. A test resolves every name here.
+/// `nil` and SwiftUI draws nothing. A test loads every glyph here.
 nonisolated enum AgentSymbols {
-    /// "Start Agent" / "New Agent Terminal" and the agent-terminal process kind.
-    static let agentTerminal = "sparkles"
+    /// "Start Agent" / "New Agent Terminal" and the agent-terminal process
+    /// kind: Rafu's "agent head with thread" mark. `sparkles` stays for AI
+    /// generation only.
+    static let agentTerminal: RafuGlyph = .agent
 }
 
 /// Pure matching rules, kept separate so the tests can pin every alias.
