@@ -8,6 +8,12 @@ import RafuCore
 nonisolated enum ClaudeOAuthStrategyError: Error, Equatable, Sendable {
     case credentialUnavailable
     case invalidResponse
+    /// The answer decoded but has no 5-hour, weekly or model lane. Seen on
+    /// an organisation account whose `/usage` shows only a monthly spend
+    /// credit (hand test, 2026-11-29); the raw shape of such an answer is
+    /// not verified, so Rafu reads nothing else from it. Like
+    /// `invalidResponse`, it never falls back for the default account.
+    case noLimitWindows
 }
 
 /// Exact Claude usage from the CLI's OAuth session. Credential discovery and
@@ -83,7 +89,7 @@ nonisolated struct ClaudeOAuthStrategy: UsageFetchStrategy {
         windows.append(
             contentsOf: Self.modelScopedWeeklyWindows(
                 response, cap: Self.maximumWindows - windows.count))
-        guard !windows.isEmpty else { throw ClaudeOAuthStrategyError.invalidResponse }
+        guard !windows.isEmpty else { throw ClaudeOAuthStrategyError.noLimitWindows }
 
         return UsageSnapshot(
             providerID: .claude, windows: windows, costLine: nil, identity: nil,

@@ -922,7 +922,10 @@ private struct UsageSettingsAccountCard: View {
         isEligible: Bool
     ) -> String {
         switch state {
-        case .connected: return UsageAccountConnectText.connected
+        case .connected:
+            let account = UsageAccountProfile(profile).accountID
+            return companion.usageAccountNoLimitIDs.contains(account)
+                ? UsageAccountConnectText.noLimitWindows : UsageAccountConnectText.connected
         case .connecting: return "Connecting…"
         case .failed(let issue): return UsageAccountConnectText.failure(issue)
         case .disconnected: break
@@ -943,6 +946,11 @@ nonisolated enum UsageAccountConnectText {
     static let notEligible = "Exact percent is for a subscription sign-in."
     static let limitReached = "Rafu connects at most 6 accounts."
     static let connected = "Connected for exact usage requests."
+    /// The usage service answered with no 5-hour or weekly limit (seen on an
+    /// account with a monthly spend credit). No credit amount is shown: the
+    /// shape of that answer is not verified.
+    static let noLimitWindows =
+        "Connected. This account has no 5-hour or weekly limit, so Rafu shows the local numbers."
     static let notConnected = "Not connected. Local usage remains enabled."
     static let notChecked =
         "Exact percent needs a subscription sign-in. Check this profile's sign-in first."

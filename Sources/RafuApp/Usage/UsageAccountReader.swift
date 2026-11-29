@@ -164,6 +164,8 @@ nonisolated struct UsageAccountReader: Sendable {
                 case .failed:
                     result.failedConnected.insert(account)
                     continue
+                case .noLimitWindows:
+                    result.noLimitAccounts.insert(account)
                 case .useLocalFiles:
                     break
                 }
@@ -177,6 +179,9 @@ nonisolated struct UsageAccountReader: Sendable {
         case reading(UsageAccountReading)
         case failed
         case useLocalFiles
+        /// The service answered with no 5-hour or weekly limit: the local
+        /// numbers show, with a plain note, never 0 % or an error.
+        case noLimitWindows
     }
 
     /// The exact read of one profile account. The context is built for this
@@ -203,6 +208,7 @@ nonisolated struct UsageAccountReader: Sendable {
                 UsageAccountReading(snapshot: Self.tagged(snapshot, profile), observedAt: now))
         } catch {
             if Task.isCancelled { return .failed }
+            if error as? ClaudeOAuthStrategyError == .noLimitWindows { return .noLimitWindows }
             return strategy.shouldFallback(on: error) ? .useLocalFiles : .failed
         }
     }
@@ -286,6 +292,10 @@ nonisolated struct UsageAccountReadResult: Equatable, Sendable {
     /// other than an authentication rejection (a 429, a time-out, a bad
     /// answer). The caller keeps their last numbers, marked stale.
     var failedConnected: Set<UsageAccountID> = []
+    /// Connected accounts whose usage service answered with no 5-hour or
+    /// weekly limit (for example an account with a monthly spend credit).
+    /// Their local numbers are in `readings`.
+    var noLimitAccounts: Set<UsageAccountID> = []
 }
 
 /// One `UsageHTTPClient` for each account, kept for the life of the reader.

@@ -48,6 +48,8 @@ private final class RecordingTransport: Sendable {
     private let statusByToken: [String: Int]
     /// When set, every request gets this status.
     let forcedStatus = Mutex<Int?>(nil)
+    /// When set, every answer has this body.
+    let forcedBody = Mutex<String?>(nil)
 
     init(statusByToken: [String: Int] = [:]) {
         self.statusByToken = statusByToken
@@ -63,7 +65,9 @@ private final class RecordingTransport: Sendable {
             }
             let token = authorization?.replacingOccurrences(of: "Bearer ", with: "") ?? ""
             let status = forcedStatus.withLock { $0 } ?? statusByToken[token] ?? 200
-            let body = request.url?.host == "chatgpt.com" ? codexUsageJSON : claudeUsageJSON
+            let body =
+                forcedBody.withLock { $0 }
+                ?? (request.url?.host == "chatgpt.com" ? codexUsageJSON : claudeUsageJSON)
             // The gate holds only with a Retry-After value.
             let response = HTTPURLResponse(
                 url: request.url!, statusCode: status, httpVersion: nil,
@@ -551,6 +555,32 @@ private func profile(_ kind: AgentProfileKind, folder: String = "/tmp/rafu-test-
             accounts, enabled: [.claude], connected: Set(accounts.map(\.accountID)), now: now)
 
         #expect(transport.requests.count == 6)
+    }
+
+    @Test func anAnswerWithNoLimitWindowsShowsTheLocalNumbersAndSaysSo() async throws {
+        // The real answer for a spend-credit account is not verified; an
+        // answer with none of the known lanes stands in for it.
+        let transport = RecordingTransport()
+        transport.forcedBody.withLock { $0 = "{}" }
+        #expect(throws: ClaudeOAuthStrategyError.noLimitWindows) {
+            try ClaudeOAuthStrategy.parseUsage(Data("{}".utf8))
+        }
+        let account = profile(.claude)
+        let reader = UsageAccountReader(
+            readCodex: { _ in nil }, readClaude: { _, _ in [] },
+            hasConsent: { _ in true },
+            resolveCredential: { _, _ in envelope("t") },
+            httpClients: UsageAccountHTTPClients(make: { transport.client() }))
+
+        let result = await reader.read(
+            [account], enabled: [.claude], connected: [account.accountID], now: now)
+
+        #expect(result.noLimitAccounts == [account.accountID])
+        #expect(result.failedConnected.isEmpty)
+        #expect(result.readings.allSatisfy { $0.snapshot.source != .providerAPI })
+        #expect(UsageAccountConnectText.noLimitWindows.contains("no 5-hour or weekly limit"))
+        // The default account keeps its rule: no fallback on this answer.
+        #expect(!ClaudeOAuthStrategy().shouldFallback(on: ClaudeOAuthStrategyError.noLimitWindows))
     }
 }
 
