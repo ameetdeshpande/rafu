@@ -75,18 +75,18 @@ struct VoiceAppToolSeamTests {
         #expect(outcome.message == VoiceToolExecutor.unknownToolMessage)
     }
 
-    @Test("The empty runners answer unknown_tool")
+    @Test("Each runner answers unknown_tool for a name it does not declare")
     func emptyRunners() async {
         let host = NoBoardVoiceHost()
         for run in [
             VoiceToolExecutor.runMeetingTool, VoiceToolExecutor.runRequestTool,
             VoiceToolExecutor.runAppTool,
         ] {
-            let outcome = await run("anything", [:], host)
+            // Each runner keeps a default branch for a name it does not know.
+            let outcome = await run("no_such_app_tool", [:], host)
             #expect(outcome.summary == "unknown_tool")
         }
         #expect(VoiceToolExecutor.appRoutes.map(\.area.id) == ["meetings", "requests", "app"])
-        #expect(VoiceToolExecutor.appRoutes.allSatisfy { $0.area.tools.isEmpty })
     }
 
     @Test("A declared name runs its route once with the parsed arguments")

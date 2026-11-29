@@ -211,15 +211,16 @@ struct VoiceToolSchemaTests {
         let rest =
             (VoiceToolSchema.viewTools + VoiceToolSchema.workOrderTools
             + VoiceToolSchema.metaTools).map(\.name)
+        // With no areas the list is the pinned list from before areas existed.
+        #expect(
+            VoiceToolSchema.tools(for: .rafu, areas: []).map(\.name)
+                == VoiceToolSchema.orchestratorTools.map(\.name) + board + rest)
+        // The real areas add their tools after the orchestrator tools and change nothing else.
         #expect(
             VoiceToolSchema.tools(for: .rafu).map(\.name)
-                == VoiceToolSchema.orchestratorTools.map(\.name) + board + rest)
+                == VoiceToolSchema.orchestratorTools.map(\.name)
+                + VoiceAppToolAreas.tools(in: VoiceAppToolAreas.all).map(\.name) + board + rest)
         #expect(VoiceToolSchema.tools(for: .ensemble(boardID: "x")).map(\.name) == board + rest)
-        #expect(VoiceAppToolAreas.tools(in: VoiceAppToolAreas.all).isEmpty)
-        #expect(VoiceAppToolAreas.personaRules(in: VoiceAppToolAreas.all).isEmpty)
-        // The empty areas change nothing: the same tools, tool by tool.
-        #expect(
-            VoiceToolSchema.tools(for: .rafu) == VoiceToolSchema.tools(for: .rafu, areas: []))
     }
 
     @Test(
@@ -247,13 +248,12 @@ struct VoiceToolSchemaTests {
 
     @Test("The backend instructions are the base text when no area has rules")
     func instructionsAreUnchanged() {
-        let plain = VoicePersona.rafu.backendInstructions()
-        #expect(plain == VoicePersona.rafu.backendInstructions(areas: []))
+        let plain = VoicePersona.rafu.backendInstructions(areas: [])
         #expect(
             plain
                 == VoicePersona.rafu.backendInstructions(areas: [Self.syntheticArea(rules: nil)]))
         #expect(
-            VoicePersona.rafu.backendInstructions(context: "Style: brief.")
+            VoicePersona.rafu.backendInstructions(context: "Style: brief.", areas: [])
                 == plain + "\n\nStyle: brief.")
     }
 
