@@ -238,10 +238,39 @@ session equivalent to the vendor CLI the user chose to run, while distinct
 identity prevents Resources and navigation surfaces from claiming it is an
 Ensemble agent.
 
+## Starting a profile in an Agent Terminal (2026-11-30)
+
+Last verified: macOS 26 / Swift 6.2, source read on `main`; the handoff gives no test counts. Decision: the decision that agents live in the Agents pane ([`0054`](../decisions/0054-agents-and-their-setup-live-in-the-agents-pane.md)), which amends decision 22 of the decision about agent profiles ([`0053`](../decisions/0053-agent-profiles.md)).
+
+- The Agents pane profile rows and the command palette ("Agent Terminal: Claude Code · Personal") start an Agent Terminal with a Claude Code or Codex profile (`WorkspaceSession.startAgentTerminal(_:profile:)`).
+- `AgentTerminalLaunchService.specification(option:model:startingDirectory:profile:)` adds **only** the folder variable (`CLAUDE_CONFIG_DIR` or `CODEX_HOME`) and the remove list, through `AgentProfileEnvironment.apply`. The environment is otherwise still the curated `PATH` (plus `AGY_CLI_OSC7501` for Antigravity only).
+- A profile for another agent throws `profileForOtherAgent`. A **missing folder throws `profileFolderMissing`**: no terminal starts and the user sees "The folder of the profile <name> is missing. Rafu did not start <agent>. Select Check on the profile in the Agents pane, or remove the profile." It never falls back to the default account.
+- The tab and role badge read "Claude Code · Personal" (`title(displayName:profileName:)`). `TerminalProcessSpec.agentProfileName` holds the **name only** (no id, no path).
+- The running row in the pane says "Activity and Up next use your default account." (`AgentsPanelModel.profileActivityLimit`): hooks are read from the default account's folder only.
+- **The Agent Terminal sheet still starts the Default account.**
+- No profile for Antigravity (it has no configuration-folder variable).
+
+## Starting Rafu from a Rafu terminal leaks the other app's board environment (2026-11-29)
+
+Last verified: macOS 26 / Swift 6.2; the incident is from the user's own use of Rafu Lightning started from a Rafu terminal. Source read on `main`; the handoff gives no test counts.
+
+- **Symptom.** `claude` in an Agent Terminal or a sign-in sheet printed "Rafu did not answer" and exited 127, and the agent check resolved a wrapper script instead of the real CLI.
+- **Cause.** `open -n` passes the caller's environment to the app. When a build script or a person starts Rafu from a Rafu Ensemble terminal, the app inherited that terminal's `RAFU_CANVAS_*` keys and the `rafu-canvas-shell-<id>` launcher folder first on `PATH`. The `claude` and `codex` scripts in that folder run `$RAFU_CANVAS_BRIDGE_CLI`, which a curated child environment does not have, so a discovered wrapper exits at once with status 127. Before the fix a wrapper left in `PATH` also made the launcher start the other terminal's wrapper in a loop.
+- **Fixes (four places).**
+  1. `TerminalChildEnvironment.sanitizeOwnEnvironment()` runs first thing at app start (`RafuApp.swift`): it unsets every inherited `RAFU_CANVAS_*` key and removes `rafu-canvas-shell-*` entries from `PATH`. `ownEnvironmentChanges(_:)` is the pure part that a test can check without touching `environ`.
+  2. `RafuConductorEnvironment.withoutLauncherFolders(_:)` drops launcher folders from the path the adapters discover with (`discoverySearchPath`).
+  3. The agent probes skip a Rafu wrapper file wherever it sits (`ClaudeCodeAdapter.isRafuLauncher(atPath:)` through `CanvasBridgeLaunch.isRafuWrapper`), so a wrapper is never taken for the real CLI.
+  4. `script/build_and_run.sh` `open_app` launches with `env -u` for the five `RAFU_CANVAS_*` keys it names and a `PATH` without `rafu-canvas-shell-*` entries. See [`build-and-run.md`](build-and-run.md).
+- **Sign-in sheet.** `TerminalHostView(keepsExitedContent: true)` keeps the last text on screen after the process ends, and the sheet shows an exit line. **SwiftTerm reports the raw `waitpid` status, not the exit code:** a process that runs `exit 3` arrives as 768 (verified 2026-11-29 with a pty child). `AgentProfileSignInExit.line(for:)` takes the low seven bits as a signal number and the next byte as the exit code ("The process ended with status 3."); a stop by the user has no code ("The process was stopped."). Any new code that reads `TerminalSessionStatus.exited` must do the same.
+
 ## Reproduction and verification
 
 ```bash
 swift test --filter AgentTerminal
+swift test --filter AgentTerminalProfile
+swift test --filter TerminalChildEnvironment
+swift test --filter AgentProfileSignInExit
+swift test --filter ExecutableDiscoveryPath
 swift test --filter 'TerminalsPanel|EditorTabSwitcher|ProcessAttribution'
 swift test --filter FileIconAssets
 swift test --no-parallel

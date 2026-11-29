@@ -23,6 +23,8 @@
   login. Cursor runtime events and persistent installation into personal
   settings remain unverified.
 
+Note 2026-11-30: the Settings ▸ Agents ▸ Activity tracking controls described below moved to the Agents pane (Navigator mode ⌘6) as one combined Connect per agent (hooks, tools, skills). Settings keeps only the app-wide switches. Rafu may also read an agent's hook and skill files once when that agent starts (the first-run notice: bounded to 1 MB, regular files, no symbolic link, off the main actor, nothing logged). See [`agents-pane-and-connect.md`](agents-pane-and-connect.md) and the decision [`0054`](../decisions/0054-agents-and-their-setup-live-in-the-agents-pane.md). Hook files of a profile account are not read.
+
 Helper refresh (2026-11-22, merge 7c13d32): the implementor's parallel run
 passed 4,144 tests in 339 suites. Coordinator on `main` (merge 7c13d32): `./script/test.sh` and `./script/test.sh --no-parallel` both passed (4,144 tests in 339 suites and 726 tests in 50 suites). Manual check on Rafu Lightning: the installed helper was made stale on purpose (the 2026-11-21 copy, 6,269,392 bytes); after `./script/build_and_run.sh --verify` the launch refresh replaced it, and `cmp` with `Contents/Helpers/rafu-agent-events` showed the same bytes (6,447,760).
 

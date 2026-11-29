@@ -3,8 +3,11 @@
 - **Status:** Accepted (2026-11-29) on the user's direction. The user accepted each advisor recommendation in the
   profiles plan. **Built on `main` (2026-11-29):** the profile core, the icon picker, profile lifecycle and sign-in in
   Settings, and profiles on the Ensemble (launcher question, selections, cross-account ask, link pause); see
-  [`agent-profiles.md`](../references/agent-profiles.md). Not built: usage for each profile. The open hand tests are
-  listed in "Open".
+  [`agent-profiles.md`](../references/agent-profiles.md). **Built later (2026-11-30):** usage for each profile (see the
+  amendments in the usage decisions, 0017 and 0027), the start of a profile in an Agent Terminal (decision 22 below),
+  and the move of the profile rows, status and sign-in sheet from Settings to the Agents pane (the decision that
+  agents and their setup live in the Agents pane, [`0054`](0054-agents-and-their-setup-live-in-the-agents-pane.md)).
+  The open hand tests are listed in "Open".
 - **Date:** 2026-11-29
 - **Amends in words:** the Ensemble phase rule that `ANTHROPIC_*`, `CLAUDE_CODE_USE_BEDROCK` and `CLAUDE_CONFIG_DIR`
   always reach the child process of an Ensemble terminal
@@ -81,7 +84,7 @@ was read), so the folder text decides the account. And a variable such as `ANTHR
     session id in another profile.
 14. **Create.** Rafu may make one empty folder with mode 0700 (default `~/.claude-<name>` or `~/.codex-<name>`), on
     a user action. Rafu copies no settings, no skills and no credential, and edits no shell file.
-15. **Sign in.** Rafu runs the CLI's own sign-in (`claude auth login` with `--claudeai`, `--console` or `--sso`;
+15. **Sign in.** (Since 2026-11-30 the sheet opens from the Agents pane, not from Settings.) Rafu runs the CLI's own sign-in (`claude auth login` with `--claudeai`, `--console` or `--sso`;
     `codex login`, also with `--device-auth`) in a **visible terminal in a Settings sheet**, only on a user action,
     with an executable and an argument array, the small Agent Terminal environment plus the one folder variable,
     and an empty temporary working folder. Rafu does not read the terminal text and does not type into it. This is
@@ -109,9 +112,16 @@ was read), so the folder text decides the account. And a variable such as `ANTHR
     an optional colour (six theme colours or a custom colour). The colour is a second mark; the name always shows.
 21. **Remove.** Rafu forgets the record. The folder and the sign-in stay. "Move the folder to the Trash" is offered
     only for a folder that Rafu made.
-22. **What a profile does not change in this version**, and the Settings text says so: activity hooks and Up next
+22. **What a profile does not change in this version**, and the Agents pane says so: activity hooks and Up next
     for that profile, Agent History, skills that Rafu installs, the Agent Terminal sheet, Meetings. Usage for each
-    profile comes in its own step (see the amendments of the same date to the usage decisions, 0017 and 0027).
+    profile is built (see the amendments of the same date to the usage decisions, 0017 and 0027).
+    **Amended 2026-11-30: a profile starts in an Agent Terminal.** The profile rows of the Agents pane and the command
+    palette ("Agent Terminal: Claude Code · Personal") start an Agent Terminal with that profile. The environment adds
+    only the one folder variable (`CLAUDE_CONFIG_DIR` or `CODEX_HOME`) and the remove list, through
+    `AgentProfileEnvironment.apply`. A missing folder stops the start with a message and never falls back to the
+    default account. The tab title is "Claude Code · Personal"; `TerminalProcessSpec.agentProfileName` holds the name
+    only. The running row says "Activity and Up next use your default account." The Agent Terminal sheet still starts
+    the default account.
 23. **Antigravity has no profile.** `agy` has no configuration-folder variable (decision about Antigravity, 0050).
 
 ## Alternatives considered

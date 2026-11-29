@@ -158,6 +158,18 @@ Two existing rules are touched:
 An `agy` release with a flag for a tool server for one start (then the global entry goes), with a permission-request
 hook, with a configuration-folder variable, or with a changed trust dialog or OSC 7501 form.
 
+## Amendment 2026-11-30: Connect and the link reason
+
+The decision that agents and their setup live in the Agents pane
+([`0054`](0054-agents-and-their-setup-live-in-the-agents-pane.md)) changes two things here.
+
+1. The Connect for the hooks entry and the Connect for the tool-server entry are one combined Connect in the Agents
+   pane (hooks, Rafu's tool entry and skills, one review sheet). Disconnect removes the two entries and leaves the
+   skill files.
+2. A Disconnected link has a new reason, `tools_not_connected` (`linkReason` in `list_connections`): Antigravity runs in
+   an Ensemble terminal and the tool entry is not connected (or names another copy of Rafu). An unknown state never
+   gives this reason. Agents must tell the user to connect it in Rafu and must not retry.
+
 ## Related paths
 
 `Sources/RafuApp/Conductor/Adapters/AntigravityAdapter.swift`, `Sources/RafuCore/CanvasBridge/AntigravityTrustPrompt.swift`,
