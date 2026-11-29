@@ -79,6 +79,7 @@ struct RafuSettingsView: View {
                 UsageSettingsSection()
             case .agents:
                 ConductorSettingsSection()
+                AgentProfilesSettingsSection()
                 AgentTrackingSettingsSection()
                 AgentHistorySettingsSection()
             case .ensemble:

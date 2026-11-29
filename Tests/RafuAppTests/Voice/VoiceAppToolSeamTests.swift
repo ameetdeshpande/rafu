@@ -210,6 +210,19 @@ struct VoiceAppToolSeamTests {
                 == ["Allow for This Session", "Allow Once"])
     }
 
+    @Test("Another app card keeps its default action and its quick approval")
+    func appCardKeepsDefault() {
+        let card = VoiceConfirmRequest(appTool: "t", title: "T?", summary: [])
+        #expect(card.actionTitle == "Allow Once")
+        #expect(card.defaultActionID == "Allow Once")
+        #expect(card.allowsQuickApproval)
+        let full = VoiceConfirmRequest(
+            appTool: "t", title: "T?", summary: [], actionTitle: "Deny", requiresFullCard: true)
+        #expect(full.actionTitle == "Deny")
+        #expect(full.defaultActionID == nil)
+        #expect(!full.allowsQuickApproval)
+    }
+
     // MARK: Asking
 
     @Test("Each answer maps to its refusal code; the allow answers map to nil")

@@ -43,6 +43,9 @@ nonisolated enum MeetingsSettingsPresentation {
     static let retentionNote = "Rafu needs the audio to make the text again with another engine."
     static let agentsNote =
         "Agents in Ensemble terminals can then search and read your meetings through Rafu's tools. An agent sends what it reads to its own provider."
+    static let voiceAccessTitle = "Allow Voice to read your meetings"
+    static let voiceNote =
+        "Meeting titles and transcript text go to the voice service. Voice can then find a meeting, read it to you, open it and put a question in its Ask box. It starts no agent."
     static let autoSummaryTitle = "Write a title and summary after each meeting"
     static let autoSummaryNote =
         "Rafu sends the transcript and the speaker names to the provider of the chosen agent. The audio is never sent."

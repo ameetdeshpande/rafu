@@ -29,6 +29,26 @@ struct VoiceDebugTranscriptTests {
         #expect(lines.allSatisfy { ($0["t"] as? String)?.isEmpty == false })
     }
 
+    @Test("Meeting tool arguments and output are never written")
+    func meetingDataOmitted() async throws {
+        let folder = TranscriptFolder()
+        let transcript = VoiceDebugTranscript(directory: folder.url)
+        transcript.record(
+            .call(callID: "call_m", name: "meeting_text", arguments: #"{"meeting":"Pricing sync"}"#)
+        )
+        transcript.record(
+            .callResult(
+                callID: "call_m", name: "meeting_text", summary: "read", message: nil,
+                output: "Priya: we ship the pricing change on Friday", isError: false))
+        transcript.finish()
+        await transcript.drained()
+        let text = try String(contentsOf: transcript.fileURL, encoding: .utf8)
+        #expect(!text.contains("Pricing sync"))
+        #expect(!text.contains("Priya"))
+        #expect(text.contains(VoiceDebugTranscript.omittedMeetingData))
+        #expect(!VoiceDebugTranscript.readsMeeting("note_write"))
+    }
+
     @Test("An oversized field is cut with a marker")
     func fieldTruncation() async throws {
         let folder = TranscriptFolder()

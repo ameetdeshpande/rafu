@@ -68,6 +68,14 @@ final class MeetingsSettingsModel {
                 forKey: MeetingPreferenceKeys.agentAccess)
         }
     }
+    /// "Allow Voice to read your meetings". Independent of `agentAccessOn`.
+    var voiceAccessOn: Bool {
+        didSet {
+            defaults.set(
+                (voiceAccessOn ? MeetingVoiceAccess.on : .off).rawValue,
+                forKey: MeetingPreferenceKeys.voiceAccess)
+        }
+    }
 
     // Read state.
     private(set) var installStates: [MeetingModelID: MeetingModelInstallState] = [:]
@@ -108,6 +116,7 @@ final class MeetingsSettingsModel {
         microphone = stored.microphoneChoice()
         audioRetention = stored.audioRetention()
         agentAccessOn = stored.agentAccess() == .on
+        voiceAccessOn = stored.voiceAccess() == .on
         for model in MeetingModelID.allCases {
             if let state = installer?.state(for: model) { installStates[model] = state }
         }
