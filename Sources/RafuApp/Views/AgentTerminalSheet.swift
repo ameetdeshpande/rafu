@@ -141,12 +141,19 @@ struct AgentTerminalSheet: View {
             path: startingDirectory.path, workspaceRoot: root.path)
     }
 
+    /// Reads the shared check (`AgentAvailabilityStore`); it runs a new one
+    /// only when the last result is missing or older than 10 minutes.
     private func loadOptions() async {
-        guard let root = session.rootURL else { return }
-        let loaded = await AgentTerminalLaunchService(workspaceRoot: root).options()
-        guard !Task.isCancelled else { return }
+        guard session.rootURL != nil else { return }
+        let store = AgentAvailabilityStore.shared
+        await store.refreshIfStale()
+        guard !Task.isCancelled, let loaded = store.options else { return }
         options = loaded
-        if let firstReady = loaded.first(where: \.isReady) {
+        let preselection = session.agentTerminalSheetPreselection
+        session.agentTerminalSheetPreselection = nil
+        if let preselection, let chosen = loaded.first(where: { $0.id == preselection }) {
+            select(chosen)
+        } else if let firstReady = loaded.first(where: \.isReady) {
             select(firstReady)
         } else if let first = loaded.first {
             select(first)
@@ -155,7 +162,7 @@ struct AgentTerminalSheet: View {
 
     private func select(_ option: AgentTerminalOption) {
         selectedID = option.id
-        model = option.defaultModel ?? ""
+        model = ConductorSettingsModel.shared.defaultModel(for: option.id)
         validationMessage = nil
     }
 

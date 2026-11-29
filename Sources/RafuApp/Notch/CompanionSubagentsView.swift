@@ -28,7 +28,7 @@ struct CompanionSubagentsView: View {
                             .padding(.leading, RafuMetrics.space4)
                     }
                     if NotchSubagentEntry.needsReconnectNote(subagents) {
-                        Text("Reconnect Activity tracking in Settings ▸ Agents to see names.")
+                        Text("Connect the agent again in the Agents pane to see names.")
                             .font(.system(size: 9))
                             .foregroundStyle(ink.muted)
                             .fixedSize(horizontal: false, vertical: true)

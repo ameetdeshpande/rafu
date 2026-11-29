@@ -127,14 +127,16 @@ nonisolated enum AgentProfileStatusPresentation {
     }
 
     /// "Personal, Claude Code profile, Signed in, folder ~/.claude-personal".
+    /// With no folder (the compact sidebar row, which gives the folder as the
+    /// accessibility value): "Personal, Claude Code profile, Signed in".
     static func accessibilityLabel(
         name: String, kind: AgentProfileKind, state: AgentProfileCheckState, email: String?,
-        folder: String
+        folder: String?
     ) -> String {
         var parts = ["\(name)", "\(kind.displayName) profile", word(state)]
         if let kindWord = state.status?.kindWord { parts.append(kindWord) }
         if let email { parts.append(email) }
-        parts.append("folder \(folder)")
+        if let folder { parts.append("folder \(folder)") }
         return parts.joined(separator: ", ")
     }
 

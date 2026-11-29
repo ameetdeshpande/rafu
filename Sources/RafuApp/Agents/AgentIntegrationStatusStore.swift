@@ -1,0 +1,559 @@
+import Foundation
+import Observation
+import RafuCore
+
+/// The setup pieces of one agent that Rafu can connect. Connect does all of
+/// them in one reviewed change; the status word covers all of them.
+nonisolated struct AgentSetupTarget: Equatable, Sendable {
+    let cli: ConductorCLIID
+    /// Rafu's activity hooks in the agent's own configuration file.
+    let hookProvider: AgentHookProvider?
+    /// Rafu's skills in the agent's own skills folder.
+    let skillDestination: ConductorSkillDestination?
+    /// Rafu's tool entry in `~/.gemini/config/mcp_config.json` (Antigravity).
+    let hasToolEntry: Bool
+
+    /// `nil` for an agent with nothing to connect. Claude Code and Codex get
+    /// Rafu's tools at each Ensemble start, so they have no tool entry.
+    /// Cursor CLI has no skills folder that Rafu knows, so Rafu writes no
+    /// skills for it (it never guesses a vendor folder).
+    static func target(for cli: ConductorCLIID) -> AgentSetupTarget? {
+        switch cli {
+        case .claudeCode:
+            AgentSetupTarget(
+                cli: cli, hookProvider: .claude, skillDestination: .claudeCode,
+                hasToolEntry: false)
+        case .codex:
+            AgentSetupTarget(
+                cli: cli, hookProvider: .codex, skillDestination: .codex, hasToolEntry: false)
+        case .cursor:
+            AgentSetupTarget(
+                cli: cli, hookProvider: .cursor, skillDestination: nil, hasToolEntry: false)
+        case .antigravity:
+            AgentSetupTarget(
+                cli: cli, hookProvider: .agy, skillDestination: .antigravity, hasToolEntry: true)
+        case .openCode, .cline, .kimi, .geminiCLI:
+            nil
+        }
+    }
+
+    /// The words of the pieces, for the review and the first-run card.
+    var pieceNames: [String] {
+        var names: [String] = []
+        if hookProvider != nil { names.append(AgentSetupPiece.activity.title) }
+        if hasToolEntry { names.append(AgentSetupPiece.tools.title) }
+        if skillDestination != nil { names.append(AgentSetupPiece.skills.title) }
+        return names
+    }
+}
+
+nonisolated enum AgentSetupPiece: Equatable, Hashable, Sendable {
+    case activity
+    case tools
+    case skills
+
+    var title: String {
+        switch self {
+        case .activity: "Activity"
+        case .tools: "Rafu tools"
+        case .skills: "Skills"
+        }
+    }
+}
+
+/// The state of one piece.
+nonisolated enum AgentSetupPieceState: Equatable, Sendable {
+    case checking
+    case missing
+    case inPlace
+    /// In place for an older Rafu (moved app, older skill files), or Rafu
+    /// could not read it.
+    case outdated
+}
+
+/// One agent's setup state: the word on its Setup row and the first-run card.
+nonisolated enum AgentSetupState: Equatable, Sendable {
+    case checking
+    case notConnected
+    /// Some pieces are in place, or one is for an older Rafu.
+    case needsUpdate
+    case connected
+    /// Connected, and a live session sends activity.
+    case receiving
+
+    /// "Connected" only when every piece is in place.
+    static func combine(_ pieces: [AgentSetupPieceState], receiving: Bool = false) -> Self {
+        if pieces.isEmpty { return .connected }
+        if pieces.contains(.checking) { return .checking }
+        if pieces.allSatisfy({ $0 == .inPlace }) { return receiving ? .receiving : .connected }
+        if pieces.allSatisfy({ $0 == .missing }) { return .notConnected }
+        return .needsUpdate
+    }
+
+    /// An open need: the agent is not fully connected.
+    var isOpenNeed: Bool { self == .notConnected || self == .needsUpdate }
+
+    /// True when Disconnect has something to remove.
+    var hasSomethingConnected: Bool {
+        self == .connected || self == .receiving || self == .needsUpdate
+    }
+}
+
+/// The skill part of one agent, file by file.
+nonisolated enum AgentSkillReadState: Equatable, Sendable {
+    case plans([ConductorSkillInstallPlan])
+    case unreadable(String)
+
+    var pieceState: AgentSetupPieceState {
+        switch self {
+        case .unreadable: .outdated
+        case .plans(let plans):
+            if plans.allSatisfy(\.isInPlace) {
+                .inPlace
+            } else if plans.allSatisfy(\.isAbsent) {
+                .missing
+            } else {
+                .outdated
+            }
+        }
+    }
+}
+
+/// One reviewed Connect or Disconnect of an agent. Writes happen only in
+/// `AgentIntegrationStatusStore.apply()`, after the person confirms.
+nonisolated struct AgentSetupChange: Identifiable, Sendable {
+    let id = UUID()
+    let cli: ConductorCLIID
+    let removing: Bool
+    /// The hooks change, when it is not a no-op.
+    let hooks: AgentHookChange?
+    /// The Antigravity tool entry change, when it is not a no-op.
+    let tools: AntigravityToolServerConfiguration.Change?
+    /// Connect: the skills Rafu writes. Disconnect: the skills that stay.
+    let skills: [ConductorSkillInstallPlan]
+
+    var displayName: String { cli.displayName }
+}
+
+/// One app-wide owner of agent setup: activity hooks, the Antigravity tool
+/// entry, and Rafu's skills for each agent, and the opt-in answer hook of
+/// Claude Code. The Agents pane of each window reads it, so a Connect in one
+/// window updates the rows of every window.
+///
+/// Every write is two steps: `prepare` reads the files and builds a reviewed
+/// change; only `apply`, after the person confirms the sheet, writes. File
+/// work runs off the main actor. A review sheet shows in the one window
+/// that asked for it (`pendingOwner`).
+@Observable
+@MainActor
+final class AgentIntegrationStatusStore {
+    static let shared = AgentIntegrationStatusStore()
+
+    typealias CatalogsProvider = @MainActor () throws -> [ConductorBundledSkillCatalog]
+
+    /// The same age as the agent and profile checks.
+    static let defaultMaximumAge: TimeInterval = 600
+
+    let hooks: AgentHookSetupModel
+    let tools: AntigravityToolServerSetupModel
+
+    private(set) var skills: [ConductorCLIID: AgentSkillReadState] = [:]
+    /// The combined change waiting for review.
+    private(set) var pending: AgentSetupChange?
+    /// The answer hook change waiting for review.
+    private(set) var pendingAnswers: AgentHookChange?
+    /// The window that asked for the review that waits.
+    private(set) var pendingOwner: ObjectIdentifier?
+    private(set) var isWorking = false
+    private(set) var messages: [ConductorCLIID: String] = [:]
+    private(set) var answersMessage: String?
+    private(set) var checkedAt: Date?
+
+    @ObservationIgnored private let activityStore: AgentActivityStore
+    @ObservationIgnored private let home: URL
+    @ObservationIgnored private let bundledHelper: URL?
+    @ObservationIgnored private let cliPath: String
+    @ObservationIgnored private let catalogsProvider: CatalogsProvider
+    @ObservationIgnored private var catalogs: [ConductorBundledSkillCatalog]?
+    @ObservationIgnored private let now: @MainActor () -> Date
+    @ObservationIgnored private let maximumAge: TimeInterval
+    @ObservationIgnored private var isRefreshing = false
+
+    init(
+        activityStore: AgentActivityStore = .shared,
+        home: URL = FileManager.default.homeDirectoryForCurrentUser,
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        bundledHelper: URL? = AgentHookSetupModel.defaultBundledHelper,
+        cliURL: URL = CLIInstaller().source,
+        identity: RafuAppIdentity = .current,
+        catalogsProvider: @escaping CatalogsProvider = {
+            try ConductorBundledSkillCatalog.bundledSkills()
+        },
+        now: @escaping @MainActor () -> Date = { Date() },
+        maximumAge: TimeInterval = AgentIntegrationStatusStore.defaultMaximumAge
+    ) {
+        self.activityStore = activityStore
+        self.home = home
+        self.bundledHelper = bundledHelper
+        self.cliPath = cliURL.path
+        self.catalogsProvider = catalogsProvider
+        self.now = now
+        self.maximumAge = maximumAge
+        hooks = AgentHookSetupModel(
+            store: activityStore, home: home, environment: environment,
+            bundledHelper: bundledHelper)
+        tools = AntigravityToolServerSetupModel(home: home, cliURL: cliURL, identity: identity)
+    }
+
+    /// One change at a time, also across windows.
+    var isBusy: Bool { isWorking || hooks.isBusy || tools.isBusy }
+
+    // MARK: - State
+
+    func pieceState(_ piece: AgentSetupPiece, for cli: ConductorCLIID) -> AgentSetupPieceState? {
+        guard let target = AgentSetupTarget.target(for: cli) else { return nil }
+        switch piece {
+        case .activity:
+            guard let provider = target.hookProvider else { return nil }
+            switch hooks.status(for: provider) {
+            case .unknown: return .checking
+            case .notConnected: return .missing
+            case .connected, .receiving: return .inPlace
+            }
+        case .tools:
+            guard target.hasToolEntry else { return nil }
+            switch tools.status {
+            case .unknown: return .checking
+            case .notConnected: return .missing
+            case .connected: return .inPlace
+            case .stale: return .outdated
+            }
+        case .skills:
+            guard target.skillDestination != nil else { return nil }
+            return skills[cli]?.pieceState ?? .checking
+        }
+    }
+
+    /// `nil` for an agent with nothing to connect.
+    func state(for cli: ConductorCLIID) -> AgentSetupState? {
+        guard let target = AgentSetupTarget.target(for: cli) else { return nil }
+        let pieces = [AgentSetupPiece.activity, .tools, .skills].compactMap {
+            pieceState($0, for: cli)
+        }
+        let receiving = target.hookProvider.map { hooks.status(for: $0) == .receiving } ?? false
+        return AgentSetupState.combine(pieces, receiving: receiving)
+    }
+
+    /// The pieces of `cli` that are not in place, for the first-run card.
+    func openPieces(for cli: ConductorCLIID) -> [AgentSetupPiece] {
+        [AgentSetupPiece.activity, .tools, .skills].filter {
+            guard let state = pieceState($0, for: cli) else { return false }
+            return state == .missing || state == .outdated
+        }
+    }
+
+    /// The agents among `installed` that have an open need, in roster order.
+    func openNeeds(installed: [ConductorCLIID]) -> [ConductorCLIID] {
+        installed.filter { state(for: $0)?.isOpenNeed == true }
+    }
+
+    /// The line under the Setup group, until the next action.
+    func message(for cli: ConductorCLIID) -> String? {
+        if let message = messages[cli] { return message }
+        if hooks.message == AgentHookSetupModel.helperRefreshFailure,
+            pieceState(.activity, for: cli) == .inPlace
+        {
+            return hooks.message
+        }
+        return nil
+    }
+
+    // MARK: - Reads
+
+    /// Reads every file when the last read is missing or older than 10
+    /// minutes. Showing the pane calls it; it starts no process.
+    func refreshIfStale() async {
+        if let checkedAt, now().timeIntervalSince(checkedAt) <= maximumAge { return }
+        await refresh()
+    }
+
+    /// Reads the four hook files, the tool file and the skill folders, off
+    /// the main actor. A second call while one runs returns at once.
+    func refresh() async {
+        guard !isRefreshing else { return }
+        isRefreshing = true
+        defer { isRefreshing = false }
+        await hooks.refresh()
+        await tools.refresh()
+        for cli in ConductorCLIID.allCases {
+            await refreshSkills(for: cli)
+        }
+        checkedAt = now()
+    }
+
+    private func loadedCatalogs() throws -> [ConductorBundledSkillCatalog] {
+        if let catalogs { return catalogs }
+        let loaded = try catalogsProvider()
+        catalogs = loaded
+        return loaded
+    }
+
+    private func refreshSkills(for cli: ConductorCLIID) async {
+        guard let destination = AgentSetupTarget.target(for: cli)?.skillDestination else { return }
+        skills[cli] = await readSkills(at: destination)
+    }
+
+    private func readSkills(at destination: ConductorSkillDestination) async
+        -> AgentSkillReadState
+    {
+        do {
+            let installers = try loadedCatalogs().map {
+                ConductorSkillInstaller(catalog: $0, homeDirectory: home)
+            }
+            var plans: [ConductorSkillInstallPlan] = []
+            for installer in installers {
+                plans.append(try await installer.plan(at: destination))
+            }
+            return .plans(plans)
+        } catch {
+            return .unreadable(Self.skillExplanation(error))
+        }
+    }
+
+    static func skillExplanation(_ error: any Error) -> String {
+        (error as? LocalizedError)?.errorDescription
+            ?? "Rafu could not read its skill files. Nothing was changed."
+    }
+
+    // MARK: - Connect and Disconnect
+
+    /// Builds the reviewed change of every piece of `cli`. Writes nothing.
+    /// A Connect with nothing to write shows no review.
+    func prepare(_ cli: ConductorCLIID, removing: Bool, owner: ObjectIdentifier) {
+        guard !isBusy, AgentSetupTarget.target(for: cli) != nil else { return }
+        isWorking = true
+        Task { await prepareNow(cli, removing: removing, owner: owner) }
+    }
+
+    /// The work of `prepare`; tests await it directly.
+    func prepareNow(_ cli: ConductorCLIID, removing: Bool, owner: ObjectIdentifier) async {
+        guard let target = AgentSetupTarget.target(for: cli) else { return }
+        isWorking = true
+        defer { isWorking = false }
+        messages[cli] = nil
+        let paths = activityStore.paths
+        var hooksChange: AgentHookChange?
+        if let provider = target.hookProvider {
+            let result = await AgentHookSetupIO.prepare(
+                provider: provider, destination: hooks.destination(for: provider),
+                paths: paths, removing: removing, scope: .activity)
+            switch result {
+            case .success(let change): hooksChange = change.isNoOp ? nil : change
+            case .failure(let error):
+                messages[cli] = AgentHookSetupModel.explanation(error, provider: provider)
+                return
+            }
+        }
+        var toolsChange: AntigravityToolServerConfiguration.Change?
+        if target.hasToolEntry {
+            let result = await AntigravityToolServerSetupIO.prepare(
+                destination: tools.destination, cliPath: cliPath,
+                entryName: tools.entryName, removing: removing)
+            switch result {
+            case .success(let change): toolsChange = change.isNoOp ? nil : change
+            case .failure(let error):
+                messages[cli] = AntigravityToolServerSetupModel.explanation(error)
+                return
+            }
+        }
+        var skillPlans: [ConductorSkillInstallPlan] = []
+        if let destination = target.skillDestination {
+            let read = await readSkills(at: destination)
+            skills[cli] = read
+            switch read {
+            case .plans(let plans):
+                skillPlans = plans.filter { removing ? !$0.isAbsent : !$0.isInPlace }
+            case .unreadable(let message):
+                if !removing {
+                    messages[cli] = message
+                    return
+                }
+            }
+        }
+        if hooksChange == nil, toolsChange == nil, removing || skillPlans.isEmpty {
+            messages[cli] =
+                removing
+                ? "Rafu's entries are not in \(cli.displayName)'s files. Nothing was changed."
+                : "\(cli.displayName) is already connected. Nothing was changed."
+            return
+        }
+        pending = AgentSetupChange(
+            cli: cli, removing: removing, hooks: hooksChange, tools: toolsChange,
+            skills: skillPlans)
+        pendingOwner = owner
+
+    }
+
+    func cancelReview() {
+        pending = nil
+        pendingAnswers = nil
+        pendingOwner = nil
+    }
+
+    /// Writes the reviewed change: the hooks, then the tool entry, then the
+    /// skills. A failure stops the steps after it; each written step stays.
+    func apply() {
+        guard pending != nil, !isBusy else { return }
+        isWorking = true
+        Task { await applyNow() }
+    }
+
+    /// The work of `apply`; tests await it directly.
+    func applyNow() async {
+        guard let change = pending else { return }
+        isWorking = true
+        defer { isWorking = false }
+        pending = nil
+        pendingOwner = nil
+        let cli = change.cli
+        let paths = activityStore.paths
+        let helper = bundledHelper
+        if let hooksChange = change.hooks {
+            switch await AgentHookSetupIO.apply(hooksChange, paths: paths, bundledHelper: helper)
+            {
+            case .success: hooks.record(hooksChange)
+            case .failure(let error):
+                messages[cli] = AgentHookSetupModel.explanation(
+                    error, provider: hooksChange.provider)
+                await refreshSkills(for: cli)
+                return
+            }
+        }
+        if let toolsChange = change.tools {
+            switch await AntigravityToolServerSetupIO.apply(toolsChange) {
+            case .success: tools.record(toolsChange)
+            case .failure(let error):
+                messages[cli] = AntigravityToolServerSetupModel.explanation(error)
+                return
+            }
+        }
+        if !change.removing, !change.skills.isEmpty,
+            let destination = AgentSetupTarget.target(for: cli)?.skillDestination
+        {
+            if let failure = await installSkills(change.skills, at: destination) {
+                messages[cli] = failure
+                await refreshSkills(for: cli)
+                return
+            }
+        }
+        await refreshSkills(for: cli)
+        messages[cli] = Self.successMessage(change)
+
+    }
+
+    /// Installs each reviewed skill. Stops when a file changed after the
+    /// review. Returns the failure words, or `nil`.
+    private func installSkills(
+        _ reviewed: [ConductorSkillInstallPlan], at destination: ConductorSkillDestination
+    ) async -> String? {
+        do {
+            let installers = try loadedCatalogs().map {
+                ConductorSkillInstaller(catalog: $0, homeDirectory: home)
+            }
+            for plan in reviewed {
+                guard let installer = installers.first(where: { $0.skillIdentifier == plan.skill })
+                else { continue }
+                guard try await installer.plan(at: destination) == plan else {
+                    return Self.changedSinceReview
+                }
+                let result = try await installer.install(
+                    at: destination,
+                    existingFilePolicy: plan.different.isEmpty
+                        ? .requireConfirmation : .replaceConfirmed)
+                if result.requiresConfirmation { return Self.changedSinceReview }
+            }
+            return nil
+        } catch {
+            return Self.skillExplanation(error)
+        }
+    }
+
+    static let changedSinceReview =
+        "A skill file changed after the review. Review the change again; Rafu stopped before that skill."
+
+    /// The words after a written change. They name no file content.
+    static func successMessage(_ change: AgentSetupChange) -> String {
+        let name = change.displayName
+        if change.removing {
+            var parts: [String] = []
+            if change.hooks != nil { parts.append("\(name) no longer reports activity to Rafu.") }
+            if change.tools != nil { parts.append("Rafu's tools are removed from \(name).") }
+            if !change.skills.isEmpty {
+                parts.append("Rafu's skill files stay. Delete them in Finder if you do not want them.")
+            }
+            return parts.joined(separator: " ")
+        }
+        var parts = ["Connected."]
+        if change.hooks != nil { parts.append("Start a new \(name) session to see activity.") }
+        if change.tools != nil {
+            parts.append("Start \(name) again in an Ensemble terminal to use Rafu's tools.")
+        }
+        if !change.skills.isEmpty { parts.append("Rafu's skills are installed.") }
+        return parts.joined(separator: " ")
+    }
+
+    // MARK: - Answers from Up next (Claude Code)
+
+    /// Builds the reviewed change of Claude Code's answer hook. Writes nothing.
+    func prepareAnswers(removing: Bool, owner: ObjectIdentifier) {
+        guard !isBusy else { return }
+        isWorking = true
+        Task { await prepareAnswersNow(removing: removing, owner: owner) }
+    }
+
+    func prepareAnswersNow(removing: Bool, owner: ObjectIdentifier) async {
+        isWorking = true
+        defer { isWorking = false }
+        answersMessage = nil
+        let paths = activityStore.paths
+        let destination = hooks.destination(for: .claude)
+        let result = await AgentHookSetupIO.prepare(
+            provider: .claude, destination: destination, paths: paths, removing: removing,
+            scope: .answers)
+        switch result {
+        case .success(let change):
+            pendingAnswers = change
+            pendingOwner = owner
+        case .failure(let error):
+            answersMessage = AgentHookSetupModel.explanation(error, provider: .claude)
+        }
+
+    }
+
+    func applyAnswers() {
+        guard pendingAnswers != nil, !isBusy else { return }
+        isWorking = true
+        Task { await applyAnswersNow() }
+    }
+
+    func applyAnswersNow() async {
+        guard let change = pendingAnswers else { return }
+        isWorking = true
+        defer { isWorking = false }
+        pendingAnswers = nil
+        pendingOwner = nil
+        let paths = activityStore.paths
+        let helper = bundledHelper
+        switch await AgentHookSetupIO.apply(change, paths: paths, bundledHelper: helper) {
+        case .success:
+            hooks.record(change)
+            answersMessage =
+                change.removing
+                ? "Rafu no longer answers Claude Code permission requests."
+                : "Connected. Start a new Claude Code session to answer its requests from Up next."
+        case .failure(let error):
+            answersMessage = AgentHookSetupModel.explanation(error, provider: .claude)
+        }
+
+    }
+}

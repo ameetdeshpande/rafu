@@ -1,0 +1,92 @@
+import RafuCore
+import SwiftUI
+
+/// The review: the exact file, the exact entries, and what is collected.
+struct AgentHookReviewSheet: View {
+    let change: AgentHookChange
+    let isBusy: Bool
+    let onCancel: () -> Void
+    let onConfirm: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            RafuSheetHeader(
+                icon: "point.3.connected.trianglepath.dotted",
+                title: (change.removing ? "Disconnect " : "Connect ")
+                    + change.provider.displayName
+                    + (change.scope == .answers ? " answers" : ""),
+                subtitle: Self.summary(change))
+            LabeledContent("File") {
+                Text(change.destination.path)
+                    .font(.callout.monospaced())
+                    .textSelection(.enabled)
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+            }
+            Text(change.removing ? "Rafu removes only these entries:" : "Rafu adds these entries:")
+                .font(.callout.weight(.semibold))
+            ScrollView {
+                Text(change.isNoOp ? "No entries to change." : change.preview)
+                    .font(.caption.monospaced())
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(minHeight: 120, maxHeight: 240)
+            Text(Self.detail(change))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Button("Cancel", role: .cancel) { onCancel() }
+                    .buttonStyle(RafuSecondaryButtonStyle())
+                    .keyboardShortcut(.cancelAction)
+                Spacer()
+                Button(change.removing ? "Disconnect" : "Connect") { onConfirm() }
+                    .buttonStyle(RafuProminentButtonStyle())
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(isBusy)
+            }
+        }
+        .padding(RafuMetrics.sheetPadding)
+        .frame(minWidth: 520)
+    }
+
+    static func summary(_ change: AgentHookChange) -> String {
+        if change.isNoOp {
+            return change.removing
+                ? "Rafu's hooks are not in this file." : "Rafu's hooks are already in this file."
+        }
+        return "\(change.changedEvents.count) hook events change. Other hooks stay as they are."
+    }
+
+    static func detail(_ change: AgentHookChange) -> String {
+        var parts: [String] = []
+        if change.before != nil, !change.isNoOp {
+            parts.append(
+                "Rafu first saves a copy of the file next to it, named \(change.destination.lastPathComponent).rafu-backup-<date>."
+            )
+        }
+        if !change.removing, change.scope == .answers {
+            parts.append(
+                "For each permission request, the hook runs Rafu's helper. While Rafu runs and the switch is on, the helper shows the request in Up next and waits up to five minutes. If you answer there, Rafu tells Claude Code to allow or deny the tool. Claude Code still shows its own dialog in the terminal, and an answer there works as before. When Rafu is not running, the helper exits at once without output."
+            )
+        } else if change.removing, change.scope == .activity, change.provider == .claude,
+            change.preview.contains(AgentHookConfiguration.answerFlag)
+        {
+            parts.append("This also removes the answer hook, which needs activity tracking.")
+        }
+        if !change.removing, change.scope == .activity, change.provider == .agy {
+            parts.append(
+                "The hook runs Rafu's helper from Rafu's Application Support folder. It reads the event, writes one small private file for Rafu, and always exits within one second. This file is read by each Antigravity product on this Mac. Rafu ignores events that are not from the command line program. The helper prints an empty JSON object, so it never changes what Antigravity does."
+            )
+        } else if !change.removing, change.scope == .activity {
+            parts.append(
+                "The hook runs Rafu's helper from Rafu's Application Support folder. It reads the event, writes one small private file for Rafu, and always exits within one second without output, so it never changes what the agent does."
+            )
+            if change.provider == .codex {
+                parts.append("Codex may ask you to trust the new hooks the next time it starts.")
+            }
+        }
+        return parts.joined(separator: " ")
+    }
+}

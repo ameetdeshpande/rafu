@@ -16,6 +16,9 @@ nonisolated enum WorkspaceNavigatorMode: String, CaseIterable, Codable, Sendable
     case sourceControl
     case terminals
     case ensemble
+    /// Agents: each agent CLI, its account profiles and its setup. Usable
+    /// with no folder open (setup is for the Mac, not for one folder).
+    case agents
     case history
     /// Meetings (app data, not workspace files). Usable with no folder open.
     case meetings
@@ -27,6 +30,7 @@ nonisolated enum WorkspaceNavigatorMode: String, CaseIterable, Codable, Sendable
         case .sourceControl: "Source Control"
         case .terminals: "Terminals"
         case .ensemble: "Ensembles"
+        case .agents: "Agents"
         case .history: "History"
         case .meetings: "Meetings"
         }
@@ -39,13 +43,14 @@ nonisolated enum WorkspaceNavigatorMode: String, CaseIterable, Codable, Sendable
         case .sourceControl: "arrow.triangle.branch"
         case .terminals: "terminal"
         case .ensemble: CanvasBoardState.ensembleSymbol
+        case .agents: AgentSymbols.agentTerminal
         case .history: "clock.arrow.circlepath"
         case .meetings: "waveform.and.person.filled"
         }
     }
 
     /// The digit of this mode's ⌘-number shortcut, in rail order: Files is
-    /// ⌘1, History is ⌘6 and Meetings is ⌘7. The View menu, the rail tooltips and the
+    /// ⌘1, Agents is ⌘6, History is ⌘7 and Meetings is ⌘8. The View menu, the rail tooltips and the
     /// hold-⌘ badges all read this one value.
     var shortcutDigit: Character {
         switch self {
@@ -54,8 +59,9 @@ nonisolated enum WorkspaceNavigatorMode: String, CaseIterable, Codable, Sendable
         case .sourceControl: "3"
         case .terminals: "4"
         case .ensemble: "5"
-        case .history: "6"
-        case .meetings: "7"
+        case .agents: "6"
+        case .history: "7"
+        case .meetings: "8"
         }
     }
 
@@ -538,13 +544,15 @@ final class WorkspaceSession {
     }
 
     /// True when `mode` can be shown now. Files needs no folder (it shows
-    /// "Open a folder to begin" itself), and Meetings needs no folder (its
-    /// meetings live in app data) but needs macOS 26; every other mode needs
+    /// "Open a folder to begin" itself), Agents needs no folder (agent setup
+    /// and profiles are for the Mac; only its Start actions need a folder),
+    /// and Meetings needs no folder (its meetings live in app data) but needs
+    /// macOS 26; every other mode needs
     /// a workspace. The rail buttons, the View menu and the ⌘-number keys all
     /// use this one rule, so a key never does what its rail icon will not.
     func isNavigatorModeAvailable(_ mode: WorkspaceNavigatorMode) -> Bool {
         switch mode {
-        case .files: true
+        case .files, .agents: true
         case .meetings: MeetingsAvailability.current.isAvailable
         default: descriptor != nil
         }
@@ -557,7 +565,7 @@ final class WorkspaceSession {
         return "open a folder first"
     }
 
-    /// ⌘1 to ⌘7 (and their View menu items): switch to `mode` and never
+    /// ⌘1 to ⌘8 (and their View menu items): switch to `mode` and never
     /// toggle. A key that hid the sidebar when the mode was already shown
     /// would make the same press do two different things.
     func switchNavigator(to mode: WorkspaceNavigatorMode) {
@@ -1938,8 +1946,13 @@ final class WorkspaceSession {
 
     var agentTerminalSheetPresented: Bool = false
 
-    func presentAgentTerminalSheet() {
+    /// The agent that the next Agent Terminal sheet selects first (the
+    /// Agents pane's "Start with Options…"); `nil` selects the first ready one.
+    var agentTerminalSheetPreselection: ConductorCLIID?
+
+    func presentAgentTerminalSheet(agent: ConductorCLIID? = nil) {
         guard descriptor != nil else { return }
+        agentTerminalSheetPreselection = agent
         agentTerminalSheetPresented = true
     }
 

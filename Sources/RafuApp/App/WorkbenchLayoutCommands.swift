@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// View menu items for the workbench layout: switch the navigator section
-/// with ⌘1 to ⌘6, move the rail and sidebar to the other window edge, and
+/// with ⌘1 to ⌘8, move the rail and sidebar to the other window edge, and
 /// Zen mode. Each item has a menu path, a key path and a command palette
 /// entry (`CommandPaletteView`).
 struct WorkbenchLayoutCommands: Commands {

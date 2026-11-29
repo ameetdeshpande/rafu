@@ -6,7 +6,6 @@ import SwiftUI
 struct CommandPaletteView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openWindow) private var openWindow
-    @Environment(\.openSettings) private var openSettings
     @Environment(\.rafuTheme) private var theme
     @AppStorage("themeChoice") private var themeChoice: String = RafuThemeChoice.system.rawValue
     @Bindable var session: WorkspaceSession
@@ -15,7 +14,6 @@ struct CommandPaletteView: View {
     @State private var fileMatches: [WorkspaceFileMatch] = []
     @State private var symbolScan = SymbolScanState.idle
     @State private var workspaceSymbolMatches: [WorkspaceSymbolMatch] = []
-    @State private var agentTerminalOptions: [AgentTerminalOption] = []
     @FocusState private var searchFocused: Bool
 
     private static let maximumFileRows = 100
@@ -102,17 +100,9 @@ struct CommandPaletteView: View {
         ) {
             await runWorkspaceSymbolQuery(parsed: PaletteQueryParser.parse(query))
         }
-        .task(id: session.rootURL) {
-            guard let root = session.rootURL else {
-                agentTerminalOptions = []
-                return
-            }
-            let loaded = await AgentTerminalLaunchService(
-                workspaceRoot: root
-            ).options()
-            guard !Task.isCancelled else { return }
-            agentTerminalOptions = loaded
-        }
+        // The shared check: it runs only when the last result is missing
+        // or older than 10 minutes, and the Agents pane reads the same one.
+        .task { await AgentAvailabilityStore.shared.refreshIfStale() }
         // Reset on EVERY appearance, not once per view identity: the palette
         // sheet's content view is reused across open/close, so a `.task`
         // (which runs once per identity) left the previous session's typed
@@ -727,6 +717,16 @@ struct CommandPaletteView: View {
                 session.showEnsembles()
             },
             .init(
+                title: "Show Agents", symbolName: WorkspaceNavigatorMode.agents.symbolName,
+                keywords: [
+                    "agent", "claude", "codex", "antigravity", "profile", "setup", "connect",
+                ],
+                shortcut: WorkspaceNavigatorMode.agents.shortcutLabel
+            ) {
+                dismiss()
+                session.showNavigator(.agents)
+            },
+            .init(
                 title: "Show Agent History", symbolName: "clock.arrow.circlepath",
                 keywords: ["claude", "codex", "chat", "sessions", "transcripts"],
                 shortcut: "⌘⇧H"
@@ -1036,6 +1036,8 @@ struct CommandPaletteView: View {
             )
         }
 
+        let agentTerminalOptions =
+            session.rootURL == nil ? [] : (AgentAvailabilityStore.shared.options ?? [])
         for option in agentTerminalOptions where option.isReady {
             commands.append(
                 .init(
@@ -1052,7 +1054,7 @@ struct CommandPaletteView: View {
             )
         }
 
-        // Agent profiles live in Settings ▸ Agents; these open it there.
+        // Agents and their profiles live in the Agents pane; these show it.
         commands.append(contentsOf: [
             .init(
                 id: "agent-profile.new", title: "New Agent Profile…",
@@ -1060,8 +1062,8 @@ struct CommandPaletteView: View {
                 keywords: ["profile", "account", "claude", "codex", "new", "add"]
             ) {
                 dismiss()
+                showAgents()
                 AgentProfilesModel.shared.pendingCreateRequest = true
-                openAgentSettings()
             },
             .init(
                 id: "agent-profile.check-all", title: "Check Agent Profiles",
@@ -1070,7 +1072,7 @@ struct CommandPaletteView: View {
             ) {
                 dismiss()
                 AgentProfilesModel.shared.checkAll()
-                openAgentSettings()
+                showAgents()
             },
             .init(
                 id: "agent-profile.manage", title: "Manage Agent Profiles…",
@@ -1078,7 +1080,7 @@ struct CommandPaletteView: View {
                 keywords: ["profile", "account", "claude", "codex", "settings", "manage"]
             ) {
                 dismiss()
-                openAgentSettings()
+                showAgents()
             },
         ])
 
@@ -1427,19 +1429,21 @@ struct CommandPaletteView: View {
         ]
     }
 
-    /// Settings ▸ Agents, where the Agent profiles section lives.
-    private func openAgentSettings() {
-        SettingsPaneRouter.shared.request(.agents)
-        openSettings()
+    /// The Agents pane of this window, where agents and profiles live.
+    private func showAgents() {
+        session.showNavigator(.agents)
     }
 
     private func launchAgentTerminal(_ option: AgentTerminalOption) {
+        // The current default model: the shared check can be up to 10
+        // minutes older than a change in the Agents pane.
+        let model = ConductorSettingsModel.shared.defaultModel(for: option.id)
         guard let root = session.rootURL,
             let specification = try? AgentTerminalLaunchService(
                 workspaceRoot: root
             ).specification(
                 option: option,
-                model: option.defaultModel,
+                model: model.isEmpty ? nil : model,
                 startingDirectory: root)
         else { return }
         session.openAgentTerminal(spec: specification)

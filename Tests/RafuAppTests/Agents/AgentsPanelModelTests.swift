@@ -1,0 +1,127 @@
+import Foundation
+import RafuCore
+import Testing
+
+@testable import RafuApp
+
+@Suite("Agents pane rows")
+struct AgentsPanelModelTests {
+    private static func option(
+        _ id: ConductorCLIID, _ availability: AgentTerminalAvailability
+    ) -> AgentTerminalOption {
+        AgentTerminalOption(
+            id: id, displayName: id.displayName, icon: ConductorCLIIcons.icon(for: id),
+            availability: availability, curatedModels: [], defaultModel: nil,
+            launchVerificationNote: nil)
+    }
+
+    private static let ready = AgentTerminalAvailability.ready(URL(fileURLWithPath: "/bin/claude"))
+
+    @Test("While the check runs, every agent of the roster shows Checking")
+    func probingRows() {
+        let rows = AgentsPanelModel.agentRows(options: nil, profileCounts: [:], setupStates: [:])
+        #expect(rows.map(\.id) == ConductorCLIID.allCases)
+        #expect(rows.allSatisfy { $0.launcher.stateLabel == "Checking…" })
+        #expect(rows.allSatisfy { !$0.hasChildren && $0.primaryAction == .none })
+        #expect(
+            AgentsPanelModel.contextLine(rows: rows, isChecking: true)
+                == "Checking \(ConductorCLIID.allCases.count) agents…")
+        #expect(!AgentsPanelModel.foundNoAgent(rows: rows, isChecking: true))
+    }
+
+    @Test("A row has a word for each state, profiles, and the setup need")
+    func resolvedRows() {
+        let rows = AgentsPanelModel.agentRows(
+            options: [
+                Self.option(.claudeCode, Self.ready),
+                Self.option(.codex, .notAuthenticated("Run codex login.")),
+                Self.option(.kimi, .notInstalled),
+            ],
+            profileCounts: [.claude: 2, .codex: 1],
+            setupStates: [.claudeCode: .notConnected, .codex: .connected])
+        let claude = rows[0]
+        #expect(claude.launcher.stateLabel == "Ready")
+        #expect(claude.profileKind == .claude)
+        #expect(claude.hasChildren)
+        #expect(claude.needsSetup)
+        #expect(claude.primaryAction == .startInTerminal)
+        #expect(claude.accessibilityLabel == "Claude Code, ready, 2 profiles, setup not connected")
+        #expect(claude.tooltip.contains("Setup: not connected"))
+
+        let codex = rows[1]
+        #expect(codex.launcher.stateLabel == "Not signed in")
+        #expect(codex.isInstalled)
+        #expect(!codex.needsSetup)
+        #expect(codex.primaryAction == .none)
+        #expect(codex.accessibilityLabel.hasSuffix("1 profile"))
+
+        let kimi = rows[2]
+        #expect(kimi.launcher.stateLabel == "Not installed")
+        #expect(!kimi.hasChildren)
+        #expect(kimi.profileKind == nil)
+        #expect(kimi.tooltip == "Kimi CLI is not installed on this Mac.")
+
+        #expect(AgentsPanelModel.contextLine(rows: rows, isChecking: false) == "1 ready")
+    }
+
+    @Test("With no agent CLI the pane shows its empty state")
+    func noAgents() {
+        let rows = AgentsPanelModel.agentRows(
+            options: ConductorCLIID.allCases.map { Self.option($0, .notInstalled) },
+            profileCounts: [:], setupStates: [:])
+        #expect(AgentsPanelModel.foundNoAgent(rows: rows, isChecking: false))
+        #expect(AgentsPanelModel.contextLine(rows: rows, isChecking: false) == "No agent CLI found")
+    }
+
+    @Test("Start needs a folder; Start on Ensemble needs an Ensemble")
+    func disabledReasons() {
+        let rows = AgentsPanelModel.agentRows(
+            options: [Self.option(.claudeCode, Self.ready)], profileCounts: [:], setupStates: [:])
+        let row = rows[0]
+        #expect(AgentsPanelModel.startDisabledReason(row: row, hasFolder: false) == "Open a folder first")
+        #expect(AgentsPanelModel.startDisabledReason(row: row, hasFolder: true) == nil)
+        #expect(
+            AgentsPanelModel.ensembleDisabledReason(row: row, hasEnsemble: false)
+                == "Open an Ensemble first")
+        #expect(AgentsPanelModel.ensembleDisabledReason(row: row, hasEnsemble: true) == nil)
+    }
+
+    @Test("Running rows say Needs you, Working or Running, never Idle, at most six")
+    func runningRows() {
+        let inputs = (0..<8).map { index in
+            AgentsPanelModel.RunningInput(
+                sessionID: UUID(), title: "Session \(index)", cli: .claudeCode,
+                needsAttention: index == 0, isProducingOutput: index == 1)
+        }
+        let result = AgentsPanelModel.runningRows(inputs)
+        #expect(result.rows.count == AgentsPanelModel.runningLimit)
+        #expect(result.more == 2)
+        #expect(result.rows[0].stateWord == "Needs you")
+        #expect(result.rows[1].stateWord == "Working")
+        #expect(result.rows[2].stateWord == "Running")
+        #expect(result.rows.allSatisfy { $0.stateWord != "Idle" })
+        #expect(result.rows[2].accessibilityLabel == "Session 2, Claude Code, Running")
+    }
+
+    @Test("The open groups of a window round-trip through scene storage")
+    func expansionStorage() {
+        let ids: Set<String> = [
+            AgentsPanelModel.agentExpansionID(.codex), AgentsPanelModel.setupExpansionID(.codex),
+        ]
+        #expect(AgentsPanelModel.expandedIDs(fromStored: AgentsPanelModel.stored(ids)) == ids)
+        #expect(AgentsPanelModel.expandedIDs(fromStored: "").isEmpty)
+    }
+
+    @Test("Each list tag round-trips")
+    @MainActor
+    func selectionTags() {
+        let values: [AgentsPanelSelection] = [
+            .agent(.antigravity), .profile("profile-1"), .newProfile(.codex), .setup(.claudeCode),
+            .running(UUID()), .found, .foundItem("folder..claude-work"),
+        ]
+        for value in values {
+            #expect(AgentsPanelSelection(tag: value.tag) == value)
+        }
+        #expect(AgentsPanelSelection(tag: "agent:nothing") == nil)
+    }
+}

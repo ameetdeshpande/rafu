@@ -34,11 +34,11 @@ struct MeetingsWiringTests {
     }
 
     @MainActor
-    @Test("Meetings is usable with no folder open on macOS 26, and is ⌘7")
+    @Test("Meetings is usable with no folder open on macOS 26, and is ⌘8")
     func meetingsNeedsNoFolder() {
         let session = WorkspaceSession()
         #expect(session.descriptor == nil)
-        #expect(WorkspaceNavigatorMode.meetings.shortcutLabel == "⌘7")
+        #expect(WorkspaceNavigatorMode.meetings.shortcutLabel == "⌘8")
         #expect(WorkspaceNavigatorMode.meetings.title == "Meetings")
         if MeetingsAvailability.current.isAvailable {
             #expect(session.isNavigatorModeAvailable(.meetings))
@@ -54,7 +54,7 @@ struct MeetingsWiringTests {
         #expect(session.navigatorModeUnavailableReason(.history) == "open a folder first")
         #expect(
             NavigatorRailPresentation.tooltip(
-                title: "Meetings", isEnabled: false, isActive: false, shortcut: "⌘7",
+                title: "Meetings", isEnabled: false, isActive: false, shortcut: "⌘8",
                 disabledReason: "Meetings needs macOS 26")
                 == "Meetings — Meetings needs macOS 26")
     }

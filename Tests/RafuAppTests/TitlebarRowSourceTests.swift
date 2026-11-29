@@ -69,12 +69,12 @@ struct TitlebarRowSourceTests {
         #expect(boardDrop.contains("session.dropEditorTabOnCanvas("))
     }
 
-    @Test("Agent marks reach editor tabs, the Terminals panel, the palette, and the status bar")
+    @Test("Agent marks reach editor tabs, the Agents pane, the palette, and the status bar")
     func agentIdentityIsUsedEverywhere() throws {
         let canvas = try Self.source("Sources/RafuApp/Views/EditorCanvasView.swift")
         #expect(canvas.contains("AgentIconView(cli: provider, size: 13)"))
-        let panel = try Self.source("Sources/RafuApp/Views/WorkspaceTerminalsPanelView.swift")
-        #expect(panel.contains("AgentIconView(cli: row.id, size: 16)"))
+        let roster = try Self.source("Sources/RafuApp/Agents/AgentRosterRowContent.swift")
+        #expect(roster.contains("AgentIconView(cli: row.id, size: 16)"))
         let palette = try Self.source("Sources/RafuApp/Views/CommandPaletteView.swift")
         #expect(palette.contains("AgentIconView(cli: agent, size: 16)"))
         #expect(palette.contains("agent: option.id"))

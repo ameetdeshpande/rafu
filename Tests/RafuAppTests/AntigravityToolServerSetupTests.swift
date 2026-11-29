@@ -4,7 +4,7 @@ import Testing
 
 @testable import RafuApp
 
-/// Settings ▸ Ensemble ▸ Antigravity Tools. Every file is in a temporary
+/// The Antigravity tool entry (Agents pane ▸ Antigravity ▸ Setup). Every file is in a temporary
 /// home folder; no test writes to the real `~/.gemini`.
 @Suite("Antigravity tool entry setup")
 @MainActor
@@ -81,9 +81,9 @@ struct AntigravityToolServerSetupTests {
             .unknown, .notConnected, .connected, .stale,
         ]
         #expect(
-            states.map(AntigravityToolServerSettingsSection.word)
+            states.map(AgentSetupPresentation.toolsWord)
                 == ["Checking", "Not connected", "Connected", "Needs update"])
-        #expect(Set(states.map(AntigravityToolServerSettingsSection.symbol)).count == 4)
+        #expect(Set(states.map(AgentSetupPresentation.toolsSymbol)).count == 4)
         #expect(EnsembleAntigravityToolsCopy.footer.contains("~/.gemini/config/mcp_config.json"))
         #expect(EnsembleAntigravityToolsCopy.footer.contains("No token is written"))
         #expect(!EnsembleAntigravityToolsCopy.footer.contains("Canvas"))

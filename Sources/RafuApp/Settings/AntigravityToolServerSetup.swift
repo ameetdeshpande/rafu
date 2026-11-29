@@ -3,7 +3,7 @@ import Observation
 import RafuCore
 import SwiftUI
 
-/// Settings ▸ Ensemble ▸ Antigravity Tools. Connect and Disconnect are two
+/// The Antigravity tool entry (the Agents pane, Antigravity ▸ Setup). Connect and Disconnect are two
 /// steps: `prepare` reads `~/.gemini/config/mcp_config.json` and builds a
 /// reviewed change; only `apply`, after the person confirms the sheet,
 /// writes. All file work runs off the main actor.
@@ -157,83 +157,8 @@ nonisolated enum AntigravityToolServerSetupIO {
     }
 }
 
-/// The section after "Antigravity Prompt": one row with the entry's state as
-/// a glyph plus a word, and one button that opens the review.
-struct AntigravityToolServerSettingsSection: View {
-    @State private var model = AntigravityToolServerSetupModel()
-
-    var body: some View {
-        Section {
-            LabeledContent {
-                HStack(spacing: RafuMetrics.space3) {
-                    Label(Self.word(model.status), systemImage: Self.symbol(model.status))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                    switch model.status {
-                    case .connected:
-                        Button("Disconnect…") { model.prepare(removing: true) }
-                            .help("Review and remove Rafu's tool entry from Antigravity")
-                    case .stale:
-                        Button("Update…") { model.prepare(removing: false) }
-                            .help("Review and point Rafu's tool entry at this app")
-                    case .notConnected, .unknown:
-                        Button("Connect…") { model.prepare(removing: false) }
-                            .help("Review and add Rafu's tool entry to Antigravity")
-                            .disabled(model.status == .unknown)
-                    }
-                }
-                .disabled(model.isBusy)
-            } label: {
-                HStack(spacing: RafuMetrics.space2) {
-                    AgentIconView(cli: .antigravity, size: 16)
-                        .accessibilityHidden(true)
-                    Text("Rafu tools for Antigravity")
-                }
-            }
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("Rafu tools for Antigravity, \(Self.word(model.status))")
-            if let message = model.message {
-                Text(message)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        } header: {
-            Text("Antigravity Tools")
-        } footer: {
-            Text(EnsembleAntigravityToolsCopy.footer)
-        }
-        .sheet(item: $model.pendingChange) { change in
-            AntigravityToolServerReviewSheet(
-                change: change,
-                isBusy: model.isBusy,
-                onCancel: { model.cancelReview() },
-                onConfirm: { model.apply() })
-        }
-        .task { await model.refresh() }
-    }
-
-    static func word(_ status: AntigravityToolServerSetupModel.Status) -> String {
-        switch status {
-        case .unknown: "Checking"
-        case .notConnected: "Not connected"
-        case .connected: "Connected"
-        case .stale: "Needs update"
-        }
-    }
-
-    static func symbol(_ status: AntigravityToolServerSetupModel.Status) -> String {
-        switch status {
-        case .unknown: "ellipsis.circle"
-        case .notConnected: "circle.dashed"
-        case .connected: "checkmark.circle"
-        case .stale: "exclamationmark.triangle"
-        }
-    }
-}
-
 /// The words of the Antigravity Tools section.
-enum EnsembleAntigravityToolsCopy {
+nonisolated enum EnsembleAntigravityToolsCopy {
     static let footer =
         "Rafu adds one entry to ~/.gemini/config/mcp_config.json after you review it. The entry stays in the file. It gives tools only to an Antigravity that Rafu's own agy command starts in an Ensemble terminal; everywhere else it gives no tools. No token is written. Ensemble Agent control still decides each change. If you turn on Antigravity remote control in such a terminal, the remote dashboard can reach these tools."
 }
@@ -252,7 +177,7 @@ struct AntigravityToolServerReviewSheet: View {
                 title: change.removing
                     ? "Disconnect Rafu tools from Antigravity"
                     : "Connect Rafu tools to Antigravity",
-                subtitle: summary)
+                subtitle: Self.summary(change))
             LabeledContent("File") {
                 Text(change.destination.path)
                     .font(.callout.monospaced())
@@ -269,7 +194,7 @@ struct AntigravityToolServerReviewSheet: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .frame(minHeight: 100, maxHeight: 200)
-            Text(detail)
+            Text(Self.detail(change))
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -288,7 +213,7 @@ struct AntigravityToolServerReviewSheet: View {
         .frame(minWidth: 520)
     }
 
-    private var summary: String {
+    static func summary(_ change: AntigravityToolServerConfiguration.Change) -> String {
         if change.isNoOp {
             return change.removing
                 ? "Rafu's entry is not in this file." : "Rafu's entry is already in this file."
@@ -296,7 +221,7 @@ struct AntigravityToolServerReviewSheet: View {
         return "One entry named \(change.entryName) changes. Other tool servers stay as they are."
     }
 
-    private var detail: String {
+    static func detail(_ change: AntigravityToolServerConfiguration.Change) -> String {
         var parts: [String] = []
         if change.before != nil, !change.isNoOp {
             parts.append(

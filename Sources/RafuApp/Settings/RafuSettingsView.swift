@@ -78,9 +78,10 @@ struct RafuSettingsView: View {
             case .usage:
                 UsageSettingsSection()
             case .agents:
-                ConductorSettingsSection()
+                // Agents, profiles and setup live in the Agents pane; this
+                // tab keeps the app-wide agent preferences.
+                AgentsPanePointerSection()
                 AgentProfilesSettingsSection()
-                AgentTrackingSettingsSection()
                 AgentHistorySettingsSection()
             case .ensemble:
                 EnsembleSettingsSection()
