@@ -2,8 +2,8 @@ import RafuCore
 import SwiftUI
 
 /// The content when nothing is selected and nothing records: a centred
-/// column with the title, one "Start Recording" button, and a card with
-/// the three facts of the next recording.
+/// column with the title, one large round record button, and the "Before
+/// you start" list with the three facts of the next recording.
 struct MeetingsStartView: View {
     let feature: MeetingsFeature
     let commands: MeetingsWindowCommands
@@ -20,13 +20,24 @@ struct MeetingsStartView: View {
         // shorter than the column.
         GeometryReader { proxy in
             ScrollView {
-                VStack(alignment: .center, spacing: RafuMetrics.space4) {
-                    Text("New recording")
-                        .font(.system(size: 20, weight: .semibold))
-                        .foregroundStyle(theme.palette.textPrimary)
-                        .accessibilityAddTraits(.isHeader)
+                VStack(alignment: .center, spacing: RafuMetrics.space5) {
+                    VStack(spacing: RafuMetrics.space1) {
+                        Text("New recording")
+                            .font(.system(size: 22, weight: .semibold))
+                            .foregroundStyle(theme.palette.textPrimary)
+                            .accessibilityAddTraits(.isHeader)
+                        Text("Rafu records your microphone and the sound of this Mac.")
+                            .font(.system(size: 13))
+                            .foregroundStyle(theme.palette.textSecondary)
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     MeetingsStartRecordingButton(feature: feature, commands: commands)
-                    facts
+                    MeetingsStartChecklistCard(
+                        rows: MeetingsStartChecklist.rows(
+                            microphone: microphone, engineLine: engineLine,
+                            canDownload: feature.modelDownloadSheet != nil),
+                        perform: perform)
                     Text(
                         "Headphones are best. Rafu uses the Mac microphone when a headset is in call mode."
                     )
@@ -35,7 +46,7 @@ struct MeetingsStartView: View {
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
                 }
-                .frame(maxWidth: 440)
+                .frame(maxWidth: 420)
                 .padding(RafuMetrics.space5)
                 .frame(maxWidth: .infinity, minHeight: proxy.size.height)
             }
@@ -46,48 +57,14 @@ struct MeetingsStartView: View {
         }
     }
 
-    private var facts: some View {
-        VStack(alignment: .leading, spacing: RafuMetrics.space3) {
-            MeetingsStartFactRow(
-                symbol: "speaker.wave.2",
-                text: "Records the sound of this Mac and your microphone.")
-            MeetingsStartFactRow(
-                symbol: "mic", text: "Microphone: \(microphone?.name ?? "None found")"
-            ) {
-                Button("Change…") {
-                    SettingsPaneRouter.shared.request(.meetings)
-                    openSettings()
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(theme.palette.accent)
-                .help("Choose the microphone in Settings ▸ Meetings")
-            }
-            if microphone?.isHeadset == true {
-                MeetingsStartFactRow(
-                    symbol: MeetingsLiveWarning.headsetMicrophone.symbol,
-                    text: MeetingsLiveWarning.headsetMicrophone.message, isWarning: true)
-            }
-            MeetingsStartFactRow(
-                symbol: "lock.laptopcomputer", text: engineLine?.text ?? "Text: on this Mac."
-            ) {
-                if engineLine?.offersDownload == true, feature.modelDownloadSheet != nil {
-                    Button("Download…", action: onDownload)
-                        .buttonStyle(.plain)
-                        .foregroundStyle(theme.palette.accent)
-                        .help("Download the speech model")
-                }
-            }
+    private func perform(_ action: MeetingsStartCheckRow.Action) {
+        switch action {
+        case .changeMicrophone:
+            SettingsPaneRouter.shared.request(.meetings)
+            openSettings()
+        case .downloadModel:
+            onDownload()
         }
-        .padding(RafuMetrics.space4)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            theme.palette.cardBackground,
-            in: RoundedRectangle(cornerRadius: RafuMetrics.radiusDenseCard, style: .continuous)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: RafuMetrics.radiusDenseCard, style: .continuous)
-                .strokeBorder(theme.palette.borderSubtle, lineWidth: RafuMetrics.hairline)
-        )
     }
 
     private func loadEngineLine() async -> MeetingsEngineLine {
@@ -101,65 +78,209 @@ struct MeetingsStartView: View {
     }
 }
 
-/// One fact of the start card: a 20 pt icon column, the text, and an
-/// optional link button.
-private struct MeetingsStartFactRow<Accessory: View>: View {
-    let symbol: String
-    let text: String
-    var isWarning = false
-    @ViewBuilder let accessory: Accessory
+/// The "Before you start" card: one row for the call sound, the microphone
+/// and the text engine.
+private struct MeetingsStartChecklistCard: View {
+    let rows: [MeetingsStartCheckRow]
+    let perform: (MeetingsStartCheckRow.Action) -> Void
 
     @Environment(\.rafuTheme) private var theme
-
-    init(
-        symbol: String, text: String, isWarning: Bool = false,
-        @ViewBuilder accessory: () -> Accessory = { EmptyView() }
-    ) {
-        self.symbol = symbol
-        self.text = text
-        self.isWarning = isWarning
-        self.accessory = accessory()
-    }
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: RafuMetrics.space2) {
-            Image(systemName: symbol)
-                .font(.system(size: 13))
-                .foregroundStyle(isWarning ? theme.palette.warning : theme.palette.textMuted)
-                .frame(width: 20)
-                .accessibilityHidden(true)
-            Text(text)
-                .font(.system(size: 13))
-                .foregroundStyle(theme.palette.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-            accessory
-            Spacer(minLength: 0)
+        VStack(alignment: .leading, spacing: 0) {
+            Text("BEFORE YOU START")
+                .font(.system(size: 11, weight: .semibold))
+                .kerning(0.4)
+                .foregroundStyle(theme.palette.textMuted)
+                .accessibilityAddTraits(.isHeader)
+                .padding(.horizontal, RafuMetrics.space4)
+                .padding(.top, RafuMetrics.space3)
+                .padding(.bottom, RafuMetrics.space2)
+            ForEach(rows) { row in
+                if row.id != rows.first?.id {
+                    Rectangle()
+                        .fill(theme.palette.borderSubtle)
+                        .frame(height: RafuMetrics.hairline)
+                        .padding(.leading, RafuMetrics.space4 + 28)
+                }
+                MeetingsStartCheckRowView(row: row, perform: perform)
+            }
         }
+        .padding(.bottom, RafuMetrics.space1)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            theme.palette.cardBackground,
+            in: RoundedRectangle(cornerRadius: RafuMetrics.radiusPanel, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: RafuMetrics.radiusPanel, style: .continuous)
+                .strokeBorder(
+                    contrast == .increased
+                        ? theme.palette.borderStrong : theme.palette.borderSubtle,
+                    lineWidth: RafuMetrics.hairline)
+        )
     }
 }
 
-/// "Start Recording": not active when a recording cannot start, with the
+/// One row: an icon, the title and the detail, a warning line when the row
+/// needs attention, and an optional link button.
+private struct MeetingsStartCheckRowView: View {
+    let row: MeetingsStartCheckRow
+    let perform: (MeetingsStartCheckRow.Action) -> Void
+
+    @Environment(\.rafuTheme) private var theme
+
+    var body: some View {
+        HStack(alignment: .top, spacing: RafuMetrics.space3) {
+            Image(systemName: row.symbol)
+                .font(.system(size: 13))
+                .foregroundStyle(theme.palette.textSecondary)
+                .frame(width: 16, height: 18)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(row.title)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(theme.palette.textPrimary)
+                Text(row.detail)
+                    .font(.system(size: 12))
+                    .foregroundStyle(theme.palette.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let note = row.note {
+                    Label {
+                        Text(note)
+                            .foregroundStyle(theme.palette.textPrimary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } icon: {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(theme.palette.warning)
+                    }
+                    .font(.system(size: 12))
+                    .padding(.top, 2)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(row.accessibilityLabel)
+            if let action = row.action {
+                Button(action.title) { perform(action) }
+                    .buttonStyle(RafuSecondaryButtonStyle(compact: true))
+                    .help(action.help)
+            }
+        }
+        .padding(.horizontal, RafuMetrics.space4)
+        .padding(.vertical, RafuMetrics.space3)
+    }
+}
+
+/// The large round record button with "Start Recording" and the Return key
+/// under it. It is not active when a recording cannot start, with the
 /// reason as help text and hint. It never starts a second recording. The
 /// icon takes the on-accent colour (no red on the accent fill).
 private struct MeetingsStartRecordingButton: View {
     let feature: MeetingsFeature
     let commands: MeetingsWindowCommands
 
+    @Environment(\.rafuTheme) private var theme
+
     var body: some View {
         let session = feature.session
         let reason = MeetingsWindowPresentation.recordDisabledReason(
             availability: feature.availability, recorderState: session.recorderState,
             isDriverInstalled: session.isDriverInstalled)
-        Button {
-            commands.record()
-        } label: {
-            Label("Start Recording", systemImage: "record.circle")
+        let isEnabled = reason == nil && session.canStartRecording
+        VStack(spacing: RafuMetrics.space3) {
+            Button {
+                commands.record()
+            } label: {
+                Image(systemName: "mic.fill")
+            }
+            .buttonStyle(MeetingsRecordHeroButtonStyle())
+            .keyboardShortcut(.defaultAction)
+            .disabled(!isEnabled)
+            .help(reason ?? "Start a new recording (Return)")
+            .accessibilityLabel("Start recording")
+            .accessibilityHint(reason ?? "Starts a new recording")
+            HStack(spacing: RafuMetrics.space2) {
+                Text("Start Recording")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(
+                        isEnabled ? theme.palette.textPrimary : theme.palette.textMuted)
+                if isEnabled {
+                    RafuKeyHint("Return")
+                }
+            }
+            .accessibilityHidden(true)
+            if let reason {
+                Text(reason)
+                    .font(.system(size: 12))
+                    .foregroundStyle(theme.palette.textSecondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
-        .buttonStyle(RafuProminentButtonStyle())
-        .keyboardShortcut(.defaultAction)
-        .disabled(reason != nil || !session.canStartRecording)
-        .help(reason ?? "Start a new recording")
-        .accessibilityLabel("Start recording")
-        .accessibilityHint(reason ?? "Starts a new recording")
+    }
+}
+
+/// The round record button: an accent disc inside a soft accent ring. The
+/// ring grows a little under the pointer and the disc gets smaller while
+/// pressed; with Reduce Motion nothing moves. No shadow and no blur.
+private struct MeetingsRecordHeroButtonStyle: ButtonStyle {
+    @Environment(\.rafuTheme) private var theme
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    static let ringSize: CGFloat = 92
+    static let discSize: CGFloat = 68
+
+    func makeBody(configuration: Configuration) -> some View {
+        MeetingsRecordHeroButtonBody(
+            label: configuration.label, isPressed: configuration.isPressed, isEnabled: isEnabled,
+            reduceMotion: reduceMotion, strongBorder: contrast == .increased, theme: theme)
+    }
+}
+
+private struct MeetingsRecordHeroButtonBody<Label: View>: View {
+    let label: Label
+    let isPressed: Bool
+    let isEnabled: Bool
+    let reduceMotion: Bool
+    let strongBorder: Bool
+    let theme: RafuTheme
+
+    @State private var isHovering = false
+
+    var body: some View {
+        let ring = MeetingsRecordHeroButtonStyle.ringSize
+        let disc = MeetingsRecordHeroButtonStyle.discSize
+        ZStack {
+            Circle()
+                .fill(isEnabled ? theme.palette.accentSoft : theme.palette.chipBackground)
+                .frame(width: ring, height: ring)
+                .scaleEffect(isHovering && isEnabled && !reduceMotion ? 1.06 : 1)
+            Circle()
+                .fill(fill)
+                .frame(width: disc, height: disc)
+                .scaleEffect(isPressed && !reduceMotion ? 0.95 : 1)
+            if strongBorder {
+                Circle()
+                    .strokeBorder(theme.palette.borderStrong, lineWidth: 1)
+                    .frame(width: disc, height: disc)
+            }
+            label
+                .font(.system(size: 26, weight: .medium))
+                .foregroundStyle(isEnabled ? theme.palette.onAccent : theme.palette.textMuted)
+        }
+        .frame(width: ring, height: ring)
+        .contentShape(Circle())
+        .onHover { isHovering = $0 }
+        .animation(reduceMotion ? nil : RafuMotion.hoverIn, value: isHovering)
+        .animation(reduceMotion ? nil : RafuMotion.pressRelease, value: isPressed)
+    }
+
+    private var fill: Color {
+        guard isEnabled else { return theme.palette.chipBackground }
+        return isHovering || isPressed ? theme.palette.accentHover : theme.palette.accent
     }
 }
