@@ -191,10 +191,11 @@ func skillInstallerRefusesUnsafeManifestPath() async throws {
 
 @MainActor
 @Test(
-    "Claude Code and Codex destinations report the exact skill paths",
+    "Claude Code, Codex and Antigravity destinations report the exact skill paths",
     arguments: [
         (ConductorSkillDestination.claudeCode, ".claude"),
         (ConductorSkillDestination.codex, ".codex"),
+        (ConductorSkillDestination.antigravity, ".gemini/config"),
     ])
 func vendorSkillDestinationsAreExact(destination: ConductorSkillDestination, folder: String)
     async throws
@@ -215,4 +216,61 @@ func vendorSkillDestinationsAreExact(destination: ConductorSkillDestination, fol
     #expect(result.destinationDescription == expected.path)
     #expect(installer.destinationRootURL(for: destination).path == expected.path)
     #expect(result.created.count == expectedSkillFiles.count)
+}
+
+@MainActor
+@Test(
+    "The Antigravity destination refuses a symbolic link at each vendor folder",
+    arguments: [".gemini", ".gemini/config"])
+func antigravitySkillDestinationRefusesSymbolicLinks(linkedFolder: String) async throws {
+    let fakeHome = try makeSkillTestDirectory()
+    defer { try? FileManager.default.removeItem(at: fakeHome) }
+    let elsewhere = try makeSkillTestDirectory()
+    defer { try? FileManager.default.removeItem(at: elsewhere) }
+    let link = fakeHome.appending(path: linkedFolder, directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(
+        at: link.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: elsewhere)
+
+    let installer = ConductorSkillInstaller(
+        catalog: try ConductorBundledSkillCatalog.bundled(), homeDirectory: fakeHome)
+    await #expect(throws: ConductorSkillInstallationError.self) {
+        _ = try await installer.install(at: .antigravity)
+    }
+    #expect(try FileManager.default.contentsOfDirectory(atPath: elsewhere.path).isEmpty)
+}
+
+@MainActor
+@Test("An Antigravity install writes only below ~/.gemini/config/skills")
+func antigravitySkillInstallStaysInsideItsFolder() async throws {
+    let fakeHome = try makeSkillTestDirectory()
+    defer { try? FileManager.default.removeItem(at: fakeHome) }
+    let installer = ConductorSkillInstaller(
+        catalog: try ConductorBundledSkillCatalog.bundled(), homeDirectory: fakeHome)
+    _ = try await installer.install(at: .antigravity)
+
+    let skills = fakeHome.appending(path: ".gemini/config/skills", directoryHint: .isDirectory)
+    let manager = FileManager.default
+    #expect(try manager.contentsOfDirectory(atPath: fakeHome.path) == [".gemini"])
+    #expect(
+        try manager.contentsOfDirectory(
+            atPath: fakeHome.appending(path: ".gemini", directoryHint: .isDirectory).path)
+            == ["config"])
+    #expect(
+        try manager.contentsOfDirectory(
+            atPath: fakeHome.appending(path: ".gemini/config", directoryHint: .isDirectory).path)
+            == ["skills"])
+    #expect(
+        try manager.contentsOfDirectory(atPath: skills.path)
+            == [ConductorBundledSkillCatalog.skillIdentifier])
+}
+
+@MainActor
+@Test("Each bundled SKILL.md stays below the 24,000-byte Antigravity warning size")
+func bundledSkillFilesStayBelowAntigravityLimit() throws {
+    for catalog in try ConductorBundledSkillCatalog.bundledSkills() {
+        let file = try #require(catalog.manifest.first { $0.relativePath == "SKILL.md" })
+        let size = try catalog.data(for: file).count
+        #expect(size < 24_000, "\(catalog.skill)/SKILL.md is \(size) bytes")
+    }
 }

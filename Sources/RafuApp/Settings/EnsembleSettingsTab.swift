@@ -61,29 +61,39 @@ struct EnsembleSettingsSection: View {
                     .controlSize(.small)
             }
 
-            HStack(spacing: 8) {
-                Button("Install for Claude Code") {
-                    startInstall(at: .claudeCode)
+            // Two rows: four buttons and the progress indicator are too
+            // wide for one row at the fixed Settings width (680 pt).
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Button("Install for Claude Code") {
+                        startInstall(at: .claudeCode)
+                    }
+                    .help(
+                        "Writes rafu-ensemble, rafu-view and json-render-swift-use in ~/.claude/skills"
+                    )
+                    Button("Install for Codex") {
+                        startInstall(at: .codex)
+                    }
+                    .help(
+                        "Writes rafu-ensemble, rafu-view and json-render-swift-use in ~/.codex/skills"
+                    )
+                    Button("Install for Antigravity") {
+                        startInstall(at: .antigravity)
+                    }
+                    .help(EnsembleSkillCopy.antigravityHelp)
                 }
-                .help(
-                    "Writes rafu-ensemble, rafu-view and json-render-swift-use in ~/.claude/skills"
-                )
-                Button("Install for Codex") {
-                    startInstall(at: .codex)
-                }
-                .help(
-                    "Writes rafu-ensemble, rafu-view and json-render-swift-use in ~/.codex/skills"
-                )
-                Button("Install to Folder…") {
-                    isFolderImporterPresented = true
-                }
-                .help(
-                    "Choose another skills folder. Rafu creates rafu-ensemble, rafu-view and json-render-swift-use inside it."
-                )
-                if model.isInstalling {
-                    ProgressView()
-                        .controlSize(.small)
-                        .accessibilityLabel("Installing agent skill")
+                HStack(spacing: 8) {
+                    Button("Install to Folder…") {
+                        isFolderImporterPresented = true
+                    }
+                    .help(
+                        "Choose another skills folder. Rafu creates rafu-ensemble, rafu-view and json-render-swift-use inside it."
+                    )
+                    if model.isInstalling {
+                        ProgressView()
+                            .controlSize(.small)
+                            .accessibilityLabel("Installing agent skill")
+                    }
                 }
             }
             .disabled(model.loadState != .ready || model.isInstalling)
@@ -232,8 +242,11 @@ nonisolated enum EnsembleSkillCopy {
     static let summary =
         "Teaches Claude Code and Codex to use an Ensemble: read the board, start a peer agent, link it, delegate work, share notes, draw and export diagrams, open and check apps, and show native views."
 
+    static let antigravityHelp =
+        "Writes rafu-ensemble, rafu-view, json-render-swift-use and rafu-meetings in ~/.gemini/config/skills"
+
     static let footer =
-        "One install writes four skills: rafu-ensemble, rafu-view, json-render-swift-use (the view spec language, Apache-2.0) and rafu-meetings. Claude Code reads them in ~/.claude/skills/rafu-ensemble, ~/.claude/skills/rafu-view, ~/.claude/skills/json-render-swift-use and ~/.claude/skills/rafu-meetings; Codex reads ~/.codex/skills/rafu-ensemble, ~/.codex/skills/rafu-view, ~/.codex/skills/json-render-swift-use and ~/.codex/skills/rafu-meetings. For another agent, choose its skills folder; Rafu does not guess other vendor folders. Install again after a Rafu update to refresh the skills."
+        "One install writes four skills: rafu-ensemble, rafu-view, json-render-swift-use (the view spec language, Apache-2.0) and rafu-meetings. Claude Code reads them in ~/.claude/skills/rafu-ensemble, ~/.claude/skills/rafu-view, ~/.claude/skills/json-render-swift-use and ~/.claude/skills/rafu-meetings; Codex reads ~/.codex/skills/rafu-ensemble, ~/.codex/skills/rafu-view, ~/.codex/skills/json-render-swift-use and ~/.codex/skills/rafu-meetings. Antigravity reads ~/.gemini/config/skills/rafu-ensemble, ~/.gemini/config/skills/rafu-view, ~/.gemini/config/skills/json-render-swift-use and ~/.gemini/config/skills/rafu-meetings. For another agent, choose its skills folder; Rafu does not guess other vendor folders. Install again after a Rafu update to refresh the skills."
 }
 
 @MainActor

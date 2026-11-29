@@ -213,6 +213,10 @@ nonisolated enum ConductorSkillDestination: Equatable, Sendable {
     /// `~/.codex/skills/<skill>`, Codex's user skills folder
     /// (verified in this repository's planning notes, 2026-10-17).
     case codex
+    /// `~/.gemini/config/skills/<skill>`, the Antigravity (`agy`) user skills
+    /// folder (named in the `agy` 1.5.20 binary text). `~/.gemini` is also
+    /// the Gemini CLI home; Rafu writes only below `config/skills/<skill>`.
+    case antigravity
     /// A user-selected skills directory. Rafu creates one folder per skill
     /// (`rafu-ensemble/`, `rafu-view/`, `json-render-swift-use/`) inside it.
     case custom(URL)
@@ -400,16 +404,28 @@ nonisolated struct ConductorSkillInstaller: Sendable {
         case different
     }
 
-    private func vendorDirectory(for destination: ConductorSkillDestination) -> URL? {
-        switch destination {
-        case .claudeCode: homeDirectory.appending(path: ".claude", directoryHint: .isDirectory)
-        case .codex: homeDirectory.appending(path: ".codex", directoryHint: .isDirectory)
-        case .custom: nil
+    /// The folders from the home folder down to the vendor folder, in
+    /// order, without the home folder. Each one is checked (no symbolic
+    /// link, a real folder) before any write. Empty for a custom folder.
+    private func vendorDirectoryChain(for destination: ConductorSkillDestination) -> [URL] {
+        let components: [String] =
+            switch destination {
+            case .claudeCode: [".claude"]
+            case .codex: [".codex"]
+            case .antigravity: [".gemini", "config"]
+            case .custom: []
+            }
+        var chain: [URL] = []
+        var current = homeDirectory
+        for component in components {
+            current = current.appending(path: component, directoryHint: .isDirectory)
+            chain.append(current)
         }
+        return chain
     }
 
     private func skillsDirectory(for destination: ConductorSkillDestination) -> URL {
-        guard let vendor = vendorDirectory(for: destination) else {
+        guard let vendor = vendorDirectoryChain(for: destination).last else {
             if case .custom(let url) = destination { return url }
             return homeDirectory
         }
@@ -420,12 +436,11 @@ nonisolated struct ConductorSkillInstaller: Sendable {
         for destination: ConductorSkillDestination,
         root: URL
     ) -> [URL] {
+        let chain = vendorDirectoryChain(for: destination)
         let ancestors: [URL] =
-            if let vendor = vendorDirectory(for: destination) {
-                [homeDirectory, vendor, skillsDirectory(for: destination)]
-            } else {
-                [skillsDirectory(for: destination)]
-            }
+            chain.isEmpty
+            ? [skillsDirectory(for: destination)]
+            : [homeDirectory] + chain + [skillsDirectory(for: destination)]
         return ancestors + [
             root,
             root.appending(path: "references", directoryHint: .isDirectory),

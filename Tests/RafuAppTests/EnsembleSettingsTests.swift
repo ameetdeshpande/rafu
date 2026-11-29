@@ -76,10 +76,37 @@ func ensembleSettingsInstallsForCodex() async throws {
     #expect(model.errorMessage == nil)
 }
 
-@Test("Agent skill copy names both verified folders")
+@MainActor
+@Test("Installing for Antigravity writes only inside the Antigravity skills folder")
+func ensembleSettingsInstallsForAntigravity() async throws {
+    let home = FileManager.default.temporaryDirectory
+        .appending(path: "rafu-settings-home-\(UUID().uuidString)", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: home) }
+    let model = EnsembleSettingsModel(homeDirectory: home)
+
+    await model.load()
+    await model.install(at: .antigravity)
+
+    let skills = home.appending(path: ".gemini/config/skills", directoryHint: .isDirectory)
+    for name in ["rafu-ensemble", "rafu-view", "json-render-swift-use", "rafu-meetings"] {
+        #expect(
+            FileManager.default.fileExists(
+                atPath: skills.appending(path: "\(name)/SKILL.md").path))
+    }
+    #expect(try FileManager.default.contentsOfDirectory(atPath: home.path) == [".gemini"])
+    #expect(model.errorMessage == nil)
+}
+
+@Test("Agent skill copy names the three verified folders")
 func ensembleSkillCopyNamesVerifiedFolders() {
     #expect(EnsembleSkillCopy.footer.contains("~/.claude/skills/rafu-ensemble"))
     #expect(EnsembleSkillCopy.footer.contains("~/.codex/skills/rafu-ensemble"))
+    #expect(EnsembleSkillCopy.footer.contains("~/.gemini/config/skills/rafu-ensemble"))
+    #expect(EnsembleSkillCopy.footer.contains("~/.gemini/config/skills/rafu-meetings"))
+    #expect(EnsembleSkillCopy.antigravityHelp.contains("~/.gemini/config/skills"))
+    #expect(!EnsembleSkillCopy.footer.contains("Canvas"))
+    #expect(!EnsembleSkillCopy.footer.contains("Conductor"))
     #expect(EnsembleSkillCopy.footer.contains("~/.claude/skills/json-render-swift-use"))
     #expect(!EnsembleSkillCopy.summary.contains("Conductor"))
 }
