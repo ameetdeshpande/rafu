@@ -79,14 +79,21 @@ nonisolated struct UsageRefreshSchedule: Equatable, Sendable {
     private(set) var turnEndDue: Date?
     /// A turn ended during a read: one more read follows it.
     private(set) var followUpPending = false
+    /// The profile accounts whose agent ended a turn since the last read
+    /// started. A read that is due only for a turn end reads the connected
+    /// accounts in this set, and no other connected profile account.
+    private(set) var turnEndAccounts: Set<UsageAccountID> = []
 
     init() {}
 
     // MARK: - Requests
 
     /// A turn ended. Keeps the earliest pending due time, so a long burst
-    /// cannot push the read back forever.
-    mutating func receivedTurnEnd(at now: Date) {
+    /// cannot push the read back forever. `accounts` are the profile
+    /// accounts of the nodes whose turn ended (empty for the default
+    /// account or an unknown terminal).
+    mutating func receivedTurnEnd(at now: Date, accounts: Set<UsageAccountID> = []) {
+        turnEndAccounts.formUnion(accounts)
         if isRunning {
             followUpPending = true
             return
@@ -121,6 +128,7 @@ nonisolated struct UsageRefreshSchedule: Equatable, Sendable {
         lastStarted = now
         turnEndDue = nil
         followUpPending = false
+        turnEndAccounts = []
         return true
     }
 
@@ -154,13 +162,26 @@ nonisolated struct UsageRefreshSchedule: Equatable, Sendable {
     /// The next automatic read, or `nil` while a read runs (`finish` decides
     /// then) or when nothing shows usage.
     func next(cadence: Cadence) -> Date? {
-        guard !isRunning, let interval = cadence.interval else { return nil }
+        guard !isRunning, let fallback = fallbackTime(cadence: cadence) else { return nil }
+        guard let turnEndDue else { return fallback }
+        return min(turnEndDue, fallback)
+    }
+
+    /// `true` when the fallback read is due, not only a turn-end read. A
+    /// fallback read reads every connected profile account; a turn-end read
+    /// reads only `turnEndAccounts`.
+    func isFallbackDue(at now: Date, cadence: Cadence) -> Bool {
+        guard !isRunning, let fallback = fallbackTime(cadence: cadence) else { return false }
+        return fallback <= now
+    }
+
+    private func fallbackTime(cadence: Cadence) -> Date? {
+        guard let interval = cadence.interval else { return nil }
         let base = lastStarted ?? .distantPast
         // After failures the fallback stretches: interval × failures.
         var fallback = base.addingTimeInterval(interval * Double(max(failures, 1)))
         if let retryNotBefore { fallback = max(fallback, retryNotBefore) }
-        guard let turnEndDue else { return fallback }
-        return min(turnEndDue, fallback)
+        return fallback
     }
 
     func isDue(at now: Date, cadence: Cadence) -> Bool {
@@ -178,6 +199,14 @@ nonisolated struct UsageRefreshSchedule: Equatable, Sendable {
         if let retryNotBefore { due = max(due, retryNotBefore) }
         return due
     }
+}
+
+/// One agent session whose turn ended, as the hooks name it. Holds no
+/// message, path or event: only the provider and the session id, so the
+/// usage model can find the Ensemble node (and its profile) that runs it.
+nonisolated struct UsageTurnEndSession: Hashable, Sendable {
+    let provider: AgentHookProvider
+    let sessionID: String
 }
 
 /// Which hook events end an agent turn, and which usage provider each

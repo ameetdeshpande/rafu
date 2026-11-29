@@ -233,4 +233,34 @@ struct UsageRefreshScheduleTests {
         #expect(UsageRefreshTrigger.usageProvider(for: .codex) == .codex)
         #expect(UsageRefreshTrigger.usageProvider(for: .cursor) == .cursor)
     }
+
+    @Test("Turn-end accounts collect until the next read starts, also during a read")
+    func turnEndAccounts() {
+        let a = UsageAccountID(provider: .claude, profileID: UUID())
+        let b = UsageAccountID(provider: .codex, profileID: UUID())
+        var schedule = UsageRefreshSchedule()
+        schedule.receivedTurnEnd(at: at(0), accounts: [a])
+        schedule.receivedTurnEnd(at: at(1))
+        #expect(schedule.turnEndAccounts == [a])
+        schedule.begin(at: at(15))
+        #expect(schedule.turnEndAccounts.isEmpty)
+        // A turn end during the read is kept for the follow-up read.
+        schedule.receivedTurnEnd(at: at(20), accounts: [b])
+        schedule.finish(at: at(21), succeeded: true)
+        #expect(schedule.turnEndAccounts == [b])
+        #expect(schedule.followUpPending == false)
+        #expect(schedule.turnEndDue != nil)
+    }
+
+    @Test("A read due only for a turn end is not a fallback read")
+    func fallbackDue() {
+        var schedule = UsageRefreshSchedule()
+        schedule.begin(at: at(0))
+        schedule.finish(at: at(1), succeeded: true)
+        schedule.receivedTurnEnd(at: at(100))
+        #expect(schedule.isDue(at: at(115), cadence: .resting))
+        #expect(!schedule.isFallbackDue(at: at(115), cadence: .resting))
+        #expect(schedule.isFallbackDue(at: at(300), cadence: .resting))
+        #expect(!schedule.isFallbackDue(at: at(300), cadence: .none))
+    }
 }

@@ -1,3 +1,4 @@
+import RafuCore
 import SwiftUI
 
 /// Settings > Usage (agent-usage-providers.md, "Registration panel"):
@@ -298,6 +299,7 @@ final class UsageSettingsModel {
 
     private(set) var visibleRows: [Row] = []
     private(set) var connectionStateByID: [UsageProviderID: ConnectionState] = [:]
+    private(set) var accountConnectionStateByID: [UsageAccountID: ConnectionState] = [:]
     private(set) var apiKeyStateByID: [UsageProviderID: UsageAPIKeyOperationState] = [:]
     private(set) var hasStoredAPIKeyByID: [UsageProviderID: Bool] = [:]
     private(set) var cookieStateByID: [UsageProviderID: UsageCookieOperationState] = [:]
@@ -461,6 +463,40 @@ final class UsageSettingsModel {
     func disconnect(_ id: UsageProviderID) async {
         await oauthConnector.disconnect(id)
         connectionStateByID[id] = .disconnected
+    }
+
+    // MARK: Profile accounts
+
+    /// The Connect state of one profile account. Before the first Connect
+    /// or Disconnect in this window it is read from the consent store.
+    func accountConnectionState(for account: UsageAccountID) -> ConnectionState {
+        accountConnectionStateByID[account]
+            ?? (oauthConnector.hasConsent(for: account) ? .connected : .disconnected)
+    }
+
+    /// Connect for one profile. Does nothing for a profile whose last status
+    /// check is not a subscription (Claude Code) or ChatGPT (Codex) sign-in;
+    /// the view offers no button then.
+    func connect(profile: UsageAccountProfile, status: AgentProfileStatus?, now: Date = Date())
+        async
+    {
+        let account = profile.accountID
+        guard accountConnectionState(for: account) != .connecting,
+            UsageAccountConnectRule.isEligible(kind: profile.kind, status: status)
+        else { return }
+        accountConnectionStateByID[account] = .connecting
+        switch await oauthConnector.connect(profile: profile, now: now) {
+        case .connected:
+            accountConnectionStateByID[account] = .connected
+        case .failed(let issue):
+            accountConnectionStateByID[account] = .failed(issue)
+        }
+    }
+
+    /// Disconnect for one profile account. No other account changes.
+    func disconnect(account: UsageAccountID) async {
+        await oauthConnector.disconnect(account: account)
+        accountConnectionStateByID[account] = .disconnected
     }
 
     func loadInputStatuses() async {
@@ -718,10 +754,11 @@ private struct UsageProviderRow: View {
                     connect: cardConnectAction)
             }
 
-            if model.isEnabled(row.id) {
-                ForEach(companion.usageAccountCards(for: row.id, showsNames: true)) { account in
+            if model.isEnabled(row.id), let kind = AgentProfileKind(usageProvider: row.id) {
+                ForEach(AgentProfileStore.shared.profiles(of: kind)) { profile in
                     UsageSettingsAccountCard(
-                        account: account, displayName: row.displayName, companion: companion)
+                        profile: profile, displayName: row.displayName, model: model,
+                        companion: companion, profiles: AgentProfilesModel.shared)
                 }
             }
 
@@ -800,20 +837,46 @@ private struct UsageProviderRow: View {
     }
 }
 
-/// One agent profile account in Settings, read only: the full card with the
-/// profile's icon and name. A Claude Code profile shows token totals only;
-/// exact percent for a profile needs its own Connect, a later package.
+/// One agent profile account in Settings: the full card with the profile's
+/// icon and name, and its own Connect and Disconnect. Connect is offered only
+/// for a subscription (Claude Code) or ChatGPT (Codex) sign-in; other
+/// profiles keep the local numbers and say why.
 private struct UsageSettingsAccountCard: View {
-    let account: UsageAccountCardModel
+    let profile: AgentProfile
     let displayName: String
+    let model: UsageSettingsModel
     let companion: NotchCompanionModel
+    let profiles: AgentProfilesModel
     @Environment(\.rafuTheme) private var theme
     @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
+        let accountProfile = UsageAccountProfile(profile)
+        let account = accountProfile.accountID
+        let state = model.accountConnectionState(for: account)
+        let checkState = profiles.state(of: AgentProfilesModel.Row(target: .profile(profile)))
+        let status = checkState.status
+        let isEligible = UsageAccountConnectRule.isEligible(kind: profile.kind, status: status)
         VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                Spacer(minLength: 8)
+                if isEligible || state == .connected || state == .connecting {
+                    UsageOAuthConnectButton(
+                        providerName: "\(profile.name) \(displayName)",
+                        state: state,
+                        connect: {
+                            await model.connect(profile: accountProfile, status: status)
+                            companion.refreshUsage(force: true)
+                        },
+                        disconnect: {
+                            await model.disconnect(account: account)
+                            companion.usageAccountDisconnected(account)
+                            companion.refreshUsage(force: true)
+                        })
+                }
+            }
             UsageProviderCardView(
-                card: account.card, providerID: account.account.provider,
+                card: companion.usageAccountCard(for: account), providerID: account.provider,
                 displayName: displayName, authPattern: .localZeroConfig,
                 mode: companion.usageDisplayMode, isRefreshing: companion.isUsageRefreshing,
                 compact: false,
@@ -821,15 +884,109 @@ private struct UsageSettingsAccountCard: View {
                     theme: theme, palette: companion.usageRingPalette,
                     increasedContrast: contrast == .increased),
                 connect: nil,
-                account: UsageCardAccountHead(label: account.label, icon: account.icon))
-            if account.account.provider == .claude {
-                Text("Exact percent needs Connect for this profile. That comes in a later update.")
+                account: UsageCardAccountHead(
+                    label: profile.name, icon: profile.icon ?? .fallback))
+            HStack(spacing: 8) {
+                if state == .connecting || checkState == .checking {
+                    ProgressView()
+                        .controlSize(.small)
+                        .accessibilityLabel("Working")
+                }
+                Text(statusText(state: state, checkState: checkState, isEligible: isEligible))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                if case .notChecked = checkState, state != .connected {
+                    Button("Check Sign-In") {
+                        profiles.check(AgentProfilesModel.Row(target: .profile(profile)))
+                    }
+                    .controlSize(.small)
+                    .accessibilityLabel("Check the sign-in of \(profile.name)")
+                }
+            }
+            if isEligible, state != .connected {
+                Text(
+                    UsageAccountConnectText.disclosure(
+                        kind: profile.kind, profileName: profile.name)
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(.leading, RafuMetrics.space3)
+    }
+
+    private func statusText(
+        state: UsageSettingsModel.ConnectionState, checkState: AgentProfileCheckState,
+        isEligible: Bool
+    ) -> String {
+        switch state {
+        case .connected:
+            let account = UsageAccountProfile(profile).accountID
+            return UsageAccountConnectText.connectedState(
+                missing: companion.usageAccountMissingIDs.contains(account),
+                noLimit: companion.usageAccountNoLimitIDs.contains(account))
+        case .connecting: return "Connecting…"
+        case .failed(let issue): return UsageAccountConnectText.failure(issue)
+        case .disconnected: break
+        }
+        switch checkState {
+        case .notChecked: return UsageAccountConnectText.notChecked
+        case .checking: return "Checking the sign-in of this profile…"
+        case .checked:
+            return isEligible
+                ? UsageAccountConnectText.notConnected : UsageAccountConnectText.notEligible
+        }
+    }
+}
+
+/// The words of a profile account's Connect in Settings. Kept apart from the
+/// view so tests can pin them.
+nonisolated enum UsageAccountConnectText {
+    static let notEligible = "Exact percent is for a subscription sign-in."
+    static let limitReached = "Rafu connects at most 6 accounts."
+    static let connected = "Connected for exact usage requests."
+    /// The usage service answered with no 5-hour or weekly limit (seen on an
+    /// account with a monthly spend credit). No credit amount is shown: the
+    /// shape of that answer is not verified.
+    static let noLimitWindows =
+        "Connected. This account has no 5-hour or weekly limit, so Rafu shows the local numbers."
+    static let notConnected = "Not connected. Local usage remains enabled."
+
+    /// The line of a connected profile account after the last refresh. A
+    /// sign-in that a refresh did not find wins: it says "Connect again".
+    static func connectedState(missing: Bool, noLimit: Bool) -> String {
+        if missing { return notFound }
+        return noLimit ? noLimitWindows : connected
+    }
+    static let notChecked =
+        "Exact percent needs a subscription sign-in. Check this profile's sign-in first."
+    static let notFound =
+        "Connect again: the sign-in of this profile was not found. Sign in to this profile, then connect again."
+
+    /// What Connect reads, for the profile `profileName`.
+    static func disclosure(kind: AgentProfileKind, profileName: String) -> String {
+        switch kind {
+        case .claude:
+            "Connect reads the Claude Code sign-in of \(profileName): the file .credentials.json in its folder, else its own item in the macOS Keychain. macOS can ask you to allow access to that item. While connected, Rafu reads the item again when the token expires (at most once in 15 minutes), so macOS can ask again. Rafu sends the token only to api.anthropic.com and keeps it only in memory."
+        case .codex:
+            "Connect reads the Codex sign-in of \(profileName): the file auth.json in its folder. Rafu sends the token only to chatgpt.com and keeps it only in memory."
+        }
+    }
+
+    static func failure(_ issue: UsageOAuthConnectionIssue) -> String {
+        switch issue {
+        case .accountLimitReached: limitReached
+        case .credentialsUnavailable: notFound
+        case .credentialsInvalid: "Connection failed: credentials could not be validated."
+        case .credentialsExpired:
+            "Connection failed: credentials are expired. Open the profile in its agent to sign in again, then connect again."
+        case .credentialAccessDenied: UsageConnectionIssueText.credentialAccessDenied
+        case .keychainError(let status): UsageConnectionIssueText.keychainError(status)
+        case .unsupportedProvider: "Connection failed: this provider is not supported."
+        case .cancelled: "Connection cancelled."
+        }
     }
 }
 
@@ -1171,6 +1328,8 @@ private struct UsageOAuthConnectionStatus: View {
             "Connection failed: this provider is not supported."
         case .failed(.cancelled):
             "Connection cancelled."
+        case .failed(.accountLimitReached):
+            UsageAccountConnectText.limitReached
         }
     }
 }
