@@ -58,12 +58,34 @@ nonisolated struct UsageSnapshot: Equatable, Sendable {
     let identity: String?
     /// Additive, defaulted — see `UsageDataSource`.
     var source: UsageDataSource = .unspecified
+    /// The account the numbers belong to. `nil` is the provider's default
+    /// account (every snapshot the registry reads); only a snapshot that
+    /// `UsageAccountReader` reads for an agent profile sets it.
+    var accountID: UsageAccountID? = nil
+
+    /// The account, with `nil` read as the default account.
+    var account: UsageAccountID { accountID ?? UsageAccountID(provider: providerID) }
 
     /// `false` means this snapshot carries nothing worth showing — no
     /// window data and no cost line. Both `UsageRegistryReader.snapshots`
     /// and `UsageDisplayPolicy` treat a non-renderable snapshot as if the
     /// provider produced nothing at all.
     var renderable: Bool { !windows.isEmpty || costLine != nil }
+}
+
+/// One usage account: a provider and, for an agent profile, its id. A
+/// `nil` profile is the provider's default account (the CLI's own folder).
+/// Only Claude Code and Codex have profile accounts.
+nonisolated struct UsageAccountID: Hashable, Sendable {
+    let provider: UsageProviderID
+    let profileID: UUID?
+
+    init(provider: UsageProviderID, profileID: UUID? = nil) {
+        self.provider = provider
+        self.profileID = profileID
+    }
+
+    var isDefault: Bool { profileID == nil }
 }
 
 /// How a provider authenticates (agent-usage-providers.md, "Registration

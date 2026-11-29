@@ -27,7 +27,7 @@ struct CompanionRequestView: View {
                 AgentIconView(cli: row.cli, size: 14)
                     .accessibilityHidden(true)
                 Button(action: openTerminal) {
-                    Text(row.title)
+                    Text(row.shownTitle)
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(ink.primary)
                         .lineLimit(1)

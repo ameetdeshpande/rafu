@@ -46,7 +46,7 @@ public struct WidgetHundredPresentation: Equatable, Sendable {
         }
         let snapshotStale =
             now.timeIntervalSince(snapshot.writtenAt) > WidgetRingsPresentation.staleAge
-        var cards = snapshot.providers.prefix(max(1, maxProviders)).compactMap { provider in
+        var cards = snapshot.rows(forSlots: maxProviders).compactMap { provider in
             WidgetHundredCard.make(
                 provider: provider, snapshotStale: snapshotStale, mode: mode, now: now,
                 calendar: calendar, locale: locale)
@@ -94,7 +94,7 @@ public enum WidgetDotShape: Equatable, Sendable {
     case roundedSquare
 
     static func forProvider(_ id: String) -> WidgetDotShape {
-        id == "codex" ? .roundedSquare : .circle
+        id == "codex" || id.hasPrefix("codex.") ? .roundedSquare : .circle
     }
 }
 
@@ -160,11 +160,11 @@ public struct WidgetHundredCard: Equatable, Sendable, Identifiable {
             guard provider.tokenSummary != nil else { return nil }
             let status = WidgetProviderStatus.localEstimate
             return WidgetHundredCard(
-                id: provider.id, displayName: provider.displayName, shape: shape, dots: nil,
+                id: provider.id, displayName: provider.title, shape: shape, dots: nil,
                 counts: nil, elapsedMarkerIndex: nil, headline: "—", headlineCaption: "",
                 todayText: nil, dayText: nil, status: status,
                 tokenSummary: provider.tokenSummary, resetsAt: nil,
-                accessibilityLabel: provider.displayName + ", " + status.spokenText(now: now))
+                accessibilityLabel: provider.title + ", " + status.spokenText(now: now))
         }
         let usageWindow = UsageWindow(
             label: window.label, percent: window.usedPercent, tokens: nil,
@@ -264,7 +264,7 @@ public struct WidgetHundredCard: Equatable, Sendable, Identifiable {
         let dayText = dayNumber.flatMap { number in days.map { "Day \(number) of \($0)" } }
         let resetsAt = window.resetsAt.flatMap { $0 > now ? $0 : nil }
 
-        var spoken = [provider.displayName]
+        var spoken = [provider.title]
         let title = UsageWindowPresentation.title(for: usageWindow)
         let limitName = (title.prefix(1).lowercased() + title.dropFirst()) + " limit"
         if resetPassed {
@@ -287,7 +287,7 @@ public struct WidgetHundredCard: Equatable, Sendable, Identifiable {
         }
 
         return WidgetHundredCard(
-            id: provider.id, displayName: provider.displayName, shape: shape, dots: dots,
+            id: provider.id, displayName: provider.title, shape: shape, dots: dots,
             counts: Counts(
                 used: usedCount, today: todayCount, projected: projectedCount, spare: spareCount),
             elapsedMarkerIndex: marker, headline: headline, headlineCaption: caption,

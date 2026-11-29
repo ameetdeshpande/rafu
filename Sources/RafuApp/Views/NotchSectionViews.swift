@@ -216,7 +216,7 @@ struct CompanionAgentRowView: View {
                 HStack(spacing: RafuMetrics.space2) {
                     AgentIconView(cli: row.cli, size: 14)
                         .accessibilityHidden(true)
-                    Text(row.title)
+                    Text(row.shownTitle)
                         .font(.system(size: 11))
                         .foregroundStyle(ink.primary)
                         .lineLimit(1)
@@ -253,7 +253,7 @@ struct CompanionAgentRowView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help("Show \(row.title) in its window")
+        .help("Show \(row.shownTitle) in its window")
         .accessibilityLabel(
             hint.map { row.accessibilityLabel + ". " + $0 } ?? row.accessibilityLabel
         )
@@ -561,7 +561,7 @@ struct CompanionUsageSectionView: View {
     private var ink: NotchInk { NotchInk(theme: theme) }
 
     var body: some View {
-        let snapshots = model.usageFrontLine + model.usageOverflow
+        let providers = model.usageSectionProviders
         VStack(spacing: 0) {
             HStack {
                 Text("Agent usage")
@@ -599,7 +599,7 @@ struct CompanionUsageSectionView: View {
                 }
             }
             .padding(.horizontal, CompanionChromeMetrics.contentHorizontalPadding)
-            if snapshots.isEmpty {
+            if providers.isEmpty {
                 Text("No usage data yet. Turn providers on in Settings ▸ Usage.")
                     .font(.system(size: 11))
                     .foregroundStyle(ink.muted)
@@ -609,9 +609,9 @@ struct CompanionUsageSectionView: View {
             } else {
                 ScrollView(.vertical) {
                     VStack(spacing: CompanionChromeMetrics.sectionSpacing) {
-                        ForEach(snapshots, id: \.providerID) { snapshot in
-                            CompanionUsageCardView(
-                                model: model, providerID: snapshot.providerID,
+                        ForEach(providers, id: \.self) { providerID in
+                            CompanionUsageProviderGroup(
+                                model: model, providerID: providerID,
                                 openUsageSettings: { openUsageSettings() })
                         }
                     }
@@ -635,20 +635,118 @@ struct CompanionUsageSectionView: View {
     }
 }
 
+/// One provider in the notch, and for Claude Code or Codex each agent
+/// profile account after it. The default card says "Default" only when the
+/// agent has a profile card. More than three accounts of one agent fold:
+/// the rest open from "N more accounts".
+struct CompanionUsageProviderGroup: View {
+    let model: NotchCompanionModel
+    let providerID: UsageProviderID
+    let openUsageSettings: @MainActor () -> Void
+    @State private var showsAllAccounts = false
+
+    /// The default card and this many profile cards show before the fold.
+    static let unfoldedProfileCards = 2
+
+    var body: some View {
+        let accounts = model.usageAccountCards(
+            for: providerID, showsNames: model.usageShowsProfileNames)
+        let folded = accounts.count > Self.unfoldedProfileCards + 1
+        let shown =
+            folded && !showsAllAccounts
+            ? Array(accounts.prefix(Self.unfoldedProfileCards)) : accounts
+        VStack(spacing: CompanionChromeMetrics.sectionSpacing) {
+            CompanionUsageCardView(
+                model: model, providerID: providerID,
+                account: accounts.isEmpty ? nil : .defaultAccount,
+                openUsageSettings: openUsageSettings)
+            ForEach(shown) { account in
+                CompanionUsageAccountCardView(model: model, account: account)
+            }
+            if folded {
+                CompanionUsageFoldButton(
+                    hiddenCount: accounts.count - Self.unfoldedProfileCards,
+                    isExpanded: $showsAllAccounts)
+            }
+        }
+    }
+}
+
+/// "2 more accounts" / "Show fewer accounts". Not a gesture: a button with
+/// a keyboard path and a label.
+private struct CompanionUsageFoldButton: View {
+    let hiddenCount: Int
+    @Binding var isExpanded: Bool
+    @Environment(\.rafuTheme) private var theme
+
+    private var ink: NotchInk { NotchInk(theme: theme) }
+
+    var body: some View {
+        Button {
+            isExpanded.toggle()
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+                    .accessibilityHidden(true)
+                Text(
+                    isExpanded
+                        ? "Show fewer accounts"
+                        : "\(hiddenCount) more account\(hiddenCount == 1 ? "" : "s")"
+                )
+                .font(.system(size: 10.5))
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(ink.secondary)
+            .frame(maxWidth: .infinity, minHeight: 22, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// One agent profile account in the notch: the compact card with the
+/// profile's icon and name at its head. Read only: no Connect (exact
+/// percent for a profile is a later package).
+private struct CompanionUsageAccountCardView: View {
+    let model: NotchCompanionModel
+    let account: UsageAccountCardModel
+    @Environment(\.rafuTheme) private var theme
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        let providerID = account.account.provider
+        UsageProviderCardView(
+            card: account.card, providerID: providerID,
+            displayName: UsageProviderRegistry.descriptor(for: providerID)?.displayName
+                ?? providerID.rawValue,
+            authPattern: .localZeroConfig, mode: model.usageDisplayMode,
+            isRefreshing: model.isUsageRefreshing, compact: true,
+            ink: .notch(
+                theme: theme, palette: model.usageRingPalette,
+                increasedContrast: contrast == .increased),
+            connect: nil,
+            account: UsageCardAccountHead(label: account.label, icon: account.icon))
+    }
+}
+
 /// One provider in the notch: the compact `UsageProviderCardView`.
 struct CompanionUsageCardView: View {
     let model: NotchCompanionModel
     let providerID: UsageProviderID
+    let account: UsageCardAccountHead?
     let openUsageSettings: @MainActor () -> Void
     @Environment(\.rafuTheme) private var theme
     @Environment(\.colorSchemeContrast) private var contrast
 
     init(
         model: NotchCompanionModel, providerID: UsageProviderID,
+        account: UsageCardAccountHead? = nil,
         openUsageSettings: @escaping @MainActor () -> Void
     ) {
         self.model = model
         self.providerID = providerID
+        self.account = account
         self.openUsageSettings = openUsageSettings
     }
 
@@ -663,6 +761,6 @@ struct CompanionUsageCardView: View {
             ink: .notch(
                 theme: theme, palette: model.usageRingPalette,
                 increasedContrast: contrast == .increased),
-            connect: openUsageSettings)
+            connect: openUsageSettings, account: account)
     }
 }

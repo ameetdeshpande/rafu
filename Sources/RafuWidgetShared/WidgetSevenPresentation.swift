@@ -59,7 +59,7 @@ public struct WidgetSevenPresentation: Equatable, Sendable {
         }
         let snapshotStale =
             now.timeIntervalSince(snapshot.writtenAt) > WidgetRingsPresentation.staleAge
-        var cards = snapshot.providers.prefix(max(1, maxProviders)).compactMap { provider in
+        var cards = snapshot.rows(forSlots: maxProviders).compactMap { provider in
             WidgetSevenCard.make(
                 provider: provider, snapshotStale: snapshotStale, mode: mode, now: now,
                 calendar: calendar, locale: locale)
@@ -169,12 +169,12 @@ public struct WidgetSevenCard: Equatable, Sendable, Identifiable {
             guard provider.tokenSummary != nil else { return nil }
             let status = WidgetProviderStatus.localEstimate
             return WidgetSevenCard(
-                id: provider.id, displayName: provider.displayName, shape: shape, columns: nil,
+                id: provider.id, displayName: provider.title, shape: shape, columns: nil,
                 hasDailySplit: false, isEstimated: false, paceLinePercent: evenPercent,
                 paceLineRow: rowFor(evenPercent), headline: "—", headlineCaption: "",
                 todayText: nil, dayText: nil, paceLineText: evenPaceText, status: status,
                 tokenSummary: provider.tokenSummary, resetsAt: nil,
-                accessibilityLabel: provider.displayName + ", " + status.spokenText(now: now))
+                accessibilityLabel: provider.title + ", " + status.spokenText(now: now))
         }
         let usageWindow = UsageWindow(
             label: window.label, percent: window.usedPercent, tokens: nil,
@@ -275,7 +275,7 @@ public struct WidgetSevenCard: Equatable, Sendable, Identifiable {
         let resetsAt = window.resetsAt.flatMap { $0 > now ? $0 : nil }
         let isEstimated = dayCounts != nil && window.isDailyEstimated
 
-        var spoken = [provider.displayName]
+        var spoken = [provider.title]
         let title = UsageWindowPresentation.title(for: usageWindow)
         let limitName = (title.prefix(1).lowercased() + title.dropFirst()) + " limit"
         if resetPassed {
@@ -308,7 +308,7 @@ public struct WidgetSevenCard: Equatable, Sendable, Identifiable {
         }
 
         return WidgetSevenCard(
-            id: provider.id, displayName: provider.displayName, shape: shape, columns: columns,
+            id: provider.id, displayName: provider.title, shape: shape, columns: columns,
             hasDailySplit: dayCounts != nil, isEstimated: isEstimated,
             paceLinePercent: paceLinePercent, paceLineRow: rowFor(paceLinePercent),
             headline: headline, headlineCaption: caption,

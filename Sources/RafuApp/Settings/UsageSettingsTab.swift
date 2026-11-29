@@ -69,11 +69,16 @@ private struct UsageDisplayModeSection: View {
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("Usage ring colors")
             }
+            Toggle(
+                "Show profile names in the notch, the menu bar and widgets",
+                isOn: Binding(
+                    get: { companion.usageShowsProfileNames },
+                    set: { companion.setUsageShowsProfileNames($0) }))
         } header: {
             Text("Display")
         } footer: {
             Text(
-                "Rings show the share of each limit that is used or still remaining. Warnings follow the used share in both modes. Monochrome draws every ring in one ink at different strengths; warning symbols and text keep their colors."
+                "Rings show the share of each limit that is used or still remaining. Warnings follow the used share in both modes. Monochrome draws every ring in one ink at different strengths; warning symbols and text keep their colors. With profile names off, each agent profile shows as \u{201C}Claude 1\u{201D} or \u{201C}Codex 2\u{201D} with no icon outside Settings. An email never shows there."
             )
         }
     }
@@ -711,6 +716,13 @@ private struct UsageProviderRow: View {
                     connect: cardConnectAction)
             }
 
+            if model.isEnabled(row.id) {
+                ForEach(companion.usageAccountCards(for: row.id, showsNames: true)) { account in
+                    UsageSettingsAccountCard(
+                        account: account, displayName: row.displayName, companion: companion)
+                }
+            }
+
             if showsDisclosureInline {
                 Text(row.disclosure)
                     .font(.caption)
@@ -783,6 +795,39 @@ private struct UsageProviderRow: View {
             isConnected: model.connectionState(for: row.id) == .connected,
             hasStoredKey: model.hasStoredAPIKey(for: row.id),
             hasImportedSession: model.hasImportedCookie(for: row.id))
+    }
+}
+
+/// One agent profile account in Settings, read only: the full card with the
+/// profile's icon and name. A Claude Code profile shows token totals only;
+/// exact percent for a profile needs its own Connect, a later package.
+private struct UsageSettingsAccountCard: View {
+    let account: UsageAccountCardModel
+    let displayName: String
+    let companion: NotchCompanionModel
+    @Environment(\.rafuTheme) private var theme
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            UsageProviderCardView(
+                card: account.card, providerID: account.account.provider,
+                displayName: displayName, authPattern: .localZeroConfig,
+                mode: companion.usageDisplayMode, isRefreshing: companion.isUsageRefreshing,
+                compact: false,
+                ink: .settings(
+                    theme: theme, palette: companion.usageRingPalette,
+                    increasedContrast: contrast == .increased),
+                connect: nil,
+                account: UsageCardAccountHead(label: account.label, icon: account.icon))
+            if account.account.provider == .claude {
+                Text("Exact percent needs Connect for this profile. That comes in a later update.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.leading, RafuMetrics.space3)
     }
 }
 
