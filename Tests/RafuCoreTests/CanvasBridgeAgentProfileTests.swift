@@ -135,7 +135,7 @@ struct CanvasBridgeAgentProfileTests {
     @Test("Two failed exchanges refuse; one failure then an answer starts")
     func retryOnce() throws {
         let calls = Mutex(0)
-        #expect(throws: CanvasBridgeLaunch.LaunchError.profileUnavailable) {
+        #expect(throws: CanvasBridgeLaunch.LaunchError.noAnswer) {
             try CanvasBridgeLaunch.profileAnswer(
                 provider: "claude", environment: Self.bridge,
                 exchange: { _ in
@@ -189,11 +189,43 @@ struct CanvasBridgeAgentProfileTests {
                 provider: "agy", environment: Self.bridge, exchange: exchange) == .defaultAccount)
     }
 
-    @Test("The refusal line has no path and no token")
+    @Test("Each refusal line has no path and no token")
     func refusalTextIsPlain() {
-        let notice = CanvasBridgeLaunch.profileUnavailableNotice
-        #expect(!notice.contains("/"))
-        #expect(!notice.contains("test-token"))
+        let notices = [
+            CanvasBridgeLaunch.profileUnavailableNotice, CanvasBridgeLaunch.noAnswerNotice,
+        ]
+        for notice in notices {
+            #expect(!notice.contains("/"))
+            #expect(!notice.contains("test-token"))
+        }
+    }
+
+    @Test("No answer prints its own line; the profile text stays for a missing profile")
+    func noAnswerLineDiffers() {
+        #expect(CanvasBridgeLaunch.noAnswerNotice == "Rafu did not answer. Start the agent again.")
+        #expect(CanvasBridgeLaunch.noAnswerNotice != CanvasBridgeLaunch.profileUnavailableNotice)
+        #expect(CanvasBridgeLaunch.profileUnavailableNotice.contains("Select a profile"))
+    }
+
+    @Test("The exchange waits 5 seconds, like the Full access grant")
+    func exchangeTimeLimit() {
+        #expect(CanvasBridgeLaunch.profileExchangeSeconds == 5)
+    }
+
+    @Test("Only an attaching start tells the app to record the profile as in use")
+    func attachedFlag() throws {
+        let seen = Mutex<[Bool?]>([])
+        let record: (CanvasBridgeRequest) throws -> CanvasBridgeResponse = { request in
+            seen.withLock { $0.append(request.attached) }
+            return CanvasBridgeResponse(agentProfile: .defaultAccount)
+        }
+        _ = try CanvasBridgeLaunch.profileAnswer(
+            provider: "claude", environment: Self.bridge, attaches: true, exchange: record)
+        _ = try CanvasBridgeLaunch.profileAnswer(
+            provider: "claude", environment: Self.bridge, attaches: false, exchange: record)
+        #expect(seen.withLock { $0 } == [true, nil])
+        #expect(CanvasBridgeLaunch.shouldAttach(provider: "claude", arguments: []))
+        #expect(!CanvasBridgeLaunch.shouldAttach(provider: "claude", arguments: ["--version"]))
     }
 
     @Test("An old response with no agentProfile key decodes; old peers ignore the new key")

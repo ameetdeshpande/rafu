@@ -125,11 +125,15 @@ struct CanvasAgentProfileBoard {
             ).error == nil)
     }
 
-    func ask(_ provider: String, token: String? = nil) async -> CanvasBridgeResponse {
+    /// The launcher's question. `attached` is what the launcher sends for an
+    /// interactive start that attaches the bridge.
+    func ask(_ provider: String, token: String? = nil, attached: Bool = true) async
+        -> CanvasBridgeResponse
+    {
         await bridge.handle(
             CanvasBridgeRequest(
                 token: token ?? self.token, operation: CanvasBridgeAgentProfile.profileOperation,
-                provider: provider))
+                provider: provider, attached: attached ? true : nil))
     }
 }
 
@@ -180,6 +184,37 @@ struct CanvasAgentProfileTests {
                     removes: []))
         #expect(
             world.model.profileInUse(at: fixture.place, kind: .claude) == .some(Self.personal.id))
+    }
+
+    @Test("Only an attached interactive start records the profile in use")
+    func onlyAttachedStartRecordsUse() async throws {
+        let world = CanvasAgentProfileWorld(profiles: [Self.personal])
+        let fixture = try await CanvasAgentProfileBoard()
+        await world.syncFolders()
+        world.model.assignments.setNodeChoice(
+            .profile(Self.personal.id), board: fixture.board.id, card: fixture.lead.id,
+            kind: .claude)
+        await CanvasAgentProfiles.$override.withValue(world.model) {
+            // `claude --version` in a subshell: the answer is the same, the
+            // record is not written.
+            let version = await fixture.ask("claude", attached: false)
+            #expect(version.agentProfile?.state == .profile)
+            #expect(world.model.profileInUse(at: fixture.place, kind: .claude) == nil)
+            // An attached start records it.
+            _ = await fixture.ask("claude")
+            #expect(
+                world.model.profileInUse(at: fixture.place, kind: .claude)
+                    == .some(Self.personal.id))
+            // The selection changes while that agent runs. A question from a
+            // subshell must not overwrite the record of the running agent.
+            world.model.assignments.setNodeChoice(
+                .default, board: fixture.board.id, card: fixture.lead.id, kind: .claude)
+            let subshell = await fixture.ask("claude", attached: false)
+            #expect(subshell.agentProfile == .defaultAccount)
+            #expect(
+                world.model.profileInUse(at: fixture.place, kind: .claude)
+                    == .some(Self.personal.id))
+        }
     }
 
     @Test("A removed profile or a missing folder answers missing")

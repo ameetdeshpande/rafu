@@ -1153,7 +1153,7 @@ final class CanvasLiveBridge {
             at: CanvasAgentProfilePlace(
                 board: place.board.id, card: place.card.id,
                 workspace: place.session.canvas.workspace),
-            kind: kind)
+            kind: kind, recordsUse: request.attached == true)
         return .init(agentProfile: answer)
     }
 

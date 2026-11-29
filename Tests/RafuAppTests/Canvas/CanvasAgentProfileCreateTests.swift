@@ -82,6 +82,70 @@ struct CanvasAgentProfileCreateTests {
                 == .profile(Self.personalClaude.id))
     }
 
+    @Test("A cross-account start with no question is refused at the start, with no node")
+    func performRefusesCrossAccountWithoutQuestion() async throws {
+        let world = CanvasAgentProfileWorld(profiles: [Self.personalClaude])
+        let fixture = try await CanvasAgentProfileBoard()
+        await world.syncFolders()
+        fixture.board.setAgentControlMode(.allow)
+        let caller = CanvasAgentCaller.voice(
+            session: fixture.session, board: fixture.board, callerID: UUID())
+        let unasked = try CanvasAgentToolCall.parse(
+            tool: "terminal_create", arguments: ["agent": "claude", "profile": "Personal"])
+        var asked = unasked
+        asked.profileLines = ["Rafu (voice) wants to start Claude Code with the profile Personal."]
+        let (refused, allowed) = await CanvasAgentProfiles.$override.withValue(world.model) {
+            await CanvasTerminalStarter.$confirmSteps.withValue(1) {
+                let refused = await CanvasAgentActions.perform(unasked, caller: caller)
+                let cardsAfterRefusal = fixture.board.cards.count
+                let allowed = await CanvasAgentActions.perform(asked, caller: caller)
+                return ((refused, cardsAfterRefusal), allowed)
+            }
+        }
+        #expect(refused.0.error?.contains(CanvasAgentActions.accountChangedReason) == true)
+        #expect(refused.1 == 1)
+        #expect(allowed.error == nil)
+        #expect(fixture.board.cards.count == 2)
+    }
+
+    @Test("Removing a node and then Undo keeps its profile; opening a board prunes the rest")
+    func undoOfRemovalKeepsSelection() async throws {
+        let world = CanvasAgentProfileWorld(profiles: [Self.personalClaude])
+        let fixture = try await CanvasAgentProfileBoard()
+        await world.syncFolders()
+        let boardID = fixture.board.id
+        let leadID = fixture.lead.id
+        world.model.assignments.setNodeChoice(
+            .profile(Self.personalClaude.id), board: boardID, card: leadID, kind: .claude)
+        fixture.board.select([leadID])
+        CanvasAgentProfiles.$override.withValue(world.model) {
+            fixture.session.removeCanvasCards(boardID)
+        }
+        #expect(fixture.board.cards.isEmpty)
+        // The in-memory record is gone; the stored selection stays.
+        #expect(
+            world.model.assignments.nodeChoice(board: boardID, card: leadID, kind: .claude)
+                == .profile(Self.personalClaude.id))
+        fixture.board.performUndo()
+        #expect(fixture.board.cards.contains { $0.id == leadID })
+        #expect(
+            world.model.assignments.nodeChoice(board: boardID, card: leadID, kind: .claude)
+                == .profile(Self.personalClaude.id))
+        #expect(
+            world.model.resolution(at: fixture.place, kind: .claude).profileID
+                == Self.personalClaude.id)
+        // Opening a board drops the stored choices of cards it no longer has.
+        let gone = CanvasCardID()
+        world.model.assignments.setNodeChoice(
+            .default, board: boardID, card: gone, kind: .claude)
+        world.model.prune(fixture.board)
+        #expect(
+            world.model.assignments.nodeChoice(board: boardID, card: gone, kind: .claude) == nil)
+        #expect(
+            world.model.assignments.nodeChoice(board: boardID, card: leadID, kind: .claude)
+                == .profile(Self.personalClaude.id))
+    }
+
     @Test("Agent control Off refuses a cross-account start")
     func createOffRefuses() async throws {
         let world = CanvasAgentProfileWorld(profiles: [Self.personalClaude])

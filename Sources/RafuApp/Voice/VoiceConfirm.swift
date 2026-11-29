@@ -44,6 +44,9 @@ struct VoiceConfirmRequest: Equatable {
     let restartsAgent: Bool
     /// The call gives Codex full access: no session grant ever covers it.
     let grantsFullAccess: Bool
+    /// The call starts an agent on another account than the caller's. The
+    /// card names the profile, and no session grant ever covers it.
+    let crossesAccounts: Bool
     /// An app action only: the stored answer of its package.
     private let appDestructive: Bool
     private let appOffersSessionGrant: Bool
@@ -68,7 +71,8 @@ struct VoiceConfirmRequest: Equatable {
     /// for it and the action is not destructive. The default is no grant.
     var offersSessionGrant: Bool {
         tool == nil
-            ? appOffersSessionGrant && !appDestructive : !isDestructive && !grantsFullAccess
+            ? appOffersSessionGrant && !appDestructive
+            : !isDestructive && !grantsFullAccess && !crossesAccounts
     }
     var actionTitle: String {
         if let appActionTitle { return appActionTitle }
@@ -99,6 +103,7 @@ struct VoiceConfirmRequest: Equatable {
         boardID = board.id
         ensemble = CanvasAgentText.singleLine(board.title, limit: 80)
         grantsFullAccess = call.grantsFullAccess
+        crossesAccounts = call.profileLines != nil
         appDestructive = false
         appOffersSessionGrant = false
         appActionTitle = nil
@@ -140,6 +145,7 @@ struct VoiceConfirmRequest: Equatable {
         }
         restartsAgent = false
         grantsFullAccess = false
+        crossesAccounts = false
         appDestructive = isDestructive
         appOffersSessionGrant = offersSessionGrant
         appActionTitle = actionTitle
@@ -152,7 +158,7 @@ struct VoiceConfirmRequest: Equatable {
     var grantKey: String {
         guard tool != nil, let boardID else { return "app|\(toolName)" }
         return
-            "\(toolName)\(restartsAgent ? "+restart" : "")\(grantsFullAccess ? "+full" : "")|\(boardID.rawValue.uuidString)"
+            "\(toolName)\(restartsAgent ? "+restart" : "")\(grantsFullAccess ? "+full" : "")\(crossesAccounts ? "+account" : "")|\(boardID.rawValue.uuidString)"
     }
 }
 

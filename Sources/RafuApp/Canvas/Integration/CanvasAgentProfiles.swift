@@ -160,13 +160,15 @@ final class CanvasAgentProfiles {
     /// `none` for the default account; `missing` for a profile that is not in
     /// the list or whose folder is not a folder now; else the folder text
     /// exactly as stored, the name, and the remove list (empty when the
-    /// profile's switch is off). Records the profile in use for the badge.
-    func answer(at place: CanvasAgentProfilePlace, kind: AgentProfileKind) async
-        -> CanvasBridgeAgentProfile
-    {
+    /// profile's switch is off). Records the profile in use for the badge
+    /// only when `recordsUse` is true: an attached interactive start. A
+    /// question from `claude --version` in a subshell must not change it.
+    func answer(
+        at place: CanvasAgentProfilePlace, kind: AgentProfileKind, recordsUse: Bool
+    ) async -> CanvasBridgeAgentProfile {
         let key = InUseKey(board: place.board, card: place.card, kind: kind)
         guard let id = resolution(at: place, kind: kind).profileID else {
-            inUse[key] = .some(nil)
+            if recordsUse { inUse[key] = .some(nil) }
             return .defaultAccount
         }
         guard let profile = profile(id: id) else { return .missing }
@@ -174,7 +176,7 @@ final class CanvasAgentProfiles {
         // The list may have changed while the folder check ran.
         guard let current = self.profile(id: id), current.configDirectory == profile.configDirectory
         else { return .missing }
-        inUse[key] = .some(id)
+        if recordsUse { inUse[key] = .some(id) }
         return CanvasBridgeAgentProfile(
             state: .profile, name: current.name, configDirectory: current.configDirectory,
             removes: current.cleansProviderVariables ? kind.removedVariables : [])
@@ -330,6 +332,12 @@ final class CanvasAgentProfiles {
 
     /// After a selection change: pauses each Live link that now joins two
     /// accounts of one kind, and posts one notice with Resume.
+    ///
+    /// Known limit: "Different accounts" is evaluated only after a selection
+    /// change or `terminal_create`. It is not evaluated again after an agent
+    /// relaunch, after a profile is removed in Settings, or after an agent's
+    /// `edge_create` followed by `link_set_state` live. Such a link keeps its
+    /// state until the next selection change.
     func pauseLinksAcrossAccounts(
         in board: CanvasBoardState, session: WorkspaceSession, bridge: CanvasLiveBridge = .shared
     ) {
@@ -367,10 +375,21 @@ final class CanvasAgentProfiles {
 
     // MARK: Pruning
 
-    /// Drops the node entries of cards that are no longer on the board.
+    /// Drops the stored node selections of cards that are not on the board.
+    /// Called when a board opens, never at a removal: Edit > Undo brings a
+    /// removed node back, and it must keep its profile. The store's cap of
+    /// 4,096 node entries bounds the rest.
     func prune(_ board: CanvasBoardState) {
         let cards = Set(board.cards.map(\.id))
         assignments.prune(board: board.id, keeping: cards)
+        forgetInUse(board)
+    }
+
+    /// Drops only the in-memory "profile in use" record of cards that are
+    /// not on the board. The stored selection stays, so Undo of a removal
+    /// restores the node with its profile.
+    func forgetInUse(_ board: CanvasBoardState) {
+        let cards = Set(board.cards.map(\.id))
         inUse = inUse.filter { $0.key.board != board.id || cards.contains($0.key.card) }
     }
 }

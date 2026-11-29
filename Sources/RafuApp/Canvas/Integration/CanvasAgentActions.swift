@@ -242,6 +242,9 @@ final class CanvasAgentCenter {
 @MainActor
 enum CanvasAgentActions {
     static let deniedMessage = "The user denied this action in Rafu. Do not retry it."
+    /// A start on another account has no question to show. Nothing was started.
+    static let accountChangedReason =
+        "This start uses another account than this node, and the user was not asked. Nothing started. Call terminal_create again."
     static let pendingMessage =
         "Waiting for the user to approve this action in Rafu. Call action_status with this request_id later."
     static let hiddenMessage =
@@ -794,7 +797,15 @@ enum CanvasAgentActions {
         var profilePlan: CanvasAgentProfileCreatePlan?
         switch await profiles.createPlan(for: call, caller: caller) {
         case .failure(let error): throw error
-        case .success(let plan): profilePlan = plan
+        case .success(let plan):
+            // A start on another account runs only after the question that
+            // names the profile (`handle`, or the voice Confirm card). This
+            // also stops a selection change made while an approval waits.
+            guard !plan.crossesAccounts || call.profileLines != nil else {
+                throw CanvasAgentToolError.invalidArgumentReason(
+                    key: "profile", reason: Self.accountChangedReason)
+            }
+            profilePlan = plan
         case nil: break
         }
         let folder = try await startingFolder(call.cwd, session: session)

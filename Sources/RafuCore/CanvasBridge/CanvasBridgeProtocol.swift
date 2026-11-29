@@ -18,6 +18,10 @@ public nonisolated struct CanvasBridgeRequest: Codable, Hashable, Sendable {
     public var approval: CanvasAgentRequest?
     /// Present only for `approvalClose`: the request that no longer waits.
     public var approvalKey: UUID?
+    /// Present only for `agent_profile`: the launcher starts an interactive
+    /// agent that attaches the bridge. The app records the profile as in use
+    /// only then, not for `claude --version`. Older peers ignore it.
+    public var attached: Bool?
 
     public init(
         token: String, operation: String, clientID: String = UUID().uuidString,
@@ -25,7 +29,7 @@ public nonisolated struct CanvasBridgeRequest: Codable, Hashable, Sendable {
         threadID: String? = nil, endpoint: String? = nil, executable: String? = nil,
         destination: String? = nil, text: String? = nil, reason: String? = nil,
         agentCall: CanvasAgentToolCall? = nil, approval: CanvasAgentRequest? = nil,
-        approvalKey: UUID? = nil
+        approvalKey: UUID? = nil, attached: Bool? = nil
     ) {
         self.token = token
         self.clientID = clientID
@@ -40,6 +44,7 @@ public nonisolated struct CanvasBridgeRequest: Codable, Hashable, Sendable {
         self.agentCall = agentCall
         self.approval = approval
         self.approvalKey = approvalKey
+        self.attached = attached
     }
 }
 

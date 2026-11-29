@@ -1057,6 +1057,61 @@ struct VoiceArgumentsAndTranscriptTests {
         #expect(fixture.board.cards.contains { $0.title == "Claude" })
     }
 
+    @Test("Voice starting an agent on another account always shows the Confirm card, in Allow")
+    func voiceCrossAccountStartAsksInAllow() async throws {
+        let profile = AgentProfile(
+            kind: .claude, name: "Personal", configDirectory: "/Users/u/.claude-personal")
+        let world = CanvasAgentProfileWorld(profiles: [profile])
+        await world.syncFolders()
+        let fixture = try await VoiceFixture()
+        defer { TestDefaultsSuite.remove(fixture.suite) }
+        fixture.board.setAgentControlMode(.allow)
+        let arguments = #"{"agent":"claude","title":"Other","profile":"Personal"}"#
+        let cardsBefore = fixture.board.cards.count
+        await CanvasAgentProfiles.$override.withValue(world.model) {
+            await CanvasTerminalStarter.$confirmSteps.withValue(1) {
+                // Cancel: nothing starts.
+                fixture.confirm.autoAnswer = .cancel
+                let cancelled = await fixture.run("terminal_create", arguments)
+                #expect(cancelled.output.contains("\"cancelled\""))
+                #expect(fixture.board.cards.count == cardsBefore)
+                let request = fixture.confirm.requests.first
+                #expect(request?.crossesAccounts == true)
+                #expect(request?.offersSessionGrant == false)
+                #expect(
+                    request?.summary.contains {
+                        $0.hasSuffix("wants to start Claude Code with the profile Personal.")
+                    } == true)
+                // "Allow for the session" is never given: the next start asks again.
+                fixture.confirm.autoAnswer = .allowForSession
+                let allowed = await fixture.run("terminal_create", arguments)
+                #expect(!allowed.isError, Comment(rawValue: allowed.output))
+                #expect(fixture.board.cards.count == cardsBefore + 1)
+                let key = try? #require(fixture.confirm.requests.last).grantKey
+                #expect(key.map { !fixture.voice.hasSessionGrant($0) } == true)
+                let again = await fixture.run("terminal_create", arguments)
+                #expect(!again.isError, Comment(rawValue: again.output))
+                #expect(fixture.confirm.requests.count == 3)
+            }
+        }
+    }
+
+    @Test("A voice start on the default account keeps its old behaviour: no card in Allow")
+    func voiceDefaultAccountStartDoesNotAsk() async throws {
+        let world = CanvasAgentProfileWorld(profiles: [])
+        let fixture = try await VoiceFixture()
+        defer { TestDefaultsSuite.remove(fixture.suite) }
+        fixture.board.setAgentControlMode(.allow)
+        let outcome = await CanvasAgentProfiles.$override.withValue(world.model) {
+            await CanvasTerminalStarter.$confirmSteps.withValue(1) {
+                await fixture.run("terminal_create", #"{"agent":"claude","title":"Plain"}"#)
+            }
+        }
+        #expect(!outcome.isError, Comment(rawValue: outcome.output))
+        #expect(fixture.confirm.requests.isEmpty)
+        #expect(fixture.board.cards.contains { $0.title == "Plain" })
+    }
+
     @Test("A failed call shows its code and Rafu's message on the timeline")
     func failureMessageOnTimeline() async throws {
         let fixture = try await VoiceFixture()

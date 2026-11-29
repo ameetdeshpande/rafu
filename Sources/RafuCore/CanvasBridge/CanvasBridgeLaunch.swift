@@ -13,9 +13,12 @@ public nonisolated enum CanvasBridgeLaunch {
         case unsupportedProvider
         case missingBridgeEnvironment
         case executableNotFound
-        /// The node names an agent profile that is not there, or the app gave
-        /// no answer. The launcher starts nothing.
+        /// The node names an agent profile that is not there, or the app
+        /// refused. The launcher starts nothing.
         case profileUnavailable
+        /// The app did not answer the question in time, twice. The launcher
+        /// starts nothing; the user starts the agent again.
+        case noAnswer
     }
 
     /// The one line the launcher prints when it refuses a start for the node's
@@ -23,9 +26,14 @@ public nonisolated enum CanvasBridgeLaunch {
     public static let profileUnavailableNotice =
         "Rafu: This terminal's agent profile is not available. Select a profile for this node in Rafu, then start the agent again."
 
-    /// The time limit of one `agent_profile` exchange. The launcher tries two
-    /// times, so a busy app has a second chance before the start is refused.
-    static let profileExchangeSeconds = 2
+    /// The one line the launcher prints when the app did not answer the
+    /// profile question in time (two tries). It has no path and no token.
+    public static let noAnswerNotice = "Rafu did not answer. Start the agent again."
+
+    /// The time limit of one `agent_profile` exchange. The app answers on the
+    /// main actor, which can be busy, so the limit is 5 seconds, like the
+    /// Full access grant. The launcher tries two times before it refuses.
+    static let profileExchangeSeconds = 5
 
     /// Every Rafu terminal puts its private wrapper folder on `PATH`. The folder name starts
     /// with this prefix, so another terminal's folder can be recognized by name.
@@ -178,10 +186,12 @@ public nonisolated enum CanvasBridgeLaunch {
     /// Only `claude` and `codex` ask. With no bridge token or socket no node
     /// is known, so the answer is `none` (today's behaviour) and no exchange
     /// runs. Otherwise a thrown exchange is tried one more time; a second
-    /// failure, a refusal, or a response with no answer throws
-    /// `profileUnavailable`. It never falls back to the default account.
+    /// failure throws `noAnswer`, and a refusal or a response with no answer
+    /// throws `profileUnavailable`. It never falls back to the default
+    /// account. `attaches` is true for an interactive start that attaches the
+    /// bridge: only then does the app record the profile as in use.
     static func profileAnswer(
-        provider: String, environment: [String: String],
+        provider: String, environment: [String: String], attaches: Bool = false,
         exchange: (CanvasBridgeRequest) throws -> CanvasBridgeResponse
     ) throws -> CanvasBridgeAgentProfile {
         guard AgentProfileKind(rawValue: provider) != nil else { return .defaultAccount }
@@ -190,12 +200,12 @@ public nonisolated enum CanvasBridgeLaunch {
         else { return .defaultAccount }
         let request = CanvasBridgeRequest(
             token: token, operation: CanvasBridgeAgentProfile.profileOperation,
-            provider: provider)
+            provider: provider, attached: attaches ? true : nil)
         let response: CanvasBridgeResponse
         do {
             response = try exchange(request)
         } catch {
-            guard let second = try? exchange(request) else { throw LaunchError.profileUnavailable }
+            guard let second = try? exchange(request) else { throw LaunchError.noAnswer }
             response = second
         }
         guard response.error == nil, let answer = response.agentProfile else {
@@ -242,12 +252,13 @@ public nonisolated enum CanvasBridgeLaunch {
 
     /// The environment for one start: the answer, applied. A seam for tests.
     static func profiledEnvironment(
-        provider: String, environment: [String: String],
+        provider: String, environment: [String: String], attaches: Bool = false,
         exchange: (CanvasBridgeRequest) throws -> CanvasBridgeResponse,
         report: (String) -> Void
     ) throws -> [String: String] {
         let answer = try profileAnswer(
-            provider: provider, environment: environment, exchange: exchange)
+            provider: provider, environment: environment, attaches: attaches,
+            exchange: exchange)
         return try applying(answer, provider: provider, to: environment, report: report)
     }
 
@@ -293,7 +304,11 @@ public nonisolated enum CanvasBridgeLaunch {
         do {
             environment = try profiledEnvironment(
                 provider: provider, environment: incoming,
+                attaches: shouldAttach(provider: provider, arguments: arguments),
                 exchange: socketExchange(environment: incoming), report: writeStandardError)
+        } catch LaunchError.noAnswer {
+            writeStandardError(noAnswerNotice)
+            return 127
         } catch {
             writeStandardError(profileUnavailableNotice)
             return 127
