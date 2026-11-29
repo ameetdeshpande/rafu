@@ -77,7 +77,9 @@ private struct AgentCustomModelSheet: View {
             RafuSheetHeader(
                 icon: "cpu",
                 title: "Custom Model for \(row.displayName)",
-                subtitle: "Type the model ID that \(row.displayName) accepts. Rafu does not check that it exists.")
+                subtitle:
+                    "Type the model ID that \(row.displayName) accepts. Rafu does not check that it exists."
+            )
             TextField("Model ID", text: $draft)
                 .textFieldStyle(.roundedBorder)
                 .focused($isFocused)

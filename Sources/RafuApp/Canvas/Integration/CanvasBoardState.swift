@@ -24,9 +24,11 @@ enum CanvasLinkVisibility: String, CaseIterable, Sendable {
 @Observable
 @MainActor
 final class CanvasBoardState: Identifiable {
-    /// The one SF Symbol that stands for an Ensemble wherever the board
-    /// needs an identity glyph (the empty-board tip, tabs, launchers).
-    nonisolated static let ensembleSymbol = "circle.hexagongrid"
+    /// The one glyph that stands for an Ensemble wherever the board needs an
+    /// identity mark (the rail, tabs, launchers): Rafu's "darn diamond".
+    /// It is not an SF Symbol: draw it with `RafuGlyphImage`, or with
+    /// `menuImage` inside a menu.
+    nonisolated static let ensembleSymbol: RafuGlyph = .ensemble
 
     let id: CanvasID
     @ObservationIgnored private var document: CanvasDocument

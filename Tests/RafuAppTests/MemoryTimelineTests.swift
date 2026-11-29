@@ -237,7 +237,7 @@ func processKindsAreFullyPresented() {
             "ProcessKind.\(kind.rawValue) is missing from kindOrder and would be dropped")
         #expect(!ProcessResourcePresentation.sectionTitle(kind).isEmpty)
         #expect(!ProcessResourcePresentation.kindLabel(kind).isEmpty)
-        #expect(!ProcessResourcePresentation.symbol(kind).isEmpty)
+        #expect(ProcessResourcePresentation.symbol(kind) != .system(""))
     }
     // No duplicates: a kind listed twice would render two sections holding
     // the same rows.

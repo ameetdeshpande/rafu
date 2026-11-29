@@ -108,7 +108,7 @@ nonisolated struct ContentMetricRow: Identifiable, Sendable, Equatable {
     let id: String
     let label: String
     let value: String
-    let symbol: String
+    let symbol: RafuGlyph
     /// Extra context shown as the row's help/accessibility suffix; empty
     /// when the label and value say everything.
     let note: String
@@ -148,7 +148,7 @@ nonisolated enum ProcessResourcePresentation {
         }
     }
 
-    static func symbol(_ kind: ProcessResourceRegistry.ProcessKind) -> String {
+    static func symbol(_ kind: ProcessResourceRegistry.ProcessKind) -> RafuGlyph {
         switch kind {
         case .terminalShell: "terminal"
         case .agent: "person.crop.rectangle.stack"
@@ -174,7 +174,7 @@ nonisolated enum MemoryComposition {
         ProcessResourcePresentation.sectionTitle(kind)
     }
 
-    static func symbol(for kind: ProcessResourceRegistry.ProcessKind) -> String {
+    static func symbol(for kind: ProcessResourceRegistry.ProcessKind) -> RafuGlyph {
         ProcessResourcePresentation.symbol(kind)
     }
 
@@ -246,7 +246,7 @@ nonisolated enum MemoryComposition {
                     id: "ensemble-\(ensemble.id)",
                     label: ensemble.title,
                     value: ensemble.value,
-                    symbol: "circle.hexagongrid",
+                    symbol: CanvasBoardState.ensembleSymbol,
                     note: ensemble.note
                 ))
         }

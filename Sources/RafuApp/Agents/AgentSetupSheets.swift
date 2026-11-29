@@ -84,7 +84,9 @@ nonisolated enum AgentSetupReviewText {
             parts.append(
                 count == 1 ? "Rafu writes 1 skill." : "Rafu writes \(count) skills.")
         }
-        parts.append("Other entries stay as they are. Review each part, then select \(confirmTitle(change)).")
+        parts.append(
+            "Other entries stay as they are. Review each part, then select \(confirmTitle(change))."
+        )
         return parts.joined(separator: " ")
     }
 

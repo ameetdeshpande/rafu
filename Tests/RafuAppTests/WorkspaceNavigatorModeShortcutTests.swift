@@ -23,7 +23,7 @@ struct WorkspaceNavigatorModeShortcutTests {
         #expect(WorkspaceNavigatorMode.terminals.shortcutHint == "Command 4")
         #expect(WorkspaceNavigatorMode.meetings.shortcutLabel == "⌘8")
         #expect(WorkspaceNavigatorMode.agents.title == "Agents")
-        #expect(WorkspaceNavigatorMode.agents.symbolName == AgentSymbols.agentTerminal)
+        #expect(WorkspaceNavigatorMode.agents.glyph == AgentSymbols.agentTerminal)
     }
 
     @Test("The rail tooltip names the shortcut for a usable icon only")

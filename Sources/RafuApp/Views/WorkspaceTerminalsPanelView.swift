@@ -812,7 +812,7 @@ private struct TerminalGroupManagerRowView: View {
             // The placement glyph stays beside the title; the second line also
             // says it in a word ("Ensemble", "Hidden").
             if row.isCanvasOwned {
-                Image(systemName: CanvasBoardState.ensembleSymbol)
+                RafuGlyphImage(CanvasBoardState.ensembleSymbol)
                     .font(.system(size: 9))
                     .foregroundStyle(theme.palette.textMuted)
                     .accessibilityLabel("On an Ensemble")

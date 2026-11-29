@@ -164,7 +164,7 @@ struct WorkspaceActivityRail: View {
             ? TerminalsPanelModel.attentionCount(sessions: session.terminal.sessions)
             : 0
         let button =
-            Button(mode.title, systemImage: mode.symbolName) {
+            Button(mode.title, glyph: mode.glyph) {
                 session.selectNavigatorRailIcon(mode)
             }
             .buttonStyle(

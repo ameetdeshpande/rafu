@@ -453,7 +453,7 @@ struct ResourcesView: View {
         let kindTitle = MemoryComposition.title(for: kind)
         return resourceRow {
             HStack {
-                Label(row.name, systemImage: MemoryComposition.symbol(for: kind))
+                Label(row.name, glyph: MemoryComposition.symbol(for: kind))
                     .lineLimit(1)
                 Spacer()
                 RafuChip(text: label, monospacedDigit: true)
@@ -466,7 +466,7 @@ struct ResourcesView: View {
     private func contentRow(_ row: ContentMetricRow) -> some View {
         resourceRow {
             HStack {
-                Label(row.label, systemImage: row.symbol)
+                Label(row.label, glyph: row.symbol)
                     .lineLimit(1)
                 Spacer()
                 if !row.note.isEmpty {

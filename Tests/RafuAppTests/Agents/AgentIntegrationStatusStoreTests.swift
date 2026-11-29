@@ -31,7 +31,8 @@ struct AgentIntegrationStatusStoreTests {
                 agentRequests: AgentRequestStore(), terminals: { [] })
             store = AgentIntegrationStatusStore(
                 activityStore: activity, home: home, environment: [:], bundledHelper: helper,
-                cliURL: URL(fileURLWithPath: "/Applications/Rafu.app/Contents/SharedSupport/bin/rafu"),
+                cliURL: URL(
+                    fileURLWithPath: "/Applications/Rafu.app/Contents/SharedSupport/bin/rafu"),
                 identity: .release,
                 catalogsProvider: catalogs ?? { try ConductorBundledSkillCatalog.bundledSkills() })
         }
@@ -136,7 +137,10 @@ struct AgentIntegrationStatusStoreTests {
         #expect(change.hooks == nil)
         #expect(change.skills.map(\.skill) == ["rafu-ensemble"])
         #expect(change.skills.first?.different == ["SKILL.md"])
-        #expect(AgentSetupReviewText.skillLines(try #require(change.skills.first)) == ["Replaces SKILL.md"])
+        #expect(
+            AgentSetupReviewText.skillLines(try #require(change.skills.first)) == [
+                "Replaces SKILL.md"
+            ])
         await store.applyNow()
         #expect(store.state(for: .claudeCode) == .connected)
     }
@@ -192,7 +196,9 @@ struct AgentIntegrationStatusStoreTests {
 
     @Test("Unreadable bundled skills give words and block only Connect")
     func unreadableSkills() async throws {
-        let fixture = try Fixture(catalogs: { throw ConductorBundledSkillError.resourcesUnavailable })
+        let fixture = try Fixture(catalogs: {
+            throw ConductorBundledSkillError.resourcesUnavailable
+        })
         defer { fixture.tearDown() }
         let store = fixture.store
         await store.refresh()

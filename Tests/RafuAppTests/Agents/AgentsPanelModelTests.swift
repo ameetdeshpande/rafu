@@ -78,7 +78,9 @@ struct AgentsPanelModelTests {
         let rows = AgentsPanelModel.agentRows(
             options: [Self.option(.claudeCode, Self.ready)], profileCounts: [:], setupStates: [:])
         let row = rows[0]
-        #expect(AgentsPanelModel.startDisabledReason(row: row, hasFolder: false) == "Open a folder first")
+        #expect(
+            AgentsPanelModel.startDisabledReason(row: row, hasFolder: false)
+                == "Open a folder first")
         #expect(AgentsPanelModel.startDisabledReason(row: row, hasFolder: true) == nil)
         #expect(
             AgentsPanelModel.ensembleDisabledReason(row: row, hasEnsemble: false)

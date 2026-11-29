@@ -105,7 +105,7 @@ private struct AgentHistoryPanelContent: View {
             }
         case .ready:
             RafuPanelEmptyState(
-                icon: WorkspaceNavigatorMode.history.symbolName,
+                icon: WorkspaceNavigatorMode.history.glyph,
                 title: "No Agent History",
                 message: store.showsClaudeCode || store.showsCodex || store.showsAntigravity
                     ? "Claude Code, Codex and Antigravity sessions on this Mac appear here."
@@ -398,7 +398,7 @@ struct AgentHistorySessionMenuItems: View {
         Button("Resume in Terminal", systemImage: "terminal") {
             session.resumeAgentSession(summary)
         }
-        Button("Resume in Ensemble", systemImage: CanvasBoardState.ensembleSymbol) {
+        Button("Resume in Ensemble", menuGlyph: CanvasBoardState.ensembleSymbol) {
             session.resumeAgentSessionInEnsemble(summary)
         }
         AgentHandoffMenuItems(session: session, summary: summary)

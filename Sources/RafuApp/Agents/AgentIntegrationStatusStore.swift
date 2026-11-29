@@ -489,7 +489,8 @@ final class AgentIntegrationStatusStore {
             if change.hooks != nil { parts.append("\(name) no longer reports activity to Rafu.") }
             if change.tools != nil { parts.append("Rafu's tools are removed from \(name).") }
             if !change.skills.isEmpty {
-                parts.append("Rafu's skill files stay. Delete them in Finder if you do not want them.")
+                parts.append(
+                    "Rafu's skill files stay. Delete them in Finder if you do not want them.")
             }
             return parts.joined(separator: " ")
         }

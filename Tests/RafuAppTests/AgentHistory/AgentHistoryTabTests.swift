@@ -46,7 +46,7 @@ struct AgentHistoryTabTests {
         let data = try JSONEncoder().encode(WorkspaceNavigatorMode.history)
         #expect(try JSONDecoder().decode(WorkspaceNavigatorMode.self, from: data) == .history)
         #expect(WorkspaceNavigatorMode.history.title == "History")
-        #expect(WorkspaceNavigatorMode.history.symbolName == "clock.arrow.circlepath")
+        #expect(WorkspaceNavigatorMode.history.glyph == "clock.arrow.circlepath")
     }
 
     @Test("A tab reference is identified by its session key, not its title")

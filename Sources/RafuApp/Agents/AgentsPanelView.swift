@@ -337,7 +337,9 @@ struct AgentsPanelView: View {
                 .compactMap { $0 }.joined(separator: ", "))
     }
 
-    private func profileEntry(_ profileRow: AgentProfilesModel.Row, agent: AgentsPanelModel.AgentRow)
+    private func profileEntry(
+        _ profileRow: AgentProfilesModel.Row, agent: AgentsPanelModel.AgentRow
+    )
         -> some View
     {
         let state = profiles.state(of: profileRow)
@@ -357,7 +359,9 @@ struct AgentsPanelView: View {
         .contextMenu {
             if profileRow.profile == nil {
                 Button("Start in Terminal") { startInTerminal(agent.id) }
-                    .disabled(AgentsPanelModel.startDisabledReason(row: agent, hasFolder: session.rootURL != nil) != nil)
+                    .disabled(
+                        AgentsPanelModel.startDisabledReason(
+                            row: agent, hasFolder: session.rootURL != nil) != nil)
             }
             Button("Start on Ensemble") { startOnEnsemble(profileRow) }
                 .disabled(ensembleReason != nil)
@@ -384,7 +388,9 @@ struct AgentsPanelView: View {
     }
 
     private func profileMenuActions(_ row: AgentProfilesModel.Row) -> [AgentProfileRowAction] {
-        [.check] + (row.profile == nil ? AgentProfileRowAction.defaultMenu : AgentProfileRowAction.profileMenu)
+        [.check]
+            + (row.profile == nil
+                ? AgentProfileRowAction.defaultMenu : AgentProfileRowAction.profileMenu)
     }
 
     @ViewBuilder
@@ -418,7 +424,8 @@ struct AgentsPanelView: View {
             .sheet(
                 item: Binding(
                     get: { integration.pendingOwner == owner ? integration.pending : nil },
-                    set: { if $0 == nil, integration.pending != nil { integration.cancelReview() } })
+                    set: { if $0 == nil, integration.pending != nil { integration.cancelReview() } }
+                )
             ) { change in
                 AgentSetupReviewSheet(
                     change: change, isBusy: integration.isBusy,
@@ -433,7 +440,9 @@ struct AgentsPanelView: View {
                 item: Binding(
                     get: { integration.pendingOwner == owner ? integration.pendingAnswers : nil },
                     set: {
-                        if $0 == nil, integration.pendingAnswers != nil { integration.cancelReview() }
+                        if $0 == nil, integration.pendingAnswers != nil {
+                            integration.cancelReview()
+                        }
                     })
             ) { change in
                 AgentHookReviewSheet(
@@ -454,7 +463,8 @@ struct AgentsPanelView: View {
             startWithOptions: { session.presentAgentTerminalSheet(agent: row.id) },
             signIn: row.profileKind.map { kind in
                 {
-                    profileSheets.perform(.signIn, on: AgentProfilesModel.Row(target: .default(kind)))
+                    profileSheets.perform(
+                        .signIn, on: AgentProfilesModel.Row(target: .default(kind)))
                 }
             },
             checkAgain: { checkAgain() },
@@ -569,15 +579,18 @@ enum AgentsPanelSelection: Equatable {
         let parts = tag.split(separator: ":", maxSplits: 1).map(String.init)
         let value = parts.count == 2 ? parts[1] : ""
         switch parts.first {
-        case "agent": guard let cli = ConductorCLIID(rawValue: value) else { return nil }
+        case "agent":
+            guard let cli = ConductorCLIID(rawValue: value) else { return nil }
             self = .agent(cli)
         case "profile": self = .profile(value)
         case "new-profile":
             guard let kind = AgentProfileKind(rawValue: value) else { return nil }
             self = .newProfile(kind)
-        case "setup": guard let cli = ConductorCLIID(rawValue: value) else { return nil }
+        case "setup":
+            guard let cli = ConductorCLIID(rawValue: value) else { return nil }
             self = .setup(cli)
-        case "running": guard let id = UUID(uuidString: value) else { return nil }
+        case "running":
+            guard let id = UUID(uuidString: value) else { return nil }
             self = .running(id)
         case "found": self = value.isEmpty ? .found : .foundItem(value)
         default: return nil
@@ -664,7 +677,10 @@ private struct AgentRosterListRow: View {
             .controlSize(.small)
             .fixedSize()
             .disabled(startReason != nil && ensembleReason != nil)
-            .help(startReason.map { "Start: \($0)" } ?? "Start \(row.launcher.displayName) in a new terminal. Use the arrow for other ways to start.")
+            .help(
+                startReason.map { "Start: \($0)" }
+                    ?? "Start \(row.launcher.displayName) in a new terminal. Use the arrow for other ways to start."
+            )
             .accessibilityLabel("Start \(row.launcher.displayName)")
         } else if isSignedOut, let signIn = actions.signIn {
             Button("Sign In…", action: signIn)

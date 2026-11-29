@@ -18,7 +18,7 @@ struct SettingsPresentationTests {
                 "Ensemble", "Meetings",
             ])
         #expect(SettingsPane.allCases.allSatisfy { !$0.title.isEmpty })
-        #expect(SettingsPane.allCases.allSatisfy { !$0.systemImage.isEmpty })
+        #expect(SettingsPane.allCases.allSatisfy { $0.systemImage != .system("") })
         #expect(Set(SettingsPane.allCases.map(\.systemImage)).count == SettingsPane.allCases.count)
     }
 
@@ -41,7 +41,7 @@ struct SettingsPresentationTests {
         let source = try Self.source("Sources/RafuApp/Settings/RafuSettingsView.swift")
         #expect(source.contains("TabView(selection: $pane)"))
         #expect(source.contains("ForEach(SettingsPane.allCases)"))
-        #expect(source.contains("Label(candidate.title, systemImage: candidate.systemImage)"))
+        #expect(source.contains("Label(candidate.title, menuGlyph: candidate.systemImage)"))
         #expect(source.contains(".tabItem"))
         #expect(source.contains(".formStyle(.grouped)"))
         #expect(source.contains("@State private var visitedPanes: Set<SettingsPane> = [.general]"))

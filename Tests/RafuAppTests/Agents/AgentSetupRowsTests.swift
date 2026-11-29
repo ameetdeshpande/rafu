@@ -22,7 +22,8 @@ struct AgentSetupRowsTests {
         #expect(
             states.map(AgentSetupPresentation.buttonTitle)
                 == [nil, "Connect…", "Update…", "Disconnect…", "Disconnect…"])
-        #expect(states.map(AgentSetupPresentation.buttonRemoves) == [false, false, false, true, true])
+        #expect(
+            states.map(AgentSetupPresentation.buttonRemoves) == [false, false, false, true, true])
         for state in states {
             let symbol = AgentSetupPresentation.symbol(state)
             #expect(

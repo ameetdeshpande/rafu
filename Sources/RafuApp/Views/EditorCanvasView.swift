@@ -226,7 +226,7 @@ private struct EditorGroupView: View {
                                 ContentUnavailableView {
                                     Label(
                                         "Terminal is in an Ensemble",
-                                        systemImage: CanvasBoardState.ensembleSymbol)
+                                        glyph: CanvasBoardState.ensembleSymbol)
                                 } description: {
                                     Text("Transfer its existing view to this tab to continue here.")
                                 } actions: {
@@ -1476,7 +1476,7 @@ private struct EditorGroupTabBar: View {
                 session.newTerminalGroup()
             }
             .disabled(session.isTerminalGroupModalInputBlocked)
-            Button("New Ensemble", systemImage: CanvasBoardState.ensembleSymbol) {
+            Button("New Ensemble", menuGlyph: CanvasBoardState.ensembleSymbol) {
                 session.editorLayout.focus(group.id)
                 session.requestNewCanvas()
             }
@@ -1606,7 +1606,7 @@ private struct EditorGroupTabBar: View {
             if let document = session.document(for: tab) {
                 overflowTabMenuButton(
                     title: document.displayName,
-                    glyph: FileIconProvider.fileIcon(named: document.displayName).symbol,
+                    glyph: .system(FileIconProvider.fileIcon(named: document.displayName).symbol),
                     isDirty: document.isDirty,
                     tab: tab
                 )
@@ -1646,13 +1646,13 @@ private struct EditorGroupTabBar: View {
 
     @ViewBuilder
     private func overflowTabMenuButton(
-        title: String, glyph: String, isDirty: Bool, tab: EditorTabState
+        title: String, glyph: RafuGlyph, isDirty: Bool, tab: EditorTabState
     ) -> some View {
         let isSelected = tab.id == group.selectedTabID
         Button {
             session.selectEditorTab(tab.id, in: group.id)
         } label: {
-            Label(isDirty ? "\(title) •" : title, systemImage: isSelected ? "checkmark" : glyph)
+            Label(isDirty ? "\(title) •" : title, menuGlyph: isSelected ? "checkmark" : glyph)
         }
         .accessibilityValue(
             [isSelected ? "Selected" : nil, isDirty ? "Unsaved changes" : nil]
@@ -2350,7 +2350,7 @@ private struct EditorTerminalGroupTabItem: View {
             Button("Split Right", systemImage: "rectangle.split.2x1") {
                 session.splitEditorTab(tabID, at: .trailing)
             }
-            Button("Move to Ensemble", systemImage: CanvasBoardState.ensembleSymbol) {
+            Button("Move to Ensemble", menuGlyph: CanvasBoardState.ensembleSymbol) {
                 session.moveTerminalGroupToCurrentEnsemble(snapshot.id)
             }
             .disabled(!session.canMoveTerminalGroupToEnsemble(snapshot.id))
