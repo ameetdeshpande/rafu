@@ -30,10 +30,13 @@ enum VoiceConfirmResolution: Equatable {
 
 /// What one Confirm card shows. Built from the parsed call, so it carries
 /// the bounded approval summary and never a note body or a message text
-/// beyond 240 characters.
+/// beyond 240 characters. An app action (no board) builds it with
+/// `init(appTool:...)`; `tool`, `boardID` and `ensemble` are then empty.
 struct VoiceConfirmRequest: Equatable {
-    let tool: CanvasAgentTool
-    let boardID: CanvasID
+    /// The board tool; `nil` for an app action. `toolName` is always there.
+    let tool: CanvasAgentTool?
+    let toolName: String
+    let boardID: CanvasID?
     let ensemble: String
     let title: String
     let summary: [String]
@@ -41,26 +44,47 @@ struct VoiceConfirmRequest: Equatable {
     let restartsAgent: Bool
     /// The call gives Codex full access: no session grant ever covers it.
     let grantsFullAccess: Bool
+    /// An app action only: the stored answer of its package.
+    private let appDestructive: Bool
+    private let appOffersSessionGrant: Bool
+
+    static let appTitleLimit = 120
+    static let appSummaryLines = 8
+    static let appSummaryLimit = 240
 
     /// Removals and agent restarts are destructive (ADR 0033): Return never
     /// runs them, and they never get a session grant.
-    var isDestructive: Bool { tool == .nodeRemove || tool == .edgeRemove || restartsAgent }
-    var offersSessionGrant: Bool { !isDestructive && !grantsFullAccess }
+    var isDestructive: Bool {
+        guard let tool else { return appDestructive }
+        return tool == .nodeRemove || tool == .edgeRemove || restartsAgent
+    }
+    /// A board request: as before. An app action: only when its package asked
+    /// for it and the action is not destructive. The default is no grant.
+    var offersSessionGrant: Bool {
+        tool == nil
+            ? appOffersSessionGrant && !appDestructive : !isDestructive && !grantsFullAccess
+    }
     var actionTitle: String {
         if restartsAgent { return "Restart" }
         return isDestructive ? "Remove" : "Allow Once"
     }
 
     var message: String {
+        guard tool != nil else {
+            return (["Rafu (voice) wants to do this."] + summary).joined(separator: "\n")
+        }
         let lines = ["Rafu (voice) wants to do this on \(ensemble)."] + summary
         return lines.joined(separator: "\n")
     }
 
     init(call: CanvasAgentToolCall, board: CanvasBoardState) {
         tool = call.tool
+        toolName = call.tool.rawValue
         boardID = board.id
         ensemble = CanvasAgentText.singleLine(board.title, limit: 80)
         grantsFullAccess = call.grantsFullAccess
+        appDestructive = false
+        appOffersSessionGrant = false
         restartsAgent =
             call.tool == .agentConfigure
             && call.strategy == CanvasAgentConfigureStrategy.resume.rawValue
@@ -76,10 +100,36 @@ struct VoiceConfirmRequest: Equatable {
         summary = Array(call.approvalSummary.prefix(8))
     }
 
+    /// An app action with no board, for example "start recording". The text is
+    /// bounded: a one-line title of at most 120 characters, at most 8 summary
+    /// lines of at most 240 characters. It never restarts an agent and never
+    /// grants full access. It offers a session grant only when asked and not
+    /// destructive; the default is to ask each time.
+    init(
+        appTool name: String, title: String, summary: [String], isDestructive: Bool = false,
+        offersSessionGrant: Bool = false
+    ) {
+        tool = nil
+        toolName = name
+        boardID = nil
+        ensemble = ""
+        self.title = CanvasAgentText.singleLine(title, limit: Self.appTitleLimit)
+        self.summary = summary.prefix(Self.appSummaryLines).map {
+            CanvasAgentText.singleLine($0, limit: Self.appSummaryLimit)
+        }
+        restartsAgent = false
+        grantsFullAccess = false
+        appDestructive = isDestructive
+        appOffersSessionGrant = offersSessionGrant
+    }
+
     /// A grant key: one tool on one Ensemble. A restart has its own key, so a
-    /// session grant for an in-place change never covers it.
+    /// session grant for an in-place change never covers it. An app action
+    /// has no Ensemble: its key is `app|<tool name>`.
     var grantKey: String {
-        "\(tool.rawValue)\(restartsAgent ? "+restart" : "")\(grantsFullAccess ? "+full" : "")|\(boardID.rawValue.uuidString)"
+        guard tool != nil, let boardID else { return "app|\(toolName)" }
+        return
+            "\(toolName)\(restartsAgent ? "+restart" : "")\(grantsFullAccess ? "+full" : "")|\(boardID.rawValue.uuidString)"
     }
 }
 

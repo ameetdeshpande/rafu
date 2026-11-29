@@ -79,6 +79,14 @@ final class VoiceUndoLedger {
     func clear() { steps.removeAll() }
 }
 
+/// One area of app tools (not board tools) and the function that runs them.
+/// The areas are data in `RafuCore`; each later voice package fills its own
+/// area file and its own runner file, and never edits the shared executor.
+struct VoiceAppToolRoute {
+    let area: VoiceToolArea
+    let run: @MainActor (String, [String: Any], any VoiceToolHost) async -> VoiceToolOutcome
+}
+
 /// Runs one backend function call. Ensemble tools go through the existing
 /// `CanvasAgentActions.perform` with the voice caller, so every change is the
 /// same undoable board edit an agent makes, with "Rafu (voice)" provenance.
@@ -101,6 +109,26 @@ enum VoiceToolExecutor {
     static let notHeardMessage =
         "Rafu did not hear the user answer. Wait for the user to say yes or no."
     static let noWindowMessage = "No Rafu window is open to show the confirmation."
+    static let unknownToolMessage = "Rafu has no tool with that name."
+
+    /// The areas of app tools and their runners, in area order. Each area is
+    /// empty today, so no name reaches a runner.
+    static let appRoutes: [VoiceAppToolRoute] = [
+        VoiceAppToolRoute(area: VoiceMeetingTools.area, run: runMeetingTool),
+        VoiceAppToolRoute(area: VoiceRequestTools.area, run: runRequestTool),
+        VoiceAppToolRoute(area: VoiceAppTools.area, run: runAppTool),
+    ]
+
+    /// The first route whose area declares the name runs; `nil` when no area
+    /// declares it. Board tool names never get here: `run` sends them to the
+    /// board path first (`VoiceAppToolAreas.reservedNames` keeps areas off them).
+    static func routeAppTool(
+        _ name: String, arguments: [String: Any], host: any VoiceToolHost,
+        routes: [VoiceAppToolRoute] = appRoutes
+    ) async -> VoiceToolOutcome? {
+        guard let route = routes.first(where: { $0.area.declares(name) }) else { return nil }
+        return await route.run(name, arguments, host)
+    }
 
     /// Keys that hold a node reference the resolver may turn into an id.
     private static let nodeKeys = ["node_id", "from", "to"]
@@ -111,7 +139,8 @@ enum VoiceToolExecutor {
     /// `callID` lets `show_view` find the skeleton card its streamed
     /// arguments started.
     static func run(
-        name: String, argumentsJSON: String, callID: String? = nil, host: any VoiceToolHost
+        name: String, argumentsJSON: String, callID: String? = nil, host: any VoiceToolHost,
+        routes: [VoiceAppToolRoute] = appRoutes
     ) async -> VoiceToolOutcome {
         let arguments: [String: Any]
         if argumentsJSON.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -156,7 +185,12 @@ enum VoiceToolExecutor {
         case "show_view": return await showView(arguments, callID: callID, host: host)
         case "compose_view": return await composeView(arguments, host: host)
         default:
-            return failure("unknown_tool", "Rafu has no tool with that name.")
+            if let outcome = await routeAppTool(
+                name, arguments: arguments, host: host, routes: routes)
+            {
+                return outcome
+            }
+            return failure("unknown_tool", unknownToolMessage)
         }
     }
 
@@ -421,21 +455,52 @@ enum VoiceToolExecutor {
         host: any VoiceToolHost
     ) async -> VoiceToolOutcome? {
         let answer = await host.confirm(request)
-        let refusal: (code: String, message: String, log: String)
-        switch answer {
-        case .allowOnce: return nil
-        case .allowForSession:
-            host.grantForSession(request.grantKey)
-            return nil
-        case .cancel: refusal = ("cancelled", cancelledMessage, "Cancelled by the user")
-        case .timedOut: refusal = ("confirm_timeout", timedOutMessage, "Not confirmed in time")
-        case .busy: return failure("confirm_busy", busyMessage)
-        case .noWindow: refusal = ("no_window", noWindowMessage, "No window for the confirmation")
+        if answer == .allowForSession { host.grantForSession(request.grantKey) }
+        guard let refusal = confirmRefusal(for: answer) else { return nil }
+        if let log = refusal.log {
+            CanvasAgentCenter.shared.record(
+                caller.board.id, agent: caller.agentName, action: call.tool.actionTitle,
+                outcome: log)
         }
-        CanvasAgentCenter.shared.record(
-            caller.board.id, agent: caller.agentName, action: call.tool.actionTitle,
-            outcome: refusal.log)
         return failure(refusal.code, refusal.message)
+    }
+
+    /// How an answer to the Confirm card refuses the call; `nil` when the
+    /// answer allows it. `log` is the line for the board's agent log; `nil`
+    /// when the refusal leaves no line (another card was waiting).
+    static func confirmRefusal(for answer: VoiceConfirmAnswer) -> (
+        code: String, message: String, log: String?
+    )? {
+        switch answer {
+        case .allowOnce, .allowForSession: return nil
+        case .cancel: return ("cancelled", cancelledMessage, "Cancelled by the user")
+        case .timedOut: return ("confirm_timeout", timedOutMessage, "Not confirmed in time")
+        case .busy: return ("confirm_busy", busyMessage, nil)
+        case .noWindow: return ("no_window", noWindowMessage, "No window for the confirmation")
+        }
+    }
+
+    /// The Confirm card for an app action that has no board. Returns `nil`
+    /// when the action may run: a session grant covers it, or the user
+    /// allowed it. Otherwise returns the refusal. Writes no board log line,
+    /// because there is no board.
+    static func askAppConfirm(
+        _ request: VoiceConfirmRequest, host: any VoiceToolHost
+    ) async -> VoiceToolOutcome? {
+        if request.offersSessionGrant, host.hasSessionGrant(request.grantKey) { return nil }
+        let answer = await host.confirm(request)
+        if answer == .allowForSession, request.offersSessionGrant {
+            host.grantForSession(request.grantKey)
+        }
+        guard let refusal = confirmRefusal(for: answer) else { return nil }
+        return failure(refusal.code, refusal.message)
+    }
+
+    /// The same 30-per-minute limit as a board tool and an agent. A later
+    /// package calls it for each app tool that is not a read.
+    static func admitAppAction(host: any VoiceToolHost) -> VoiceToolOutcome? {
+        CanvasAgentCenter.shared.admit(host.callerID)
+            ? nil : failure("rate_limited", rateLimitedMessage)
     }
 
     private static func resolveConfirm(_ answer: VoiceConfirmAnswer, host: any VoiceToolHost)
