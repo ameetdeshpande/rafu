@@ -237,7 +237,10 @@ enum VoiceConfirmCard {
     ) -> (@MainActor () -> Void)? {
         guard RafuPopupPresenter.parentWindow() != nil else { return nil }
         let handle = VoiceSheetHandle()
-        RafuPopupPresenter.presentSheet(size: NSSize(width: 420, height: 240)) { dismiss in
+        // A request card must show the whole request (up to 14 wrapped
+        // lines), so it gets a taller sheet than the short app-action card.
+        let height: CGFloat = request.requiresFullCard ? 460 : 240
+        RafuPopupPresenter.presentSheet(size: NSSize(width: 420, height: height)) { dismiss in
             handle.dismiss = dismiss
             return RafuConfirmPopup(
                 symbol: request.restartsAgent
