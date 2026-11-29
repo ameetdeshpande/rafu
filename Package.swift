@@ -206,6 +206,9 @@ let package = Package(
                 // Public Suffix List (MPL-2.0 data file) for the image host
                 // trust list (wave 3); read lazily. See its README.md.
                 .copy("Resources/PublicSuffix"),
+                // Profile icon catalogue: SF Symbol names and emoji with a
+                // name, a category and keywords, for the icon picker.
+                .copy("Resources/ProfileIcons"),
             ],
             swiftSettings: [
                 .defaultIsolation(MainActor.self)
