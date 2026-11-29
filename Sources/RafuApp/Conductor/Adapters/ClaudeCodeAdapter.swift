@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import RafuCore
 import Synchronization
 
 /// Whether a bounded adapter probe may retain child output. Authentication
@@ -423,18 +424,28 @@ nonisolated struct ConductorAdapterProbeSupport: Sendable {
             let path = Self.singleAbsolutePath(in: completion.standardOutput)
         {
             guard !Task.isCancelled else { return .cancelled }
-            if executableChecker.isExecutableFile(atPath: path) {
+            if executableChecker.isExecutableFile(atPath: path), !Self.isRafuLauncher(atPath: path)
+            {
                 return .found(URL(fileURLWithPath: path))
             }
         }
 
         for candidate in standardExecutableURLs {
             guard !Task.isCancelled else { return .cancelled }
-            if executableChecker.isExecutableFile(atPath: candidate.path) {
+            if executableChecker.isExecutableFile(atPath: candidate.path),
+                !Self.isRafuLauncher(atPath: candidate.path)
+            {
                 return .found(candidate)
             }
         }
         return .notFound
+    }
+
+    /// True for the `claude`/`codex` script of a Rafu Ensemble terminal, in
+    /// whatever folder it sits. It runs `$RAFU_CANVAS_BRIDGE_CLI`, which a
+    /// curated child environment does not have, so it is never the real CLI.
+    static func isRafuLauncher(atPath path: String) -> Bool {
+        CanvasBridgeLaunch.isRafuWrapper(URL(fileURLWithPath: path))
     }
 
     private func cachedProbe() -> AdapterProbe {
@@ -444,7 +455,7 @@ nonisolated struct ConductorAdapterProbeSupport: Sendable {
 
     private var discoverySearchPath: String {
         Self.deduplicatedAbsolutePath(
-            hostSearchPath,
+            RafuConductorEnvironment.withoutLauncherFolders(hostSearchPath),
             RafuConductorEnvironment.discoverySearchPath(hostSearchPath: hostSearchPath))
     }
 
