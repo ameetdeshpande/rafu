@@ -70,4 +70,46 @@ struct TerminalChildEnvironmentTests {
             TerminalChildEnvironment.scrubbed(base)
                 == ["CLAUDE_CODE_USE_BEDROCK": "1", "HOME": "/fixture/home"])
     }
+
+    // Regression: Rafu Lightning started by a script from a release Rafu
+    // terminal inherited that terminal's launcher folder in PATH and its
+    // RAFU_CANVAS_* keys, so `claude` resolved to the other app's script.
+
+    private static let inherited: [String: String] = [
+        "RAFU_CANVAS_TOKEN": "fixture-token", "RAFU_CANVAS_SOCKET": "/fixture/socket",
+        "RAFU_CANVAS_BRIDGE_CLI": "/Applications/Rafu.app/Contents/SharedSupport/bin/rafu",
+        "RAFU_CANVAS_WRAPPER_DIR": "/var/folders/xx/T/rafu-canvas-shell-AAAA",
+        "RAFU_CANVAS_LAUNCH_PID": "4242",
+        "PATH": "/var/folders/xx/T/rafu-canvas-shell-AAAA:/Users/t/.local/bin:/usr/bin",
+        "HOME": "/fixture/home",
+    ]
+
+    @Test func ownEnvironmentChangesNameEveryInheritedKeyAndTheCleanPath() {
+        let changes = TerminalChildEnvironment.ownEnvironmentChanges(Self.inherited)
+        #expect(
+            changes.removedKeys == [
+                "RAFU_CANVAS_BRIDGE_CLI", "RAFU_CANVAS_LAUNCH_PID", "RAFU_CANVAS_SOCKET",
+                "RAFU_CANVAS_TOKEN", "RAFU_CANVAS_WRAPPER_DIR",
+            ])
+        #expect(changes.path == "/Users/t/.local/bin:/usr/bin")
+    }
+
+    @Test func ownEnvironmentChangesLeaveACleanEnvironmentAlone() {
+        let changes = TerminalChildEnvironment.ownEnvironmentChanges([
+            "PATH": "/usr/bin:/bin", "HOME": "/fixture/home", "RAFU_TEST": "1",
+        ])
+        #expect(changes.isEmpty)
+    }
+
+    @Test func sanitizeUnsetsAndSetsThroughTheSeamsOnly() {
+        var unset: [String] = []
+        var set: [(String, String)] = []
+        let changes = TerminalChildEnvironment.sanitizeOwnEnvironment(
+            environment: Self.inherited, unset: { unset.append($0) },
+            set: { set.append(($0, $1)) })
+        #expect(unset == changes.removedKeys)
+        #expect(set.count == 1)
+        #expect(set.first?.0 == "PATH")
+        #expect(set.first?.1 == "/Users/t/.local/bin:/usr/bin")
+    }
 }

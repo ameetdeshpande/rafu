@@ -325,9 +325,12 @@ nonisolated struct CursorAdapter: ConductorCLIAdapter {
         currentPath: String?,
         fileManager: FileManager = .default
     ) -> URL? {
-        let combinedPath = [currentPath, RafuConductorEnvironment.discoverySearchPath()]
-            .compactMap(\.self)
-            .joined(separator: ":")
+        let combinedPath = [
+            currentPath.map(RafuConductorEnvironment.withoutLauncherFolders),
+            RafuConductorEnvironment.discoverySearchPath(),
+        ]
+        .compactMap(\.self)
+        .joined(separator: ":")
         var visited = Set<String>()
         for component in combinedPath.split(separator: ":", omittingEmptySubsequences: true) {
             let directory = String(component)

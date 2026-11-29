@@ -82,3 +82,26 @@ func childEnvironmentStaysCurated() {
         #expect(environment[RafuConductorEnvironment.path]?.contains(directory.path) != true)
     }
 }
+
+/// Regression: Rafu started from one of its own terminals inherits a `PATH`
+/// that begins with `rafu-canvas-shell-<id>`. Its `claude` script runs
+/// `$RAFU_CANVAS_BRIDGE_CLI`, which a curated child environment lacks, so the
+/// sign-in terminal of an agent profile ended at once with status 127 and an
+/// empty pane. Discovery must never return that script.
+@Test("The discovery path drops Rafu's launcher folders and keeps the order of the rest")
+func discoveryPathDropsLauncherFolders() {
+    let wrapper = "/var/folders/xx/T/rafu-canvas-shell-35DFBB61-30B3-4610-8DEA-343131DE4CB9"
+    let host = "\(wrapper):/Users/tester/.local/bin:/opt/homebrew/bin:/usr/bin"
+    let components = RafuConductorEnvironment.discoverySearchPath(hostSearchPath: host)
+        .split(separator: ":").map(String.init)
+
+    #expect(!components.contains(wrapper))
+    #expect(components.allSatisfy { !$0.contains("rafu-canvas-shell-") })
+    #expect(components.first == "/Users/tester/.local/bin")
+    #expect(components.contains("/opt/homebrew/bin"))
+
+    #expect(
+        RafuConductorEnvironment.withoutLauncherFolders("\(wrapper):/usr/bin:/bin")
+            == "/usr/bin:/bin")
+    #expect(RafuConductorEnvironment.withoutLauncherFolders("/usr/bin:/bin") == "/usr/bin:/bin")
+}

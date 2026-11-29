@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import RafuCore
 import Synchronization
 import Testing
 
@@ -429,6 +430,71 @@ func claudeProbeFallsBackWhenWhichFails() async {
     #expect(probe.installed)
     #expect(probe.executableURL == fallbackURL)
     #expect(probe.version == nil)
+}
+
+@Test("Claude probe never returns Rafu's own launcher script from an inherited PATH")
+func claudeProbeSkipsRafuLauncherFolder() async {
+    let wrapperFolder = "/fixture/tmp/rafu-canvas-shell-35DFBB61-30B3-4610-8DEA-343131DE4CB9"
+    let wrapperURL = URL(fileURLWithPath: "\(wrapperFolder)/claude")
+    let realURL = URL(fileURLWithPath: "/fixture/bin/claude")
+    // Like `which`: the first match on the PATH the call carries.
+    let runner = ClaudeRecordingProbeRunner { call in
+        if call.executableURL == ConductorAdapterProbeSupport.whichExecutableURL {
+            let path = call.environment[RafuConductorEnvironment.path] ?? ""
+            let sawWrapper = path.split(separator: ":").contains { $0.hasPrefix(wrapperFolder) }
+            let found = sawWrapper ? wrapperURL : realURL
+            return claudeCompletion(status: 0, stdout: found.path + "\n")
+        }
+        return claudeCompletion(status: 0, stdout: recordedClaudeVersionTranscript)
+    }
+    let adapter = ClaudeCodeAdapter(
+        runner: runner,
+        executableChecker: ClaudeFixtureExecutableChecker(
+            executablePaths: [wrapperURL.path, realURL.path]),
+        homeDirectory: URL(fileURLWithPath: "/fixture/home"),
+        userName: "fixture-user",
+        hostSearchPath: "\(wrapperFolder):/fixture/bin:/usr/bin")
+
+    let probe = await adapter.probe()
+
+    #expect(probe.executableURL == realURL)
+    let which = runner.recordedCalls().first {
+        $0.executableURL == ConductorAdapterProbeSupport.whichExecutableURL
+    }
+    let searched = which?.environment[RafuConductorEnvironment.path] ?? ""
+    #expect(!searched.contains("rafu-canvas-shell-"))
+}
+
+@Test("Claude probe skips a Rafu launcher script in any folder and uses the standard install")
+func claudeProbeSkipsRafuLauncherFileInAnyFolder() async throws {
+    let root = FileManager.default.temporaryDirectory
+        .appendingPathComponent("rafu-claude-probe-\(UUID().uuidString)", isDirectory: true)
+    let shims = root.appendingPathComponent("shims", isDirectory: true)
+    try FileManager.default.createDirectory(at: shims, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let script = shims.appendingPathComponent("claude")
+    try CanvasBridgeLaunch.wrapperScript(provider: "claude")
+        .write(to: script, atomically: true, encoding: .utf8)
+
+    let homeDirectory = URL(fileURLWithPath: "/fixture/home")
+    let realURL = homeDirectory.appending(path: ".local/bin/claude")
+    let runner = ClaudeRecordingProbeRunner { call in
+        if call.executableURL == ConductorAdapterProbeSupport.whichExecutableURL {
+            return claudeCompletion(status: 0, stdout: script.path + "\n")
+        }
+        return claudeCompletion(status: 0, stdout: recordedClaudeVersionTranscript)
+    }
+    let adapter = ClaudeCodeAdapter(
+        runner: runner,
+        executableChecker: ClaudeFixtureExecutableChecker(
+            executablePaths: [script.path, realURL.path]),
+        homeDirectory: homeDirectory,
+        userName: "fixture-user",
+        hostSearchPath: shims.path)
+
+    let probe = await adapter.probe()
+
+    #expect(probe.executableURL == realURL)
 }
 
 @MainActor

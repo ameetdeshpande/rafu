@@ -58,6 +58,24 @@ enum AgentProfileSignInPhase: Equatable {
     }
 }
 
+/// The exit status line under the state line, so a process that ends at once
+/// still shows why. Pure.
+nonisolated enum AgentProfileSignInExit {
+    /// `nil` while the process has not ended. A stop by the user has no code.
+    ///
+    /// SwiftTerm reports the raw `waitpid` status, not the exit code: a
+    /// process that runs `exit 3` arrives as 768 (verified 2026-11-29 with a
+    /// pty child). The low seven bits are a signal number; the next byte is
+    /// the exit code.
+    static func line(for status: TerminalSessionStatus) -> String? {
+        guard case .exited(let raw) = status else { return nil }
+        guard let raw else { return "The process was stopped." }
+        let signal = raw & 0x7f
+        if signal != 0 { return "The process ended with signal \(signal)." }
+        return "The process ended with status \((raw >> 8) & 0xff)."
+    }
+}
+
 /// A sheet with a visible terminal that runs the CLI's own sign-in or
 /// sign-out for one profile. The process starts when the sheet opens (the
 /// user's button opened it), ends with Stop or when the sheet closes, and is
@@ -158,10 +176,19 @@ struct AgentProfileSignInSheet: View {
             if phase == .checking || phase == .starting {
                 ProgressView().controlSize(.small)
             }
-            Text(phase.stateLine(kind: request.row.kind, isSignOut: isSignOut))
-                .font(.callout)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityAddTraits(.updatesFrequently)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(phase.stateLine(kind: request.row.kind, isSignOut: isSignOut))
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let exitLine {
+                    Text(exitLine)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.updatesFrequently)
             Spacer()
             Button("Stop") { terminal?.controller.shutdown() }
                 .keyboardShortcut(".", modifiers: .command)
@@ -205,6 +232,13 @@ struct AgentProfileSignInSheet: View {
 
     private var processHasExited: Bool {
         terminal?.controller.showsShellExitedOverlay ?? false
+    }
+
+    /// Read from the controller's own status, so it stays after the view of
+    /// the process is gone.
+    private var exitLine: String? {
+        guard let terminal else { return nil }
+        return AgentProfileSignInExit.line(for: terminal.controller.status)
     }
 
     private var canSignInAgain: Bool {
@@ -255,7 +289,7 @@ private struct AgentProfileSignInPane: View, Equatable {
     }
 
     var body: some View {
-        TerminalHostView(controller: controller, theme: theme)
+        TerminalHostView(controller: controller, theme: theme, keepsExitedContent: true)
             .environment(
                 \.terminalSurfaceCanMount,
                 { [weak controller] in

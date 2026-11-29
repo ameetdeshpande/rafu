@@ -59,7 +59,7 @@ public nonisolated enum CanvasBridgeLaunch {
 
     /// True when the file is a Rafu wrapper, whatever folder or name holds it.
     /// Reads at most 256 bytes.
-    static func isRafuWrapper(_ url: URL) -> Bool {
+    public static func isRafuWrapper(_ url: URL) -> Bool {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
         defer { try? handle.close() }
         guard let data = try? handle.read(upToCount: 256) else { return false }

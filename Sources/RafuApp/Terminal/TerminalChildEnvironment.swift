@@ -35,6 +35,50 @@ nonisolated struct TerminalChildEnvironment {
     /// Key prefix of the per-terminal Ensemble bridge state. The bootstrap sets fresh values.
     private static let ensembleKeyPrefix = "RAFU_CANVAS_"
 
+    /// What `sanitizeOwnEnvironment` changes in the app's own process
+    /// environment. Pure, so a test can check it without touching `environ`.
+    struct OwnEnvironmentChanges: Equatable {
+        /// Every inherited `RAFU_CANVAS_*` key.
+        var removedKeys: [String]
+        /// The new `PATH`, only when an inherited launcher folder was in it.
+        var path: String?
+
+        var isEmpty: Bool { removedKeys.isEmpty && path == nil }
+    }
+
+    /// The `RAFU_CANVAS_*` keys and `rafu-canvas-shell-*` `PATH` entries that
+    /// the process inherited. They belong to the Ensemble terminal that
+    /// started this app (a release Rafu, when a script launches Lightning
+    /// from its terminal), never to this app. Sorted, for a stable result.
+    static func ownEnvironmentChanges(_ environment: [String: String])
+        -> OwnEnvironmentChanges
+    {
+        let keys = environment.keys.filter { $0.hasPrefix(ensembleKeyPrefix) }.sorted()
+        var path: String?
+        if let current = environment["PATH"] {
+            let cleaned = RafuConductorEnvironment.withoutLauncherFolders(current)
+            if cleaned != current { path = cleaned }
+        }
+        return OwnEnvironmentChanges(removedKeys: keys, path: path)
+    }
+
+    /// Run once, first thing at launch. An inherited launcher folder at the
+    /// front of `PATH` made the agent probe find the other Rafu's `claude`
+    /// script, and an inherited `RAFU_CANVAS_SOCKET` could be taken for this
+    /// app's own. After this, neither this process nor any child it starts
+    /// without its own environment sees them.
+    @discardableResult
+    static func sanitizeOwnEnvironment(
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        unset: (String) -> Void = { _ = unsetenv($0) },
+        set: (String, String) -> Void = { _ = setenv($0, $1, 1) }
+    ) -> OwnEnvironmentChanges {
+        let changes = ownEnvironmentChanges(environment)
+        for key in changes.removedKeys { unset(key) }
+        if let path = changes.path { set("PATH", path) }
+        return changes
+    }
+
     static func scrubbed(_ environment: [String: String]) -> [String: String] {
         var result = environment.filter { key, _ in
             !hostSessionKeys.contains(key) && !key.hasPrefix(ensembleKeyPrefix)
