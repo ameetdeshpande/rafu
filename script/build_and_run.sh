@@ -511,8 +511,26 @@ for grade in indigo khadi; do
 done
 "$CLI_BINARY" --version >/dev/null
 
+# `open` passes this shell's environment to the app. When this script runs
+# inside a Rafu Ensemble terminal (an agent session), that environment holds
+# the other Rafu's board variables and its launcher wrapper folder first on
+# PATH. Rafu Lightning would then hand them to its own terminals, and `claude`
+# would run the other app's wrapper ("Rafu did not answer"). Launch with those
+# removed.
+clean_launch_path() {
+  local entry out=""
+  local IFS=":"
+  for entry in $PATH; do
+    [[ -z "$entry" || "$(basename "$entry")" == rafu-canvas-shell-* ]] && continue
+    out="${out:+$out:}$entry"
+  done
+  printf '%s' "$out"
+}
+
 open_app() {
-  /usr/bin/open -n "$APP_BUNDLE"
+  env -u RAFU_CANVAS_BRIDGE_CLI -u RAFU_CANVAS_WRAPPER_DIR -u RAFU_CANVAS_SOCKET \
+    -u RAFU_CANVAS_LAUNCH_PID -u RAFU_CANVAS_TOKEN \
+    PATH="$(clean_launch_path)" /usr/bin/open -n "$APP_BUNDLE"
 }
 
 case "$MODE" in
