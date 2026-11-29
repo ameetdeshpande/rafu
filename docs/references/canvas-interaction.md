@@ -111,6 +111,16 @@ pending).
   `CanvasToolKeyHandler.keysActive` read it through
   `CanvasContentFocusRestore.contentHoldsKeys`. See
   [`ensemble-terminal-focus-restore.md`](ensemble-terminal-focus-restore.md).
+- **A popover shown from a view under the board is part of the board's key
+  path (2026-11-29).** The link label editor is a `.popover` anchored in
+  `CanvasEdgeOverlay.popoverAnchors`, so keys typed in it also reached the
+  board's `.onKeyPress` handlers: `t` added a terminal and Space started a pan.
+  `CanvasInlineRename.boardTakesKeys` now takes `isEditingLinkLabel`
+  (`board.labelEditorConnectionID != nil`), `CanvasToolKeyHandler.keysActive`
+  is false while that ID is set, and "Delete Link" (⌘Delete) is disabled. Rule:
+  any new text input hosted from a view inside the board must set a board flag
+  that both gates read. Tests: `Tests/RafuAppTests/Canvas/CanvasInlineRenameTests.swift`.
+  Hand check (pending): type "cat dog" in a new link label.
 - **The paused-links notice stacks below the tool palette.** Both are
   top-centre overlays on the board, so they are one `VStack`
   (`WorkspaceCanvasView.boardTopOverlay`: palette, then notice, 8 pt apart, 10
