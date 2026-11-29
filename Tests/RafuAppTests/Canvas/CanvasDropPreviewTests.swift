@@ -127,6 +127,28 @@ struct CanvasDropActionResolveTests {
         #expect(rect.height == 420)
     }
 
+    @Test("An Agents-pane row previews starting the agent in a new terminal card")
+    func agentStart() throws {
+        let preview = try #require(
+            CanvasDropAction.resolve(
+                content: .agentStart(kind: .codex, profile: UUID()), at: centre,
+                surface: surface, viewport: viewport, context: context()))
+        #expect(preview.label == "Start Codex in a new terminal")
+        #expect(preview.tone == .accept)
+        #expect(preview.glyph == "terminal")
+        guard case .card(let rect) = preview.shape else {
+            Issue.record("Expected a card shape")
+            return
+        }
+        #expect(rect.width == 640)
+        let full = try #require(
+            CanvasDropAction.resolve(
+                content: .agentStart(kind: .claude, profile: nil), at: centre, surface: surface,
+                viewport: viewport, context: context(boardFull: true)))
+        #expect(full.label == "This Ensemble is full")
+        #expect(full.tone == .warn)
+    }
+
     @Test("An Agent History row on a full board previews the full-board warning")
     func agentSessionBoardFull() throws {
         let preview = try #require(

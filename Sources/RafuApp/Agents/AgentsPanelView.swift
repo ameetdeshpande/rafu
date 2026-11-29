@@ -286,7 +286,14 @@ struct AgentsPanelView: View {
             row: row, isSelected: isSelected,
             hasFolder: session.rootURL != nil,
             hasEnsemble: session.selectedCanvas != nil,
-            actions: rosterActions(row))
+            actions: rosterActions(row)
+        )
+        // Claude Code and Codex rows drag onto a board: the Default account.
+        .modifier(
+            AgentStartDrag(
+                session: session, kind: row.profileKind ?? .claude, profile: nil,
+                isEnabled: row.profileKind != nil
+                    && AgentsPanelModel.ensembleDisabledReason(row: row, hasEnsemble: true) == nil))
     }
 
     /// The agent row's Start button and Return: on the selected Ensemble
@@ -380,6 +387,12 @@ struct AgentsPanelView: View {
                 }
             }
         }
+        .modifier(
+            AgentStartDrag(
+                session: session, kind: profileRow.kind, profile: profileRow.profile,
+                isEnabled: AgentsPanelModel.profileEnsembleReason(
+                    agent: agent, hasEnsemble: true, status: state.status?.state) == nil)
+        )
         .tag(tag)
         .contextMenu {
             if profileRow.profile == nil {
@@ -769,6 +782,42 @@ private struct AgentProfileListRow<Content: View>: View {
     var body: some View {
         content(isHovering || isSelected || voiceOver)
             .onHover { isHovering = $0 }
+    }
+}
+
+/// Drags an agent or profile row onto an Ensemble board, where it starts
+/// that agent with that account in a new terminal node at the drop point.
+/// The payload holds the agent kind and the profile id only. Rows that
+/// cannot start (agent not ready, signed out) do not drag.
+private struct AgentStartDrag: ViewModifier {
+    let session: WorkspaceSession
+    let kind: AgentProfileKind
+    let profile: AgentProfile?
+    let isEnabled: Bool
+
+    @State private var dragToken = RafuDragSourceToken()
+
+    func body(content: Content) -> some View {
+        if isEnabled {
+            content
+                .opacity(session.dragInFlight == dragToken ? 0.4 : 1)
+                .onDrag(
+                    {
+                        session.beginDragSourceTracking(dragToken)
+                        session.activeEnsembleDragHint = .agentStart(
+                            kind: kind, profile: profile?.id)
+                        return CanvasBoardDragPayload.agentStart(kind: kind, profile: profile?.id)
+                            .makeItemProvider()
+                    },
+                    preview: {
+                        RafuDragPreviewLabel(
+                            icon: AgentIconView(cli: kind.cli, size: 13),
+                            title: "\(kind.displayName) · \(profile?.name ?? "Default")")
+                    }
+                )
+        } else {
+            content
+        }
     }
 }
 

@@ -170,6 +170,56 @@ struct CanvasAgentAddNodeTests {
         #expect(fixture.board.cards.count == before)
     }
 
+    @Test("A dropped row with a removed profile shows a notice and never falls back to Default")
+    func dropUnknownProfile() async throws {
+        let world = CanvasAgentProfileWorld()
+        let fixture = try await CanvasAgentProfileBoard()
+        let before = fixture.board.cards.count
+        let card = world.model.dropAgentStart(
+            kind: .claude, profileID: UUID(), board: fixture.board, session: fixture.session,
+            at: CGPoint(x: 900, y: 700))
+        #expect(card == nil)
+        #expect(fixture.board.cards.count == before)
+        #expect(fixture.board.notice?.message == CanvasAgentProfiles.removedProfileNotice)
+    }
+
+    @Test("A dropped profile of another kind is refused the same way")
+    func dropWrongKind() async throws {
+        let codex = AgentProfile(
+            kind: .codex, name: "work", configDirectory: "/tmp/rafu-fixture/codex-work")
+        let world = CanvasAgentProfileWorld(profiles: [codex])
+        let fixture = try await CanvasAgentProfileBoard()
+        #expect(
+            world.model.dropAgentStart(
+                kind: .claude, profileID: codex.id, board: fixture.board,
+                session: fixture.session, at: .zero) == nil)
+        #expect(fixture.board.notice?.message == CanvasAgentProfiles.removedProfileNotice)
+    }
+
+    @Test("A dropped row lands on the nearest free spot with its profile and the set-down ring")
+    func dropLandsFree() async throws {
+        let profile = AgentProfile(
+            kind: .claude, name: "personal-test",
+            configDirectory: "/tmp/rafu-fixture/claude-personal")
+        let world = CanvasAgentProfileWorld(profiles: [profile])
+        let fixture = try await CanvasAgentProfileBoard()
+        let lead = fixture.lead.rect
+        let point = CGPoint(x: lead.x + lead.width / 2, y: lead.y + lead.height / 2)
+        let card = try #require(
+            world.model.dropAgentStart(
+                kind: .claude, profileID: profile.id, board: fixture.board,
+                session: fixture.session, at: point))
+        let rect = try #require(fixture.board.cards.first { $0.id == card }?.rect)
+        let expected = CanvasBoardDropGeometry.freeRect(
+            for: .terminal(groupID: TerminalGroupID()), centeredAt: point,
+            avoiding: CanvasBoardDropGeometry.obstacles(in: [fixture.lead]))
+        #expect(rect == expected)
+        #expect(fixture.board.landing?.ids == [card])
+        #expect(
+            world.model.assignments.nodeChoice(board: fixture.board.id, card: card, kind: .claude)
+                == .profile(profile.id))
+    }
+
     @Test("A full board shows a notice and starts nothing")
     func fullBoard() async throws {
         let world = CanvasAgentProfileWorld()

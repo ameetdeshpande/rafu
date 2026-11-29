@@ -97,6 +97,10 @@ struct CanvasFileDropDelegate: DropDelegate {
                     CanvasFileDrop.perform(
                         .terminalGroup(id), at: location, surface: surface,
                         boardID: boardID, session: session)
+                case .agentStart(let kind, let profile):
+                    CanvasFileDrop.perform(
+                        .agentStart(kind: kind, profile: profile), at: location,
+                        surface: surface, boardID: boardID, session: session)
                 }
             }
             _ = provider.loadDataRepresentation(for: .rafuEnsembleDrag) { data, _ in
@@ -217,6 +221,9 @@ struct CanvasFileDropDelegate: DropDelegate {
             if case .terminalGroup = session.activeEnsembleDragHint {
                 return .terminalGroup(TerminalGroupID())
             }
+            if case .agentStart(let kind, let profile) = session.activeEnsembleDragHint {
+                return .agentStart(kind: kind, profile: profile)
+            }
             return .agentSession(AgentHistorySessionKey(provider: .claudeCode, sessionID: ""))
         case .editor:
             if case .tab(let id)? = session.activeEditorDrag { return .tab(id) }
@@ -313,6 +320,8 @@ enum CanvasFileDrop {
             acceptsTab(boardID: boardID, session: session)
         case .terminalGroup:
             acceptsTerminalGroupDrag(boardID: boardID, session: session)
+        case .agentStart:
+            acceptsEnsembleDragPayload(boardID: boardID, session: session)
         }
     }
 
@@ -344,6 +353,9 @@ enum CanvasFileDrop {
                 id, boardID: boardID, at: location, surface: surface)
         case .terminalGroup(let id):
             result = session.dropTerminalGroupOnCanvas(id, boardID: boardID, at: location)
+        case .agentStart(let kind, let profile):
+            result = session.dropAgentStartOnCanvas(
+                kind: kind, profile: profile, boardID: boardID, at: location)
         }
         // One set-down haptic when the drop landed a card (S1); a refusal
         // notice or a tab forwarded to the editor group plays none.

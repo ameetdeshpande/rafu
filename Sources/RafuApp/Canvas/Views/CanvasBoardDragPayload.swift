@@ -6,7 +6,8 @@ import UniformTypeIdentifiers
 
 extension UTType {
     /// Private drag type for items that become Ensemble cards on drop: an
-    /// Agent History row, or a Terminals-panel Terminal Group row. It is NOT
+    /// Agent History row, a Terminals-panel Terminal Group row, or an
+    /// Agents-pane agent or profile row. It is NOT
     /// the editor-tab type (`rafuEditorDrag`), so editor groups and text
     /// views never see it.
     ///
@@ -30,6 +31,11 @@ nonisolated enum CanvasBoardDragPayload: Codable, Equatable, Sendable {
     /// `rafuEditorDrag`), a panel row can name a PARKED group that has no
     /// editor tab at all, so it needs the group id directly.
     case terminalGroup(id: TerminalGroupID)
+    /// An Agents-pane agent or profile row: start `kind` with the profile of
+    /// that id (`nil`: the Default account) in a new terminal node. Ids
+    /// only: no name, folder or email. An unknown kind or a malformed id
+    /// fails to decode.
+    case agentStart(kind: AgentProfileKind, profile: UUID?)
 
     /// A drag item is tiny. Anything larger is not from Rafu.
     static let maximumEncodedBytes = 16 * 1_024
@@ -45,7 +51,7 @@ nonisolated enum CanvasBoardDragPayload: Codable, Equatable, Sendable {
         switch self {
         case .agentSession(let provider, let sessionID):
             AgentHistorySessionKey(provider: provider, sessionID: sessionID)
-        case .terminalGroup:
+        case .terminalGroup, .agentStart:
             nil
         }
     }
@@ -55,8 +61,14 @@ nonisolated enum CanvasBoardDragPayload: Codable, Equatable, Sendable {
     var terminalGroupID: TerminalGroupID? {
         switch self {
         case .terminalGroup(let id): id
-        case .agentSession: nil
+        case .agentSession, .agentStart: nil
         }
+    }
+
+    /// The agent start this payload names, or `nil`.
+    var agentStart: (kind: AgentProfileKind, profile: UUID?)? {
+        guard case .agentStart(let kind, let profile) = self else { return nil }
+        return (kind, profile)
     }
 
     init(key: AgentHistorySessionKey) {
@@ -115,6 +127,7 @@ nonisolated enum CanvasBoardDragPayload: Codable, Equatable, Sendable {
 nonisolated enum EnsembleDragHint: Sendable {
     case agentSession
     case terminalGroup
+    case agentStart(kind: AgentProfileKind, profile: UUID?)
 }
 
 /// Pure geometry for a drop on the board.
@@ -281,6 +294,8 @@ nonisolated enum CanvasBoardDropContent: Equatable, Sendable {
     case tab(String)
     /// A Terminals-panel Terminal Group row, by id.
     case terminalGroup(TerminalGroupID)
+    /// An Agents-pane row: an agent kind and a profile id (`nil`: Default).
+    case agentStart(kind: AgentProfileKind, profile: UUID?)
 }
 
 /// What a tab dropped on a board becomes.

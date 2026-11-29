@@ -314,8 +314,14 @@ extension WorkspaceSession {
     /// Group); `nil` keeps the preferred shell. Nothing starts: user add paths
     /// use `addCanvasTerminal`, or call `startCanvasTerminalCard` once the
     /// card has its final place.
+    ///
+    /// With `center` (board units) the card is a drop: it lands on the
+    /// nearest free spot around that point, with the set-down ring
+    /// (`CanvasBoardState.add`).
     @discardableResult
-    func addCanvasStoppedTerminal(_ id: CanvasID, shell: TerminalShell? = nil) -> CanvasCardID? {
+    func addCanvasStoppedTerminal(
+        _ id: CanvasID, shell: TerminalShell? = nil, center: CGPoint? = nil
+    ) -> CanvasCardID? {
         guard let board = canvas.boards[id], board.cards.count < CanvasLimits.cards,
             let name = TerminalGroupName("Terminal")
         else { return nil }
@@ -333,7 +339,8 @@ extension WorkspaceSession {
             _ = try terminal.perform(.detachDeletedSavedLayout(record.id))
             _ = try terminal.perform(.parkGroup(snapshot.id))
             cardID = try board.add(
-                title: snapshot.name.rawValue, content: .terminal(groupID: snapshot.id))
+                title: snapshot.name.rawValue, content: .terminal(groupID: snapshot.id),
+                center: center)
         }
         return cardID
     }
