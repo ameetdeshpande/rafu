@@ -285,13 +285,17 @@ public nonisolated enum VoiceToolSchema {
         ]
     }
 
+    /// `.rafu` is the orchestrator tools, the app tools of `areas`, then the
+    /// Ensemble set. `.ensemble` has no area tool: an app tool is not tied to
+    /// a board. With the empty areas the list is the one before areas existed.
     public static func tools(
         for scope: VoiceToolScope,
-        definitions: [[String: Any]] = CanvasAgentToolCatalog.definitions
+        definitions: [[String: Any]] = CanvasAgentToolCatalog.definitions,
+        areas: [VoiceToolArea] = VoiceAppToolAreas.all
     ) -> [VoiceFunctionTool] {
         let ensemble = ensembleTools(from: definitions) + viewTools + workOrderTools + metaTools
         switch scope {
-        case .rafu: return orchestratorTools + ensemble
+        case .rafu: return orchestratorTools + VoiceAppToolAreas.tools(in: areas) + ensemble
         case .ensemble: return ensemble
         }
     }
@@ -299,7 +303,9 @@ public nonisolated enum VoiceToolSchema {
     /// The risk of a tool that is not a `CanvasAgentTool`, under the same
     /// Off / Ask / Allow rules. `nil` for a meta tool, which never changes
     /// the board by itself.
-    public static func extraRisk(of name: String) -> CanvasAgentRisk? {
+    public static func extraRisk(
+        of name: String, areas: [VoiceToolArea] = VoiceAppToolAreas.all
+    ) -> CanvasAgentRisk? {
         switch name {
         case "list_ensembles", "cross_board_summary", "voice_status", "work_order_status",
             "view_find":
@@ -308,7 +314,7 @@ public nonisolated enum VoiceToolSchema {
             "handoff_to_agent", "take_back", "show_view", "compose_view":
             return .edit
         case "work_order_create": return .sensitive
-        default: return nil
+        default: return VoiceAppToolAreas.risk(of: name, in: areas)
         }
     }
 

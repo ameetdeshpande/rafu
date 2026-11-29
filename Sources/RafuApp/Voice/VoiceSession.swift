@@ -1394,7 +1394,7 @@ final class VoiceSession {
         guard !confirmGate.isPending else { return .busy }
         let row = timeline.append(
             lane: .tool, startMS: milliseconds(elapsed()), persona: personaName,
-            title: "Confirm \(request.tool.rawValue)")
+            title: "Confirm \(request.toolName)")
         apply(.needsConfirm)
         cardDelegationIndex = delegationCount
         pendingConfirm = request
@@ -1402,7 +1402,7 @@ final class VoiceSession {
             request, timeout: dependencies.confirmTimeout, present: dependencies.presentConfirm)
         pendingConfirm = nil
         apply(.confirmResolved)
-        transcript?.record(.confirm(tool: request.tool.rawValue, answer: answer.timelineWord))
+        transcript?.record(.confirm(tool: request.toolName, answer: answer.timelineWord))
         timeline.finish(row, endMS: milliseconds(elapsed()), detail: answer.timelineWord)
         if isStarted { clock.noteServerActivity(at: elapsed()) }
         noteEngineUse()

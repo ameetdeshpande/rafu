@@ -23,11 +23,17 @@ public nonisolated struct VoicePersona: Equatable, Sendable {
         self.scope = scope
     }
 
-    /// The backend's instructions, with an optional short context paragraph
-    /// (for example a style profile summary, Phase 2).
-    public func backendInstructions(context: String? = nil) -> String {
-        guard let context, !context.isEmpty else { return backendBase }
-        return backendBase + "\n\n" + context
+    /// The backend's instructions: the base text, then (for the `.rafu`
+    /// scope only) one paragraph for each tool area that has rules, then an
+    /// optional short context paragraph (for example a style profile summary,
+    /// Phase 2). With no area rules the text is the base text, unchanged.
+    public func backendInstructions(
+        context: String? = nil, areas: [VoiceToolArea] = VoiceAppToolAreas.all
+    ) -> String {
+        var parts = [backendBase]
+        if scope == .rafu { parts += VoiceAppToolAreas.personaRules(in: areas) }
+        if let context, !context.isEmpty { parts.append(context) }
+        return parts.joined(separator: "\n\n")
     }
 
     public func with(voice: VoiceVoice) -> VoicePersona {

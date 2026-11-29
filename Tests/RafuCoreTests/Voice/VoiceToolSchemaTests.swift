@@ -191,4 +191,88 @@ struct VoiceToolSchemaTests {
             #expect(tools.contains { $0.name == name }, Comment(rawValue: name))
         }
     }
+
+    // MARK: Tool areas (the seam for app tools that are not board tools)
+
+    /// One synthetic area with one tool, to prove the seam without a real tool.
+    private static func syntheticArea(
+        id: String = "synthetic", tool name: String = "synthetic_tool",
+        risk: CanvasAgentRisk = .edit, rules: String? = nil
+    ) -> VoiceToolArea {
+        VoiceToolArea(
+            id: id, tools: [VoiceToolSchema.tool(name, "A synthetic tool.")],
+            risks: [name: risk], personaRules: rules)
+    }
+
+    @Test("The voice tool list is the same names in the same order as before areas existed")
+    func toolListIsUnchanged() {
+        let definitions = CanvasAgentToolCatalog.definitions
+        let board = VoiceToolSchema.ensembleTools(from: definitions).map(\.name)
+        let rest =
+            (VoiceToolSchema.viewTools + VoiceToolSchema.workOrderTools
+            + VoiceToolSchema.metaTools).map(\.name)
+        #expect(
+            VoiceToolSchema.tools(for: .rafu).map(\.name)
+                == VoiceToolSchema.orchestratorTools.map(\.name) + board + rest)
+        #expect(VoiceToolSchema.tools(for: .ensemble(boardID: "x")).map(\.name) == board + rest)
+        #expect(VoiceAppToolAreas.tools(in: VoiceAppToolAreas.all).isEmpty)
+        #expect(VoiceAppToolAreas.personaRules(in: VoiceAppToolAreas.all).isEmpty)
+        // The empty areas change nothing: the same tools, tool by tool.
+        #expect(
+            VoiceToolSchema.tools(for: .rafu) == VoiceToolSchema.tools(for: .rafu, areas: []))
+    }
+
+    @Test(
+        "An area tool is in the Rafu list once, after the orchestrator tools, and never in Ensemble scope"
+    )
+    func areaToolPlacement() {
+        let area = Self.syntheticArea()
+        let rafu = VoiceToolSchema.tools(for: .rafu, areas: [area]).map(\.name)
+        #expect(rafu.filter { $0 == "synthetic_tool" }.count == 1)
+        #expect(rafu.firstIndex(of: "synthetic_tool") == VoiceToolSchema.orchestratorTools.count)
+        #expect(
+            !VoiceToolSchema.tools(for: .ensemble(boardID: "x"), areas: [area]).map(\.name)
+                .contains("synthetic_tool"))
+    }
+
+    @Test("The risk of an area tool comes from its area; fixed cases and unknown names stay")
+    func areaRisk() {
+        let area = Self.syntheticArea(risk: .sensitive)
+        #expect(VoiceToolSchema.extraRisk(of: "synthetic_tool", areas: [area]) == .sensitive)
+        #expect(VoiceToolSchema.extraRisk(of: "synthetic_tool") == nil)
+        #expect(VoiceToolSchema.extraRisk(of: "no_such_tool", areas: [area]) == nil)
+        #expect(VoiceToolSchema.extraRisk(of: "show_view", areas: [area]) == .edit)
+        #expect(VoiceToolSchema.extraRisk(of: "list_ensembles", areas: [area]) == .read)
+    }
+
+    @Test("The backend instructions are the base text when no area has rules")
+    func instructionsAreUnchanged() {
+        let plain = VoicePersona.rafu.backendInstructions()
+        #expect(plain == VoicePersona.rafu.backendInstructions(areas: []))
+        #expect(
+            plain
+                == VoicePersona.rafu.backendInstructions(areas: [Self.syntheticArea(rules: nil)]))
+        #expect(
+            VoicePersona.rafu.backendInstructions(context: "Style: brief.")
+                == plain + "\n\nStyle: brief.")
+    }
+
+    @Test("Area rules come after the base text and before the context paragraph")
+    func areaRulesPlacement() {
+        let area = Self.syntheticArea(rules: "Synthetic rule.")
+        let plain = VoicePersona.rafu.backendInstructions()
+        let with = VoicePersona.rafu.backendInstructions(context: "Style: brief.", areas: [area])
+        #expect(with == plain + "\n\nSynthetic rule.\n\nStyle: brief.")
+        #expect(
+            VoicePersona.rafu.backendInstructions(areas: [area]) == plain + "\n\nSynthetic rule.")
+    }
+
+    @Test("The Ensemble persona gets no area rules")
+    func ensemblePersonaGetsNoAreaRules() {
+        let persona = VoicePersona(
+            id: "e", name: "E", voice: .default, liveInstructions: "Live.",
+            backendInstructions: "Base.", scope: .ensemble(boardID: "x"))
+        let area = Self.syntheticArea(rules: "Synthetic rule.")
+        #expect(persona.backendInstructions(areas: [area]) == "Base.")
+    }
 }
