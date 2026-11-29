@@ -41,7 +41,8 @@ struct VoiceToolSchemaTests {
             rafu.count
                 == CanvasAgentTool.allCases.count - VoiceToolSchema.hiddenEnsembleTools.count
                 + 7 + VoiceToolSchema.viewNames.count
-                + VoiceToolSchema.workOrderNames.count + VoiceToolSchema.metaNames.count)
+                + VoiceToolSchema.workOrderNames.count + VoiceToolSchema.metaNames.count
+                + VoiceAppToolAreas.tools(in: VoiceAppToolAreas.all).count)
         let ensemble = VoiceToolSchema.tools(for: .ensemble(boardID: "x")).map(\.name)
         #expect(!ensemble.contains("list_ensembles"))
         #expect(ensemble.contains("voice_undo"))
@@ -260,7 +261,7 @@ struct VoiceToolSchemaTests {
     @Test("Area rules come after the base text and before the context paragraph")
     func areaRulesPlacement() {
         let area = Self.syntheticArea(rules: "Synthetic rule.")
-        let plain = VoicePersona.rafu.backendInstructions()
+        let plain = VoicePersona.rafu.backendInstructions(areas: [])
         let with = VoicePersona.rafu.backendInstructions(context: "Style: brief.", areas: [area])
         #expect(with == plain + "\n\nSynthetic rule.\n\nStyle: brief.")
         #expect(
