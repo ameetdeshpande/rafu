@@ -132,15 +132,18 @@ final class CanvasAgentProfiles {
 
     static let unavailableName = "unavailable"
 
-    /// The user's words for an account: the profile name, or "the default
-    /// account".
-    func userName(_ account: CanvasAgentAccount) -> String {
+    /// The user's words for an account: "the profile Personal", "the default
+    /// account" or "a removed profile".
+    func accountWords(_ account: CanvasAgentAccount) -> String {
         switch account {
         case .default: "the default account"
-        case .profile(let id): profile(id: id)?.name ?? "a removed profile"
+        case .profile(let id):
+            profile(id: id).map { "the profile \($0.name)" } ?? "a removed profile"
         case .missing: "a removed profile"
         }
     }
+
+    func folderPresent(_ path: String) async -> Bool { await folderExists(path) }
 
     // MARK: Launcher answer
 
@@ -172,6 +175,108 @@ final class CanvasAgentProfiles {
     func profileInUse(at place: CanvasAgentProfilePlace, kind: AgentProfileKind) -> UUID?? {
         inUse[InUseKey(board: place.board, card: place.card, kind: kind)]
     }
+
+    // MARK: Badge
+
+    /// The badge for a terminal node, or `nil` when each kind uses the
+    /// default account and no change waits.
+    func badge(
+        at place: CanvasAgentProfilePlace, runningKind: AgentProfileKind?,
+        home: String = NSHomeDirectory()
+    ) -> CanvasAgentProfileBadge? {
+        let entries = AgentProfileKind.allCases.map { kind in
+            let resolution = resolution(at: place, kind: kind)
+            return CanvasAgentProfileBadge.Entry(
+                kind: kind, resolution: resolution,
+                profile: resolution.profileID.flatMap(profile(id:)),
+                inUse: profileInUse(at: place, kind: kind).map { used in
+                    used.map { id in
+                        profile(id: id)
+                            ?? AgentProfile(
+                                id: id, kind: kind, name: CanvasAgentProfileBadge.removedText,
+                                configDirectory: "")
+                    }
+                })
+        }
+        return CanvasAgentProfileBadge.make(entries: entries, runningKind: runningKind, home: home)
+    }
+
+    // MARK: Selection
+
+    /// A selection while an agent runs waits for the user's answer here.
+    var pendingSwitch: CanvasAgentProfilePendingSwitch?
+
+    /// The account the node would use after `choice` at the node level.
+    func account(
+        after choice: AgentProfileAssignmentStore.Choice?, at place: CanvasAgentProfilePlace,
+        kind: AgentProfileKind
+    ) -> CanvasAgentAccount {
+        let id: UUID?
+        switch choice {
+        case .default: id = nil
+        case .profile(let value): id = value
+        case nil:
+            id =
+                (assignments.boardChoice(board: place.board, kind: kind)
+                ?? assignments.workspaceChoice(workspace: place.workspace, kind: kind))?.profileID
+        }
+        guard let id else { return .default }
+        return profile(id: id) == nil ? .missing(id) : .profile(id)
+    }
+
+    /// True while an agent of `kind` is connected in the node.
+    func agentRuns(
+        _ kind: AgentProfileKind, in card: CanvasCard, session: WorkspaceSession,
+        bridge: CanvasLiveBridge = .shared
+    ) -> Bool {
+        guard case .terminal(let groupID) = card.content,
+            let controller = session.terminal.terminalGroup(groupID)?.panes.first?.sessionID
+        else { return false }
+        return bridge.connectedProvider(controllerID: controller) == kind.rawValue
+    }
+
+    /// The agent kind that runs, or last ran, in a terminal node: the
+    /// connected provider, else the agent an Ensemble tool started there.
+    func runningKind(
+        of card: CanvasCard, in session: WorkspaceSession, bridge: CanvasLiveBridge = .shared
+    ) -> AgentProfileKind? {
+        guard case .terminal(let groupID) = card.content else { return nil }
+        var agent = session.terminal.terminalGroup(groupID)?.panes.first?.sessionID.flatMap {
+            bridge.connectedProvider(controllerID: $0)
+        }
+        if agent == nil { agent = CanvasAgentCenter.shared.creator(of: card.id)?.agent }
+        if agent == nil { agent = CanvasAgentCenter.shared.launchedAgent(of: card.id) }
+        return agent.flatMap(AgentProfileKind.init(rawValue:))
+    }
+
+    /// The node's own choice for one kind.
+    func selectNode(
+        _ choice: AgentProfileAssignmentStore.Choice?, kind: AgentProfileKind,
+        card: CanvasCardID, board: CanvasBoardState, session: WorkspaceSession
+    ) {
+        assignments.setNodeChoice(choice, board: board.id, card: card, kind: kind)
+        selectionChanged(in: [board], session: session)
+    }
+
+    func selectBoardDefault(
+        _ choice: AgentProfileAssignmentStore.Choice?, kind: AgentProfileKind,
+        board: CanvasBoardState, session: WorkspaceSession
+    ) {
+        assignments.setBoardChoice(choice, board: board.id, kind: kind)
+        selectionChanged(in: [board], session: session)
+    }
+
+    func selectWorkspaceDefault(
+        _ choice: AgentProfileAssignmentStore.Choice?, kind: AgentProfileKind,
+        session: WorkspaceSession
+    ) {
+        guard let workspace = session.canvas.workspace else { return }
+        assignments.setWorkspaceChoice(choice, workspace: workspace, kind: kind)
+        selectionChanged(in: Array(session.canvas.boards.values), session: session)
+    }
+
+    /// Part 3 checks the message links here.
+    private func selectionChanged(in boards: [CanvasBoardState], session: WorkspaceSession) {}
 
     // MARK: Pruning
 

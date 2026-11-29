@@ -251,6 +251,9 @@ struct CanvasCardMenuContent: View {
                 NSPasteboard.general.setString(
                     CanvasBridgePeer.mention(for: card.title), forType: .string)
             }
+            Menu("Agent Profile", systemImage: "person.crop.circle") {
+                CanvasAgentProfileMenuItems(card: card, board: board, session: session)
+            }
         }
         AgentHandoffCardMenuItems(card: card, board: board, session: session)
         CanvasDiagramCardMenuItems(card: card, board: board, session: session)  // X9 diagrams

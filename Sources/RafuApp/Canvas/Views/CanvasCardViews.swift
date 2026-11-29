@@ -405,6 +405,9 @@ struct CanvasCardShell: View {
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(fullAccess.accessibilityLabel)
             }
+            if case .terminal = card.content {
+                agentProfileBadge(scale: scale)
+            }
             if let agentStatus {
                 AgentStatusPill(
                     status: agentStatus, elapsed: agentElapsedLabel(for: agentStatus, scale: scale))
@@ -440,6 +443,22 @@ struct CanvasCardShell: View {
         .contentShape(.rect)
         .gesture(headerGesture)
         .contextMenu { CanvasCardMenuContent(card: card, board: board, session: session) }
+    }
+
+    /// The agent profile badge, when the node uses a profile or a change
+    /// waits. It shows its mark only, then nothing, as the header narrows.
+    @ViewBuilder
+    private func agentProfileBadge(scale: Double) -> some View {
+        let fit = CanvasAgentProfileBadge.fit(cardWidth: card.rect.width, scale: scale)
+        let profiles = CanvasAgentProfiles.current
+        if fit != .hidden,
+            let badge = profiles.badge(
+                at: CanvasAgentProfilePlace(board: board, card: card.id, session: session),
+                runningKind: profiles.runningKind(of: card, in: session))
+        {
+            CanvasAgentProfileBadgeButton(
+                badge: badge, fit: fit, card: card, board: board, session: session)
+        }
     }
 
     private func actionCluster(visible: Bool) -> some View {

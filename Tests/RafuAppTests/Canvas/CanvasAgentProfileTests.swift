@@ -111,6 +111,15 @@ struct CanvasAgentProfileBoard {
         CanvasAgentProfilePlace(board: board, card: lead.id, session: session)
     }
 
+    /// Connects an agent of `provider` in the Lead node.
+    func register(_ provider: String) async {
+        #expect(
+            await bridge.handle(
+                CanvasBridgeRequest(
+                    token: token, operation: "register", clientID: client, provider: provider)
+            ).error == nil)
+    }
+
     func ask(_ provider: String, token: String? = nil) async -> CanvasBridgeResponse {
         await bridge.handle(
             CanvasBridgeRequest(
@@ -217,5 +226,67 @@ struct CanvasAgentProfileTests {
         #expect(!text.contains("Personal"))
         #expect(!text.contains(Self.personal.id.uuidString))
         #expect(!text.contains("claude-personal"))
+    }
+
+    @Test("With no agent running, a selection changes at once and the badge follows")
+    func selectWithoutAgent() async throws {
+        let world = CanvasAgentProfileWorld(profiles: [Self.personal])
+        let fixture = try await CanvasAgentProfileBoard()
+        CanvasAgentProfiles.$override.withValue(world.model) {
+            CanvasAgentProfileSwitch.request(
+                .profile(Self.personal.id), kind: .claude, card: fixture.lead,
+                board: fixture.board, session: fixture.session, bridge: fixture.bridge)
+        }
+        #expect(world.model.pendingSwitch == nil)
+        #expect(
+            world.model.resolution(at: fixture.place, kind: .claude)
+                == .profile(Self.personal.id, .node))
+        let badge = world.model.badge(at: fixture.place, runningKind: nil, home: "/Users/u")
+        #expect(badge?.text == "Personal")
+    }
+
+    @Test("While an agent runs, a selection asks first; At Next Start applies it")
+    func selectWhileAgentRuns() async throws {
+        let world = CanvasAgentProfileWorld(profiles: [Self.personal])
+        let fixture = try await CanvasAgentProfileBoard()
+        await fixture.register("claude")
+        CanvasAgentProfiles.$override.withValue(world.model) {
+            CanvasAgentProfileSwitch.request(
+                .profile(Self.personal.id), kind: .claude, card: fixture.lead,
+                board: fixture.board, session: fixture.session, bridge: fixture.bridge)
+        }
+        let pending = try #require(world.model.pendingSwitch)
+        #expect(pending.title == "Use the profile Personal in this node?")
+        #expect(
+            pending.message
+                == "Claude Code runs in this node with the default account. A conversation cannot move to another account."
+        )
+        #expect(world.model.resolution(at: fixture.place, kind: .claude) == .default)
+        CanvasAgentProfiles.$override.withValue(world.model) {
+            CanvasAgentProfileSwitch.confirm(pending, session: fixture.session)
+        }
+        #expect(world.model.pendingSwitch == nil)
+        #expect(
+            world.model.resolution(at: fixture.place, kind: .claude)
+                == .profile(Self.personal.id, .node))
+    }
+
+    @Test("Board and workspace defaults apply to a node with no choice of its own")
+    func defaults() async throws {
+        let world = CanvasAgentProfileWorld(profiles: [Self.personal, Self.work])
+        let fixture = try await CanvasAgentProfileBoard()
+        world.model.selectWorkspaceDefault(
+            .profile(Self.work.id), kind: .codex, session: fixture.session)
+        #expect(
+            world.model.resolution(at: fixture.place, kind: .codex)
+                == .profile(Self.work.id, .workspace))
+        world.model.selectBoardDefault(
+            .default, kind: .codex, board: fixture.board, session: fixture.session)
+        #expect(world.model.resolution(at: fixture.place, kind: .codex) == .default)
+        world.model.selectBoardDefault(
+            nil, kind: .codex, board: fixture.board, session: fixture.session)
+        let badge = try #require(
+            world.model.badge(at: fixture.place, runningKind: .codex, home: "/Users/u"))
+        #expect(badge.help.hasSuffix("From this workspace's default."))
     }
 }

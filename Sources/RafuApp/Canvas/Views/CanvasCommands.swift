@@ -131,6 +131,7 @@ struct CanvasCommands: Commands {
                 if let board { CanvasLiveBridge.shared.resumeAll(in: board) }
             }
             .disabled(board?.connections.contains { $0.behavior == .session } != true)
+            agentProfileItems
             Button("Connect Selected Cards…") {
                 if let board { session?.requestCanvasConnection(board.id) }
             }
@@ -180,6 +181,40 @@ struct CanvasCommands: Commands {
         CommandGroup(after: .help) {
             Button("Ensemble Shortcuts") { session?.canvasDialog = .shortcuts }
                 .disabled(session == nil)
+        }
+    }
+
+    /// Ensemble ▸ Agent Profile for the selected terminal node, and Default
+    /// Agent Profile for the board and the workspace. The keyboard path to
+    /// the node badge's choices.
+    @ViewBuilder
+    private var agentProfileItems: some View {
+        Divider()
+        if let board, let session,
+            let card = CanvasAgentProfileCommandTarget.terminal(in: board)
+        {
+            Menu("Agent Profile") {
+                CanvasAgentProfileMenuItems(card: card, board: board, session: session)
+            }
+        } else {
+            Menu("Agent Profile") {}.disabled(true)
+        }
+        if let board, let session {
+            Menu("Default Agent Profile") {
+                Menu("For This Ensemble") {
+                    CanvasAgentProfileDefaultMenuItems(
+                        scope: .board, board: board, session: session)
+                }
+                Menu("For This Workspace") {
+                    CanvasAgentProfileDefaultMenuItems(
+                        scope: .workspace, board: board, session: session)
+                }
+                .disabled(session.canvas.workspace == nil)
+                Divider()
+                CanvasAgentProfileManageButton()
+            }
+        } else {
+            Menu("Default Agent Profile") {}.disabled(true)
         }
     }
 
