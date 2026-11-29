@@ -55,6 +55,9 @@ public nonisolated struct CanvasBridgeResponse: Codable, Hashable, Sendable {
     /// The answer `approvalPoll` returns, when the user chose one. Optional
     /// for older peers.
     public var approvalDecision: CanvasAgentRequestAnswer?
+    /// The answer to the launcher's `agent_profile` question. Optional for
+    /// older peers.
+    public var agentProfile: CanvasBridgeAgentProfile?
 
     /// The app no longer knows this client. The MCP server registers again.
     public static let unregisteredCode = "unregistered"
@@ -63,7 +66,8 @@ public nonisolated struct CanvasBridgeResponse: Codable, Hashable, Sendable {
     public init(
         error: String? = nil, peers: [CanvasBridgePeer] = [],
         messages: [CanvasBridgeMessage] = [], toolResult: CanvasAgentToolResult? = nil,
-        code: String? = nil, approvalDecision: CanvasAgentRequestAnswer? = nil
+        code: String? = nil, approvalDecision: CanvasAgentRequestAnswer? = nil,
+        agentProfile: CanvasBridgeAgentProfile? = nil
     ) {
         self.error = error
         self.peers = peers
@@ -71,6 +75,58 @@ public nonisolated struct CanvasBridgeResponse: Codable, Hashable, Sendable {
         self.toolResult = toolResult
         self.code = code
         self.approvalDecision = approvalDecision
+        self.agentProfile = agentProfile
+    }
+}
+
+/// The app's answer to the launcher's question "which account does this
+/// terminal node use for this agent?" (`profileOperation`). The launcher
+/// applies it before it starts the agent, also for a command that does not
+/// attach the bridge, such as `claude auth login`.
+///
+/// - `none`: the node uses the default account. The launcher changes nothing.
+/// - `profile`: set the kind's folder variable to `configDirectory` and remove
+///   each name in `removes` that is in the kind's fixed list.
+/// - `missing`: the node names a profile that is not there. The launcher
+///   starts nothing; it never falls back to the default account.
+public nonisolated struct CanvasBridgeAgentProfile: Codable, Hashable, Sendable {
+    public enum State: String, Codable, Sendable {
+        case none
+        case profile
+        case missing
+    }
+
+    /// The launcher's bridge operation.
+    public static let profileOperation = "agent_profile"
+
+    public var state: State
+    public var name: String?
+    /// The folder text exactly as stored. Never logged and never printed.
+    public var configDirectory: String?
+    public var removes: [String]
+
+    public init(
+        state: State, name: String? = nil, configDirectory: String? = nil, removes: [String] = []
+    ) {
+        self.state = state
+        self.name = name
+        self.configDirectory = configDirectory
+        self.removes = removes
+    }
+
+    public static let defaultAccount = CanvasBridgeAgentProfile(state: .none)
+    public static let missing = CanvasBridgeAgentProfile(state: .missing)
+
+    private enum CodingKeys: String, CodingKey {
+        case state, name, configDirectory, removes
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        state = try container.decode(State.self, forKey: .state)
+        name = try container.decodeIfPresent(String.self, forKey: .name)
+        configDirectory = try container.decodeIfPresent(String.self, forKey: .configDirectory)
+        removes = try container.decodeIfPresent([String].self, forKey: .removes) ?? []
     }
 }
 
@@ -88,11 +144,14 @@ public nonisolated struct CanvasBridgePeer: Codable, Hashable, Sendable {
     /// "expired" or "failed" when the last message to this peer was dropped or
     /// refused; cleared by the next message the peer takes.
     public var lastDelivery: String?
+    /// The agent profile (account) name of the peer's agent, or `nil` for the
+    /// default account. A name only: never a folder or an email.
+    public var profile: String?
 
     public init(
         id: String, title: String, kind: String, connected: Bool, provider: String? = nil,
         mention: String? = nil, linkState: String? = nil, pending: Int? = nil,
-        lastDelivery: String? = nil
+        lastDelivery: String? = nil, profile: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -103,6 +162,7 @@ public nonisolated struct CanvasBridgePeer: Codable, Hashable, Sendable {
         self.linkState = linkState
         self.pending = pending
         self.lastDelivery = lastDelivery
+        self.profile = profile
     }
 
     /// A display-name alias, not an identity. Duplicate aliases require an explicit peer ID.
