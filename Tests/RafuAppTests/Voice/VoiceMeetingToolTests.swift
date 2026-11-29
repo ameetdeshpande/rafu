@@ -453,7 +453,8 @@ struct VoiceMeetingSessionTests {
         #expect(voice.blobState == .idle)
         // The closed session drops the result of its own call.
         #expect(fixture.transport.sent(type: "response.item.create").isEmpty)
-        #expect(fixture.transport.types().last == "session.close")
+        // A mute may follow the close frame (the mic stops in its own task).
+        #expect(fixture.transport.types().contains("session.close"))
     }
 
     @Test("Cancel on the card keeps the voice session open and starts nothing")
