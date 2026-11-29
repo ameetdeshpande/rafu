@@ -377,7 +377,7 @@ private struct AgentHandoffSheetModifier: ViewModifier {
 
 // MARK: Menu items
 
-/// "Continue in Claude Code…" and "Continue in Codex…" for a session. Used
+/// "Continue in <agent>…" for each History provider, for a session. Used
 /// by the History row menu and the Agent Session tab's More menu. Menus use
 /// system symbols only.
 struct AgentHandoffMenuItems: View {
@@ -393,9 +393,10 @@ struct AgentHandoffMenuItems: View {
     }
 }
 
-/// "Hand off to Codex…" on a running Claude Code terminal card (and the
-/// other way round). It uses the newest History session that ran in the
-/// card's folder with the card's agent.
+/// "Hand off to Codex…" and "Hand off to Antigravity…" on a running Claude
+/// Code terminal card, and the same for each other agent: one item for each
+/// provider that is not the card's own. It uses the newest History session
+/// that ran in the card's folder with the card's agent.
 struct AgentHandoffCardMenuItems: View {
     let card: CanvasCard
     let board: CanvasBoardState
@@ -403,17 +404,23 @@ struct AgentHandoffCardMenuItems: View {
 
     var body: some View {
         if let node = session.agentHandoffNode(for: card) {
-            let target: AgentHistoryProvider = node.provider == .claudeCode ? .codex : .claudeCode
-            Button("Hand off to \(target.displayName)…", systemImage: "arrow.turn.up.right") {
-                session.presentAgentHandoff(fromCard: card.id, board: board, target: target)
+            ForEach(Self.targets(for: node.provider), id: \.self) { target in
+                Button("Hand off to \(target.displayName)…", systemImage: "arrow.turn.up.right") {
+                    session.presentAgentHandoff(fromCard: card.id, board: board, target: target)
+                }
+                .disabled(hasNoMatch)
+                .help(
+                    hasNoMatch
+                        ? "Agent History has no session for this folder and agent."
+                        : "Write a handoff of the latest \(node.provider.displayName) session here and continue in \(target.displayName)."
+                )
             }
-            .disabled(hasNoMatch)
-            .help(
-                hasNoMatch
-                    ? "Agent History has no session for this folder and agent."
-                    : "Write a handoff of the latest \(node.provider.displayName) session here and continue in \(target.displayName)."
-            )
         }
+    }
+
+    /// Every provider except the card's own, in `allCases` order.
+    nonisolated static func targets(for source: AgentHistoryProvider) -> [AgentHistoryProvider] {
+        AgentHistoryProvider.allCases.filter { $0 != source }
     }
 
     /// Known only after History loaded once; before that the click loads it.

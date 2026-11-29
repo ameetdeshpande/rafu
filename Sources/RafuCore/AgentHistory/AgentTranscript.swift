@@ -187,6 +187,9 @@ public enum AgentTranscriptLoader {
                 fileURL: fileURL, key: key, limits: limits)
         case .codex:
             return try CodexHistoryParser.transcript(fileURL: fileURL, key: key, limits: limits)
+        case .antigravity:
+            return try AntigravityHistoryParser.transcript(
+                fileURL: fileURL, key: key, limits: limits)
         }
     }
 }

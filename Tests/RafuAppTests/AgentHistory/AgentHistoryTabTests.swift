@@ -59,6 +59,7 @@ struct AgentHistoryTabTests {
         #expect(WorkspaceAuxiliaryTab.agentSession(first).title == "One")
         #expect(AgentHistoryProvider.claudeCode.cli == .claudeCode)
         #expect(AgentHistoryProvider.codex.cli == .codex)
+        #expect(AgentHistoryProvider.antigravity.cli == .antigravity)
     }
 
     @Test("Opening a session adds one tab, selects it, and closing releases it")

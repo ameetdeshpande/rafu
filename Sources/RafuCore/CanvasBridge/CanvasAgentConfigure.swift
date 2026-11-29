@@ -419,10 +419,13 @@ extension CanvasAgentConfigureAgent {
         }
     }
 
-    init(historyProvider: AgentHistoryProvider) {
+    /// `nil` for a provider that `agent_configure` does not support yet
+    /// (Antigravity).
+    init?(historyProvider: AgentHistoryProvider) {
         switch historyProvider {
         case .claudeCode: self = .claude
         case .codex: self = .codex
+        case .antigravity: return nil
         }
     }
 

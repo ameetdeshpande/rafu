@@ -8,6 +8,7 @@ import SwiftUI
 struct AgentHistorySettingsSection: View {
     @AppStorage(AgentHistoryStore.showsClaudeCodeKey) private var showsClaudeCode = true
     @AppStorage(AgentHistoryStore.showsCodexKey) private var showsCodex = true
+    @AppStorage(AgentHistoryStore.showsAntigravityKey) private var showsAntigravity = true
 
     private let locations = AgentHistoryLocations.resolve()
 
@@ -18,15 +19,20 @@ struct AgentHistorySettingsSection: View {
                 title: "Claude Code folder", url: locations.claudeProjectsDirectory)
             Toggle("Show Codex history", isOn: $showsCodex)
             AgentHistoryFolderRow(title: "Codex folder", url: locations.codexSessionsDirectory)
+            Toggle("Show Antigravity history", isOn: $showsAntigravity)
+            if let antigravity = locations.antigravityDirectory {
+                AgentHistoryFolderRow(title: "Antigravity folder", url: antigravity)
+            }
         } header: {
             Text("Agent History")
         } footer: {
             Text(
-                "Rafu reads these transcripts on this Mac only. It never changes, uploads, or logs them. Set CLAUDE_CONFIG_DIR or CODEX_HOME before you open Rafu to use other folders."
+                "Rafu reads these transcripts on this Mac only. It never changes, uploads, or logs them. Set CLAUDE_CONFIG_DIR or CODEX_HOME before you open Rafu to use other folders. Antigravity has no folder setting."
             )
         }
         .onChange(of: showsClaudeCode) { _, _ in rescanIfLoaded() }
         .onChange(of: showsCodex) { _, _ in rescanIfLoaded() }
+        .onChange(of: showsAntigravity) { _, _ in rescanIfLoaded() }
     }
 
     private func rescanIfLoaded() {

@@ -107,9 +107,9 @@ private struct AgentHistoryPanelContent: View {
             RafuPanelEmptyState(
                 icon: WorkspaceNavigatorMode.history.symbolName,
                 title: "No Agent History",
-                message: store.showsClaudeCode || store.showsCodex
-                    ? "Claude Code and Codex sessions on this Mac appear here."
-                    : "Turn on Claude Code or Codex history in Settings > Agents.",
+                message: store.showsClaudeCode || store.showsCodex || store.showsAntigravity
+                    ? "Claude Code, Codex and Antigravity sessions on this Mac appear here."
+                    : "Turn on Claude Code, Codex or Antigravity history in Settings > Agents.",
                 compact: true
             )
         }
@@ -153,11 +153,7 @@ private struct AgentHistoryControls: View {
                 .help("Search Message Text")
                 .accessibilityLabel("Search message text")
             }
-            RafuSegmentedPicker(
-                items: AgentHistoryProviderFilter.allCases, selection: $state.providerFilter,
-                fillsWidth: true
-            ) { $0.title }
-            .accessibilityLabel("Agent")
+            AgentHistoryProviderFilterControl(selection: $state.providerFilter)
             messageSearchStatus
         }
         .padding(.horizontal, RafuMetrics.sidebarTextInset)
@@ -417,5 +413,32 @@ struct AgentHistorySessionMenuItems: View {
             session.openAgentProjectFolder(summary)
         }
         .disabled(summary.projectPath == nil)
+    }
+}
+
+/// The navigator's agent filter. Four segments (All and three agents) do not
+/// fit a narrow sidebar, so the control shows the segments while their words
+/// fit and a menu picker with the same "Agent" label when they do not. Both
+/// are keyboard reachable.
+private struct AgentHistoryProviderFilterControl: View {
+    @Binding var selection: AgentHistoryProviderFilter
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            RafuSegmentedPicker(
+                items: AgentHistoryProviderFilter.allCases, selection: $selection,
+                fillsWidth: true
+            ) { $0.title }
+            .accessibilityLabel("Agent")
+            Picker("Agent", selection: $selection) {
+                ForEach(AgentHistoryProviderFilter.allCases, id: \.self) { filter in
+                    Text(filter.title).tag(filter)
+                }
+            }
+            .pickerStyle(.menu)
+            .labelsHidden()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityLabel("Agent")
+        }
     }
 }

@@ -1008,7 +1008,10 @@ struct CommandPaletteView: View {
                         id: "agent-handoff.\(target.rawValue)",
                         title: "Continue Session in \(target.displayName)…",
                         symbolName: "arrow.turn.up.right",
-                        keywords: ["handoff", "continue", "switch", "agent", "claude", "codex"]
+                        keywords: [
+                            "handoff", "continue", "switch", "agent", "claude", "codex",
+                            "antigravity", "agy",
+                        ]
                     ) {
                         dismiss()
                         session.presentVisibleAgentSessionHandoff(target: target)
@@ -1361,7 +1364,7 @@ struct CommandPaletteView: View {
         [
             .init(
                 title: "Agent Session: Resume in Terminal", symbolName: "terminal",
-                keywords: ["claude", "codex", "history", "continue"]
+                keywords: ["claude", "codex", "antigravity", "agy", "history", "continue"]
             ) {
                 dismiss()
                 session.resumeAgentSession(summary)
@@ -1369,7 +1372,9 @@ struct CommandPaletteView: View {
             .init(
                 title: "Agent Session: Resume in Ensemble",
                 symbolName: CanvasBoardState.ensembleSymbol,
-                keywords: ["claude", "codex", "history", "continue", "board"]
+                keywords: [
+                    "claude", "codex", "antigravity", "agy", "history", "continue", "board",
+                ]
             ) {
                 dismiss()
                 session.resumeAgentSessionInEnsemble(summary)

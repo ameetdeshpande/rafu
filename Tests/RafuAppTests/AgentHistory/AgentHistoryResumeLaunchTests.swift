@@ -110,6 +110,39 @@ struct AgentHistoryResumeLaunchTests {
                 for: unsafe, sessionTitle: "x", folder: root, workspaceRoot: root) == nil)
     }
 
+    @Test("Antigravity resumes with --conversation=<id> in the session folder only")
+    func antigravityResume() throws {
+        let key = AgentHistorySessionKey(provider: .antigravity, sessionID: "aaaa-1111")
+        let folder = URL(fileURLWithPath: "/Users/me/project", isDirectory: true)
+        let spec = try #require(
+            AgentHistoryResumeLaunch.specification(
+                for: key, executableURL: URL(fileURLWithPath: "/opt/agy/bin/agy"),
+                folder: folder))
+        #expect(spec.arguments == ["--conversation=aaaa-1111"])
+        #expect(spec.currentDirectoryPath == "/Users/me/project")
+        #expect(spec.agentProvider == .antigravity)
+        #expect(spec.roleBadge == "Antigravity")
+        #expect(
+            AgentHistoryResumeLaunch.missingCLIMessage(for: key, folderName: "project")
+                .hasSuffix("run: agy --conversation=aaaa-1111"))
+
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let nested = root.appending(path: "app")
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let plan = try #require(
+            AgentHistoryResumeLaunch.ensemblePlan(
+                for: key, sessionTitle: "Docs", folder: nested, workspaceRoot: root))
+        #expect(plan.line == "agy --conversation=aaaa-1111")
+        #expect(plan.startingFolder.rawValue == "app")
+        // agy must not resume in another folder: it would make that folder
+        // the workspace and ask for trust.
+        #expect(
+            AgentHistoryResumeLaunch.ensemblePlan(
+                for: key, sessionTitle: "Docs",
+                folder: FileManager.default.temporaryDirectory, workspaceRoot: root) == nil)
+    }
+
     @Test("A long session title becomes a valid node and terminal name")
     func nodeTitleIsBounded() {
         let long = String(repeating: "word ", count: 40)

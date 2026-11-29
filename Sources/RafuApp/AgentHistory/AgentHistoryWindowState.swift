@@ -18,6 +18,7 @@ extension AgentHistoryProvider {
         switch self {
         case .claudeCode: .claudeCode
         case .codex: .codex
+        case .antigravity: .antigravity
         }
     }
 }

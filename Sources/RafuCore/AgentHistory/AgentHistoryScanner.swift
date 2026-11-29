@@ -9,16 +9,20 @@ public actor AgentHistoryScanner {
         public var locations: AgentHistoryLocations
         public var includesClaudeCode: Bool
         public var includesCodex: Bool
-        /// The newest files kept per provider.
+        /// Reads the Antigravity index when `locations` names its folder.
+        public var includesAntigravity: Bool
+        /// The newest files (Antigravity: index rows) kept per provider.
         public var maximumFilesPerProvider: Int
 
         public init(
             locations: AgentHistoryLocations, includesClaudeCode: Bool = true,
-            includesCodex: Bool = true, maximumFilesPerProvider: Int = 5_000
+            includesCodex: Bool = true, includesAntigravity: Bool = true,
+            maximumFilesPerProvider: Int = 5_000
         ) {
             self.locations = locations
             self.includesClaudeCode = includesClaudeCode
             self.includesCodex = includesCodex
+            self.includesAntigravity = includesAntigravity
             self.maximumFilesPerProvider = maximumFilesPerProvider
         }
     }
@@ -27,8 +31,22 @@ public actor AgentHistoryScanner {
         public let index: AgentHistoryIndex
         /// Files whose cached summary was reused.
         public let reusedFileCount: Int
-        /// Files read in this scan.
+        /// Files read in this scan (Antigravity: index rows mapped).
         public let parsedFileCount: Int
+        /// Why the Antigravity index gave no rows in this scan, if it failed.
+        /// `nil` when it was read, absent, or not read at all. Diagnostics
+        /// only; never shown with a path or a title.
+        let antigravityFailure: AntigravityHistoryIndex.Failure?
+
+        init(
+            index: AgentHistoryIndex, reusedFileCount: Int, parsedFileCount: Int,
+            antigravityFailure: AntigravityHistoryIndex.Failure? = nil
+        ) {
+            self.index = index
+            self.reusedFileCount = reusedFileCount
+            self.parsedFileCount = parsedFileCount
+            self.antigravityFailure = antigravityFailure
+        }
     }
 
     struct FileStamp: Equatable, Sendable {
@@ -81,6 +99,13 @@ public actor AgentHistoryScanner {
             }
         }
         cache = cache.filter { seen.contains($0.key) }
+        var antigravityFailure: AntigravityHistoryIndex.Failure?
+        if options.includesAntigravity {
+            let found = try Self.antigravitySummaries(options)
+            summaries += found.summaries
+            parsed += found.summaries.count
+            antigravityFailure = found.failure
+        }
         if options.includesCodex {
             let titles = try loadCodexTitles(options.locations.codexSessionIndexFile)
             if !titles.isEmpty {
@@ -94,7 +119,8 @@ public actor AgentHistoryScanner {
         }
         return ScanResult(
             index: AgentHistoryIndex(sessions: Self.uniqued(summaries)),
-            reusedFileCount: reused, parsedFileCount: parsed)
+            reusedFileCount: reused, parsedFileCount: parsed,
+            antigravityFailure: antigravityFailure)
     }
 
     /// Drops every cached summary (for example when a folder setting changes).
@@ -114,6 +140,9 @@ public actor AgentHistoryScanner {
             files = try Self.claudeFiles(in: options.locations.claudeProjectsDirectory)
         case .codex:
             files = try Self.codexFiles(in: options.locations.codexSessionsDirectory)
+        case .antigravity:
+            // Read from the index in `antigravitySummaries`, not by files.
+            files = []
         }
         guard files.count > options.maximumFilesPerProvider else { return files }
         return Array(
@@ -178,6 +207,35 @@ public actor AgentHistoryScanner {
         return result
     }
 
+    /// One index read for each scan. A row needs a transcript file that is a
+    /// regular file (not a symbolic link); rows without one (for example
+    /// runs that made no steps) are not listed.
+    private static func antigravitySummaries(_ options: Options) throws -> (
+        summaries: [AgentHistorySessionSummary], failure: AntigravityHistoryIndex.Failure?
+    ) {
+        guard let database = options.locations.antigravitySummariesDatabase,
+            let brain = options.locations.antigravityBrainDirectory
+        else { return ([], nil) }
+        let result = try AntigravityHistoryIndex.read(
+            databaseURL: database, limit: options.maximumFilesPerProvider)
+        var summaries: [AgentHistorySessionSummary] = []
+        for row in result.rows {
+            try Task.checkCancellation()
+            guard AntigravityHistoryParser.isUsableID(row.conversationID),
+                let file = discovered(
+                    AntigravityHistoryParser.transcriptURL(
+                        brainDirectory: brain, conversationID: row.conversationID)),
+                let summary = AntigravityHistoryParser.summary(
+                    row: row, fileURL: file.url, size: file.stamp.size,
+                    modificationDate: file.stamp.modificationDate)
+            else { continue }
+            summaries.append(summary)
+        }
+        // An absent folder is not a failure: Antigravity is not installed.
+        let failure = result.failure == .missing ? nil : result.failure
+        return (summaries, failure)
+    }
+
     private static func discovered(_ url: URL) -> DiscoveredFile? {
         guard let values = try? url.resourceValues(forKeys: Set(fileKeys)),
             values.isRegularFile == true, values.isSymbolicLink != true
@@ -203,6 +261,8 @@ public actor AgentHistoryScanner {
             return try? CodexHistoryParser.summary(
                 fileURL: file.url, size: file.stamp.size,
                 modificationDate: file.stamp.modificationDate)
+        case .antigravity:
+            return nil
         }
     }
 

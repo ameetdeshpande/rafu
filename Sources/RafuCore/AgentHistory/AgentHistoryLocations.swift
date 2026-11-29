@@ -2,6 +2,9 @@ import Foundation
 
 /// Where each agent CLI keeps its transcripts. Resolution follows the CLIs:
 /// Claude Code honours `CLAUDE_CONFIG_DIR`, Codex honours `CODEX_HOME`.
+/// Antigravity has no such variable: it is always
+/// `~/.gemini/antigravity-cli`. The Gemini CLI also uses `~/.gemini`, so only
+/// that sub-folder is read.
 ///
 /// A GUI app opened from Finder or the Dock usually does not inherit the
 /// variables a login shell sets, so Settings shows the resolved folders.
@@ -10,6 +13,22 @@ public struct AgentHistoryLocations: Equatable, Sendable {
     public let claudeProjectsDirectory: URL
     /// `<codex home>`.
     public let codexHomeDirectory: URL
+    /// `~/.gemini/antigravity-cli`, or `nil` when Antigravity is not read
+    /// (the default for a hand-built value, so a test never reads the real
+    /// home folder).
+    public let antigravityDirectory: URL?
+
+    /// The read-only SQLite index of Antigravity conversations.
+    public var antigravitySummariesDatabase: URL? {
+        antigravityDirectory?.appendingPathComponent(
+            "conversation_summaries.db", isDirectory: false)
+    }
+
+    /// `brain/<id>/.system_generated/logs/transcript_full.jsonl` per
+    /// conversation.
+    public var antigravityBrainDirectory: URL? {
+        antigravityDirectory?.appendingPathComponent("brain", isDirectory: true)
+    }
 
     public var codexSessionsDirectory: URL {
         codexHomeDirectory.appendingPathComponent("sessions", isDirectory: true)
@@ -20,9 +39,12 @@ public struct AgentHistoryLocations: Equatable, Sendable {
         codexHomeDirectory.appendingPathComponent("session_index.jsonl", isDirectory: false)
     }
 
-    public init(claudeProjectsDirectory: URL, codexHomeDirectory: URL) {
+    public init(
+        claudeProjectsDirectory: URL, codexHomeDirectory: URL, antigravityDirectory: URL? = nil
+    ) {
         self.claudeProjectsDirectory = claudeProjectsDirectory
         self.codexHomeDirectory = codexHomeDirectory
+        self.antigravityDirectory = antigravityDirectory
     }
 
     public static func resolve(
@@ -38,7 +60,9 @@ public struct AgentHistoryLocations: Equatable, Sendable {
         return AgentHistoryLocations(
             claudeProjectsDirectory: claudeConfig.appendingPathComponent(
                 "projects", isDirectory: true),
-            codexHomeDirectory: codexHome)
+            codexHomeDirectory: codexHome,
+            antigravityDirectory: homeDirectory.appendingPathComponent(
+                ".gemini/antigravity-cli", isDirectory: true))
     }
 
     /// Accepts an absolute path or `~/…`. Anything else (empty, relative,

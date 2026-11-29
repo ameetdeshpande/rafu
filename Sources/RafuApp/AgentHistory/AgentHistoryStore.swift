@@ -16,6 +16,7 @@ final class AgentHistoryStore {
 
     nonisolated static let showsClaudeCodeKey = "agentHistory.showClaudeCode"
     nonisolated static let showsCodexKey = "agentHistory.showCodex"
+    nonisolated static let showsAntigravityKey = "agentHistory.showAntigravity"
 
     enum Phase: Equatable {
         case idle
@@ -46,6 +47,9 @@ final class AgentHistoryStore {
 
     var showsClaudeCode: Bool { defaults.object(forKey: Self.showsClaudeCodeKey) as? Bool ?? true }
     var showsCodex: Bool { defaults.object(forKey: Self.showsCodexKey) as? Bool ?? true }
+    var showsAntigravity: Bool {
+        defaults.object(forKey: Self.showsAntigravityKey) as? Bool ?? true
+    }
     var isScanning: Bool { phase == .scanning }
 
     /// The first show of a History navigator, or a re-show after a while.
@@ -59,7 +63,8 @@ final class AgentHistoryStore {
     func refresh() {
         scanTask?.cancel()
         let options = AgentHistoryScanner.Options(
-            locations: locations, includesClaudeCode: showsClaudeCode, includesCodex: showsCodex)
+            locations: locations, includesClaudeCode: showsClaudeCode, includesCodex: showsCodex,
+            includesAntigravity: showsAntigravity)
         phase = .scanning
         let scanner = scanner
         scanTask = Task { [weak self] in

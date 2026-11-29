@@ -4,9 +4,15 @@ import Foundation
 /// argument array and turned into one shell line with POSIX single quoting,
 /// so no value from a transcript is ever interpreted by the shell.
 public enum AgentHistoryResumeCommand {
-    /// `claude --resume <id>` or `codex resume <id>`. `nil` when the session
-    /// id holds anything except letters, digits, `-`, `_`, and `.` — such an
-    /// id did not come from the CLI, and Rafu does not type it.
+    /// `claude --resume <id>`, `codex resume <id>`, or
+    /// `agy --conversation=<id>` (one argument: the form `agy` prints when it
+    /// exits). `nil` when the session id holds anything except letters,
+    /// digits, `-`, `_`, and `.` — such an id did not come from the CLI, and
+    /// Rafu does not type it.
+    ///
+    /// `agy` must resume in the conversation's own folder: from another
+    /// folder it makes that folder the workspace and asks for trust. Both
+    /// resume paths already start only in the session's folder.
     public static func arguments(for key: AgentHistorySessionKey) -> [String]? {
         guard isSafeSessionID(key.sessionID) else { return nil }
         switch key.provider {
@@ -14,6 +20,8 @@ public enum AgentHistoryResumeCommand {
             return ["claude", "--resume", key.sessionID]
         case .codex:
             return ["codex", "resume", key.sessionID]
+        case .antigravity:
+            return ["agy", "--conversation=\(key.sessionID)"]
         }
     }
 
@@ -23,13 +31,16 @@ public enum AgentHistoryResumeCommand {
     /// (`CanvasAgentConfigurePlan.validate`). Claude: `--model`, `--effort`,
     /// `--permission-mode`. Codex: `-c model="…"`,
     /// `-c model_reasoning_effort="…"`, `-c sandbox_mode="…"` after
-    /// `resume <id>`.
+    /// `resume <id>`. Antigravity has no flags here yet: an empty request
+    /// gives the plain resume vector, any other request gives `nil`.
     public static func arguments(
         for key: AgentHistorySessionKey, model: String?, effort: String?, mode: String?
     ) -> [String]? {
         guard var arguments = arguments(for: key) else { return nil }
-        let agent = CanvasAgentConfigureAgent(historyProvider: key.provider)
         let request = CanvasAgentConfigureRequest(model: model, effort: effort, mode: mode)
+        guard let agent = CanvasAgentConfigureAgent(historyProvider: key.provider) else {
+            return request.isEmpty ? arguments : nil
+        }
         if !request.isEmpty {
             do {
                 try CanvasAgentConfigurePlan.validate(request, agent: agent)
