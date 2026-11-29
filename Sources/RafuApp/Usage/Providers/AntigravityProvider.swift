@@ -9,9 +9,11 @@ nonisolated enum AntigravityProvider {
         displayName: "Antigravity",
         authPattern: .localSessionPiggyback,
         disclosure:
-            "Reads Antigravity's own signed-in OAuth token from its local state.vscdb; sends only that token to cloudcode-pa.googleapis.com/v1internal:loadCodeAssist and cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels (and v1internal:retrieveUserQuota only when needed) to fetch model quota percentages. No prompt or message content is read.",
+            "With the Antigravity app: reads its own signed-in OAuth token from its local state.vscdb and sends only that token to cloudcode-pa.googleapis.com/v1internal:loadCodeAssist and cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels (and v1internal:retrieveUserQuota only when needed) to fetch model quota percentages. With only the agy command line program: runs `agy -p /usage` in the background, at most once in 5 minutes, to read your remaining quota; Rafu sends it no prompt and no file. No prompt or message content is read.",
         defaultEnabled: false,
-        makeStrategies: { _ in [AntigravityLocalOAuthStrategy()] }
+        // The desktop-app strategy stays first; the hidden `agy -p /usage`
+        // run is used only when the app has no signed-in token.
+        makeStrategies: { _ in [AntigravityLocalOAuthStrategy(), AntigravityCLIUsageStrategy()] }
     )
 }
 
