@@ -2,7 +2,7 @@
 
 ## Applies to
 
-This note covers the seven `Resources/FileIcons/agent-*.svg` vendor marks and
+This note covers the eight `Resources/FileIcons/agent-*.svg` vendor marks and
 the `ConductorCLIIcons` catalog used by Agent Terminal identity surfaces. The
 existing `claude.svg`, `codex.svg`, and `gemini.svg` file-tree assets are a
 separate catalog and are deliberately out of scope.
@@ -31,6 +31,7 @@ source file came from
 | `kimi` | `kimi` | `agent-kimi.svg` | `ec134c64f7e70b931128c85ccc05afee1bd2cd0549b2fad2c97cc6ae24c8db70` |
 | `geminiCLI` | `gemini` | `agent-gemini.svg` | `7bcfe61adbb20478548f27949a4294f006cd97b1a23e207ae62793ecc38b5d80` |
 | `cursor` | `cursor` | `agent-cursor.svg` | `6fa750417439491bb76ef6a781f479e17d513311bf2c1f6f5d9e0d091f3ca18a` |
+| `antigravity` | `antigravity` | `agent-antigravity.svg` | `664230644f855f8767d06d2a4f7aa33e69a53795ce1e6399ddeb9200f81d3198` |
 
 ### Codex uses the OpenAI mark (UX2-03)
 
