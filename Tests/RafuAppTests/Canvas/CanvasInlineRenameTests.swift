@@ -32,6 +32,36 @@ struct CanvasInlineRenameTests {
         #expect(!takes(content: false, renaming: nil, find: true))
     }
 
+    @Test("Typing a link label never reaches a board letter, Space or Delete")
+    func linkLabelEditorOwnsTheKeys() {
+        // "cat" in the label popover added a terminal on "t", and Space was lost.
+        #expect(
+            !CanvasInlineRename.boardTakesKeys(
+                contentIsActive: false, renamingCardID: nil, isFindPresented: false,
+                isEditingLinkLabel: true))
+        #expect(
+            CanvasInlineRename.boardTakesKeys(
+                contentIsActive: false, renamingCardID: nil, isFindPresented: false,
+                isEditingLinkLabel: false))
+    }
+
+    @Test("The tool letters stay off while a link label is open and return when it closes")
+    @MainActor
+    func toolLettersFollowTheLinkLabel() {
+        let board = CanvasBoardState(document: CanvasDocument(title: "Label"))
+        #expect(CanvasToolKeyHandler.keysActive(boardFocused: true, board: board))
+        board.labelEditorConnectionID = UUID()
+        #expect(!CanvasToolKeyHandler.keysActive(boardFocused: true, board: board))
+        board.labelEditorConnectionID = nil
+        #expect(CanvasToolKeyHandler.keysActive(boardFocused: true, board: board))
+    }
+
+    @Test("The board passes the link label state to the gate")
+    func boardPassesLinkLabelState() throws {
+        let source = try Self.source("Sources/RafuApp/Canvas/Views/WorkspaceCanvasView.swift")
+        #expect(source.contains("isEditingLinkLabel: board.labelEditorConnectionID != nil"))
+    }
+
     @Test("Every board key handler checks the rename-aware gate")
     func boardKeyHandlersUseGate() throws {
         let source = try Self.source("Sources/RafuApp/Canvas/Views/WorkspaceCanvasView.swift")

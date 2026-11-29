@@ -144,7 +144,8 @@ struct CanvasCommands: Commands {
                 .keyboardShortcut(.delete, modifiers: .command)
                 .disabled(
                     board?.selectedConnection == nil || board?.contentIsActive != false
-                        || board?.renamingCardID != nil || board?.isFindPresented == true)
+                        || board?.renamingCardID != nil || board?.isFindPresented == true
+                        || board?.labelEditorConnectionID != nil)
             Divider()
             Button("Zoom to Card") {
                 if let id = board?.selection.first { board?.zoomToCard(id) }

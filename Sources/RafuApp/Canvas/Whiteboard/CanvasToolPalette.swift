@@ -226,13 +226,14 @@ struct CanvasToolPalette: View {
 enum CanvasToolKeyHandler {
     /// The letters act only while the board itself has keyboard focus, no
     /// card content is active (or about to get the keys back after a hidden
-    /// window, `CanvasContentFocusRestore`) and no card title is being
-    /// renamed.
+    /// window, `CanvasContentFocusRestore`), no card title is being renamed and
+    /// no link label is being edited.
     static func keysActive(boardFocused: Bool, board: CanvasBoardState) -> Bool {
         boardFocused
             && !CanvasContentFocusRestore.contentHoldsKeys(
                 contentIsActive: board.contentIsActive, pending: board.contentFocusToRestore)
             && board.renamingCardID == nil
+            && board.labelEditorConnectionID == nil
     }
 
     /// Returns true when the key was used. N and T are left to the board
