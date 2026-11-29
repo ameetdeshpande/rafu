@@ -61,6 +61,8 @@ struct AgentProfileRow: View {
     var home: String = NSHomeDirectory()
     var style: Style = .regular
     var showsPrimaryAction = true
+    /// The account's usage rings, in the compact style only. `nil`: no ring.
+    var usage: TerminalTitleUsageRingsValue?
     /// Empty: no More menu.
     var moreActions: [AgentProfileRowAction] = []
     let perform: (AgentProfileRowAction) -> Void
@@ -81,7 +83,7 @@ struct AgentProfileRow: View {
             HStack(spacing: RafuMetrics.space2) {
                 AgentProfileCompactSummary(
                     name: name, kind: kind, icon: icon, folderPath: folderPath, state: state,
-                    email: email, expectedSignIn: expectedSignIn, home: home)
+                    email: email, expectedSignIn: expectedSignIn, home: home, usage: usage)
                 if showsPrimaryAction {
                     primaryButton
                         .controlSize(.small)
@@ -144,6 +146,7 @@ private struct AgentProfileCompactSummary: View {
     let email: String?
     let expectedSignIn: AgentProfileSignInKind?
     let home: String
+    let usage: TerminalTitleUsageRingsValue?
 
     var body: some View {
         HStack(spacing: RafuMetrics.space2) {
@@ -167,6 +170,7 @@ private struct AgentProfileCompactSummary: View {
             .font(.caption)
             .foregroundStyle(theme.palette.textSecondary)
             .fixedSize()
+            if let usage { AgentRowUsageMark(value: usage) }
         }
         .contentShape(.rect)
         .help(tooltip)
@@ -175,7 +179,12 @@ private struct AgentProfileCompactSummary: View {
             AgentProfileStatusPresentation.accessibilityLabel(
                 name: name, kind: kind, state: state, email: email, folder: nil)
         )
-        .accessibilityValue(AgentProfileSignIn.abbreviated(folderPath, home: home))
+        .accessibilityValue(
+            [
+                AgentProfileSignIn.abbreviated(folderPath, home: home),
+                usage.map(AgentRowUsage.spokenValue),
+            ].compactMap { $0 }.joined(separator: ". ")
+        )
     }
 
     private var tooltip: String {

@@ -54,6 +54,9 @@ struct AgentsPanelView: View {
             await profiles.refreshInstalled()
         }
         .task { await integration.refreshIfStale() }
+        // The rings in the rows read the usage pipeline. One read when the data
+        // is old (the same open-time rule as the notch); no timer, no process.
+        .task { _ = NotchCompanionModel.shared.refreshUsage() }
         .onChange(of: profiles.pendingCreateRequest, initial: true) { _, requested in
             // The palette's "New Agent Profile…" asks the key window.
             guard requested, appearsActive else { return }
@@ -296,6 +299,10 @@ struct AgentsPanelView: View {
             row: row, isSelected: isSelected,
             hasFolder: session.rootURL != nil,
             hasEnsemble: session.selectedCanvas != nil,
+            showsUsage: AgentRowUsage.agentRowShowsRings(
+                account: AgentRowUsage.account(for: row.id),
+                isExpanded: row.hasChildren
+                    && expanded.contains(AgentsPanelModel.agentExpansionID(row.id))),
             actions: rosterActions(row))
     }
 
@@ -359,13 +366,17 @@ struct AgentsPanelView: View {
         let startReason = AgentsPanelModel.profileStartDisabledReason(
             row: agent, hasFolder: session.rootURL != nil, status: state.status?.state)
         return AgentProfileListRow(isSelected: reveals) { showsButton in
-            AgentProfileRow(
-                name: profileRow.name, kind: profileRow.kind, icon: profileRow.icon,
-                folderPath: profileSheets.folder(of: profileRow), state: state,
-                email: showsEmail ? state.status?.email : nil,
-                expectedSignIn: profileRow.profile?.expectedSignIn, home: profiles.home,
-                style: .compact, showsPrimaryAction: showsButton,
-                perform: { profileSheets.perform($0, on: profileRow) })
+            AgentRowUsageReader(
+                account: .agent(profileRow.kind, profileID: profileRow.profile?.id)
+            ) { usage in
+                AgentProfileRow(
+                    name: profileRow.name, kind: profileRow.kind, icon: profileRow.icon,
+                    folderPath: profileSheets.folder(of: profileRow), state: state,
+                    email: showsEmail ? state.status?.email : nil,
+                    expectedSignIn: profileRow.profile?.expectedSignIn, home: profiles.home,
+                    style: .compact, showsPrimaryAction: showsButton, usage: usage,
+                    perform: { profileSheets.perform($0, on: profileRow) })
+            }
         }
         .tag(tag)
         .contextMenu {
@@ -625,6 +636,8 @@ private struct AgentRosterListRow: View {
     let isSelected: Bool
     let hasFolder: Bool
     let hasEnsemble: Bool
+    /// False while the open row hands its rings to the Default child.
+    let showsUsage: Bool
     let actions: Actions
 
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
@@ -643,9 +656,16 @@ private struct AgentRosterListRow: View {
     }
 
     var body: some View {
+        AgentRowUsageReader(account: showsUsage ? AgentRowUsage.account(for: row.id) : nil) {
+            usage in
+            rowContent(usage: usage)
+        }
+    }
+
+    private func rowContent(usage: TerminalTitleUsageRingsValue?) -> some View {
         AgentRosterRowContent(
             row: row.launcher, needsSetup: row.needsSetup,
-            showsStateWord: !(revealsControl && row.launcher.isLaunchable)
+            showsStateWord: !(revealsControl && row.launcher.isLaunchable), usage: usage
         ) {
             if revealsControl { trailingControl }
         }
@@ -653,6 +673,7 @@ private struct AgentRosterListRow: View {
         .help(row.tooltip)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(row.accessibilityLabel)
+        .accessibilityValue(usage.map(AgentRowUsage.spokenValue) ?? "")
         .contextMenu { menuItems }
         .accessibilityActions {
             if startReason == nil {

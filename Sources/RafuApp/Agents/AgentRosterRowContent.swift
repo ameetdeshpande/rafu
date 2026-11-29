@@ -17,6 +17,8 @@ struct AgentRosterRowContent<Trailing: View>: View {
     /// the help and the accessibility label keep it. A word that asks for an
     /// action never drops.
     var showsStateWord = true
+    /// The account's usage rings (Claude Code and Codex), or `nil`: no ring.
+    var usage: TerminalTitleUsageRingsValue?
     @ViewBuilder var trailing: () -> Trailing
 
     @Environment(\.rafuTheme) private var theme
@@ -50,6 +52,7 @@ struct AgentRosterRowContent<Trailing: View>: View {
                     .lineLimit(1)
                     .fixedSize()
             }
+            if let usage { AgentRowUsageMark(value: usage) }
             trailing()
         }
         .frame(minHeight: 24)
@@ -80,9 +83,12 @@ struct AgentRosterRowContent<Trailing: View>: View {
 }
 
 extension AgentRosterRowContent where Trailing == EmptyView {
-    init(row: AgentLauncherRow, needsSetup: Bool = false, showsStateWord: Bool = true) {
+    init(
+        row: AgentLauncherRow, needsSetup: Bool = false, showsStateWord: Bool = true,
+        usage: TerminalTitleUsageRingsValue? = nil
+    ) {
         self.init(
-            row: row, needsSetup: needsSetup, showsStateWord: showsStateWord,
+            row: row, needsSetup: needsSetup, showsStateWord: showsStateWord, usage: usage,
             trailing: { EmptyView() })
     }
 }
