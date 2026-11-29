@@ -220,6 +220,9 @@ private struct TerminalGroupPaneView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
+            if let controller {
+                AgentConnectNoticeStrip(terminalID: controller.id)
+            }
             terminalContent
         }
         .rafuDeckFill(theme.palette.editorBackground, .underlay)

@@ -367,7 +367,10 @@ final class CanvasLiveBridge {
                 controller.generation == endpoint.generation,
                 let place = location(of: controller.id), place.board === board
             else { continue }
-            result[place.card.id] = Self.status(of: endpoint, at: current)
+            result[place.card.id] = CanvasLinkEndpointStatus.withToolsCheck(
+                Self.status(of: endpoint, at: current),
+                runsAntigravity: controller.observedAgentProvider == .antigravity,
+                antigravityTools: AgentIntegrationStatusStore.shared.tools.status)
         }
         return result
     }
@@ -1237,6 +1240,22 @@ final class CanvasLiveBridge {
     /// process starts in the same main-actor turn.
     func hasBootstrap(controllerID: UUID) -> Bool { directories[controllerID] != nil }
 
+    /// True when the terminal is an Ensemble terminal node.
+    func isEnsembleTerminal(_ controllerID: UUID) -> Bool { location(of: controllerID) != nil }
+
+    /// The profile account of an Ensemble node for `kind`, or `nil` for the
+    /// default account and for a terminal that is not a node.
+    func agentProfileName(controllerID: UUID, kind: AgentProfileKind) -> String? {
+        guard let place = location(of: controllerID) else { return nil }
+        let profiles = CanvasAgentProfiles.current
+        return profiles.agentName(
+            profiles.account(
+                at: CanvasAgentProfilePlace(
+                    board: place.board.id, card: place.card.id,
+                    workspace: place.session.canvas.workspace),
+                kind: kind))
+    }
+
     /// The agent CLI connected in a terminal, if any.
     func connectedProvider(controllerID: UUID) -> String? {
         guard hasLiveEndpoint(controllerID) else { return nil }
@@ -1304,7 +1323,8 @@ final class CanvasLiveBridge {
                                 board: source.board.id, card: card.id,
                                 workspace: source.session.canvas.workspace),
                             kind: kind))
-                })
+                },
+                linkReason: states[edge.id]?.reasonCode)
         }
         // Bound both the launcher response and the MCP result's second JSON encoding.
         if let encoded = try? JSONEncoder().encode(CanvasBridgeResponse(peers: peers)),

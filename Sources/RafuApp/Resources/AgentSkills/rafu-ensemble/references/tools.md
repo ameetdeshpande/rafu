@@ -91,6 +91,11 @@ drops the message and the link shows Failed; `list_connections` shows
 peer. Wait until `list_connections` shows a started peer `connected` before you
 send.
 
+A Disconnected link also has `linkReason`: `agent_not_running`,
+`tools_not_connected`, `session_ended`, `conversation_changed` or
+`connection_lost`. `tools_not_connected` means the user must connect that agent
+in Rafu; do not retry and do not restart the terminal.
+
 Codex takes a queued message as a new turn when its current turn ends. If
 Codex waits idle at its prompt and does not answer, start it with
 `terminal_send`.

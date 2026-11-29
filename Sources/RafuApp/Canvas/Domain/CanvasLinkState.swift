@@ -12,6 +12,9 @@ nonisolated enum CanvasLinkDisconnectReason: Equatable, Sendable {
     case connectionLost
     /// The terminal runs, but no agent is connected in it.
     case agentNotRunning
+    /// Antigravity runs in the terminal, but Rafu's tool entry in its tool
+    /// file is not connected, so it has no Rafu tools.
+    case toolsNotConnected
 
     var message: String {
         switch self {
@@ -19,6 +22,20 @@ nonisolated enum CanvasLinkDisconnectReason: Equatable, Sendable {
         case .conversationChanged: "The conversation changed. Start a new terminal to link it."
         case .connectionLost: "The connection was lost. Start a new terminal to link it."
         case .agentNotRunning: "Run claude, codex or agy in both terminals to use this link."
+        case .toolsNotConnected:
+            "Antigravity runs here without Rafu's tools. Connect them in Agents, then start agy again."
+        }
+    }
+
+    /// The fixed word a peer agent reads as `linkReason` in
+    /// `list_connections`.
+    var code: String {
+        switch self {
+        case .sessionEnded: "session_ended"
+        case .conversationChanged: "conversation_changed"
+        case .connectionLost: "connection_lost"
+        case .agentNotRunning: "agent_not_running"
+        case .toolsNotConnected: "tools_not_connected"
         }
     }
 }
@@ -69,6 +86,13 @@ nonisolated enum CanvasLinkState: Equatable, Sendable {
         case .live, .paused: nil
         }
     }
+
+    /// The fixed reason word for `list_connections`: only a Disconnected
+    /// link has one.
+    var reasonCode: String? {
+        if case .disconnected(let reason) = self { return reason.code }
+        return nil
+    }
 }
 
 /// What the bridge knows about one terminal end of a message link.
@@ -77,8 +101,28 @@ nonisolated enum CanvasLinkEndpointStatus: Equatable, Sendable {
     case missing
     /// A capability exists, but no agent is registered (or its heartbeat is stale).
     case notConnected
+    /// Like `notConnected`, and the terminal runs Antigravity while Rafu's
+    /// tool entry is not connected (or names another copy of Rafu).
+    case toolsNotConnected
     case connected
     case suspended(CanvasLinkDisconnectReason)
+}
+
+extension CanvasLinkEndpointStatus {
+    /// `notConnected` becomes `toolsNotConnected` when the terminal runs
+    /// Antigravity and the cached tool entry state says it has no Rafu tools.
+    /// An unknown state (never read) keeps `notConnected`: no false reason.
+    @MainActor
+    static func withToolsCheck(
+        _ status: CanvasLinkEndpointStatus, runsAntigravity: Bool,
+        antigravityTools: AntigravityToolServerSetupModel.Status
+    ) -> CanvasLinkEndpointStatus {
+        guard status == .notConnected, runsAntigravity else { return status }
+        switch antigravityTools {
+        case .notConnected, .stale: return .toolsNotConnected
+        case .unknown, .connected: return status
+        }
+    }
 }
 
 nonisolated enum CanvasLinkStateMapper {
@@ -94,6 +138,9 @@ nonisolated enum CanvasLinkStateMapper {
             if case .suspended(let reason) = status { return .disconnected(reason) }
         }
         if from == .missing || to == .missing { return .disconnected(.sessionEnded) }
+        if from == .toolsNotConnected || to == .toolsNotConnected {
+            return .disconnected(.toolsNotConnected)
+        }
         if from == .notConnected || to == .notConnected {
             return .disconnected(.agentNotRunning)
         }

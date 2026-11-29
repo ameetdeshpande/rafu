@@ -13,6 +13,13 @@ struct EditorTerminalTabContent: View {
     @Environment(\.rafuTheme) private var theme
 
     var body: some View {
+        VStack(spacing: 0) {
+            AgentConnectNoticeStrip(terminalID: controller.id)
+            terminalArea
+        }
+    }
+
+    private var terminalArea: some View {
         ZStack {
             TerminalHostView(controller: controller, theme: theme)
                 .id("\(controller.id)#\(controller.generation)")

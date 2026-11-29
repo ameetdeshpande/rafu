@@ -99,6 +99,23 @@ public nonisolated enum AntigravityToolServerConfiguration {
         return status(existing: data, cliPath: cliPath, entryName: entryName)
     }
 
+    /// The status of the file at `destination`, or `nil` when Rafu cannot
+    /// tell: a symbolic link, a file over the size bound, a file that is not
+    /// valid JSON, or a read error. A missing file is `.notConnected`. The
+    /// agent connect notice uses it, so it never shows a false alarm.
+    public static func readStatusIfKnown(destination: URL, cliPath: String, entryName: String)
+        -> Status?
+    {
+        let existing: Data?
+        do {
+            existing = try AgentHookInstaller.readConfiguration(at: destination)
+        } catch {
+            return nil
+        }
+        if let existing, (try? parse(existing)) == nil { return nil }
+        return status(existing: existing, cliPath: cliPath, entryName: entryName)
+    }
+
     // MARK: Plan, prepare, apply
 
     /// Builds the change. Writes nothing.

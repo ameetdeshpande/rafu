@@ -805,7 +805,38 @@ final class WorkspaceSession {
         terminal.sessionDidClearAttention = { [weak self] sessionID in
             self?.terminalSessionDidClearAttention(sessionID)
         }
+        terminal.sessionAgentDidChange = { [weak self] controller, cli in
+            self?.terminalAgentDidChange(controller, to: cli)
+        }
         TerminalAttentionCenter.shared.register(self)
+    }
+
+    /// An agent started or ended in one of this window's terminals: the
+    /// agent connect notice decides (and reads at most one agent's files).
+    private func terminalAgentDidChange(
+        _ controller: WorkspaceTerminalController, to cli: ConductorCLIID?
+    ) {
+        AgentConnectNoticeStore.shared.agentChanged(
+            terminalID: controller.id, to: cli,
+            isEnsemble: cli == nil
+                ? false : CanvasLiveBridge.shared.isEnsembleTerminal(controller.id),
+            hasProfile: cli.map { Self.runsWithAgentProfile(controller, cli: $0) } ?? false,
+            owner: self,
+            isCurrent: { [weak controller] in
+                controller.map { $0.noticeAgentProvider == cli } ?? false
+            })
+    }
+
+    /// True when the agent runs with an account profile: Rafu started it with
+    /// a profile folder, or its Ensemble node uses one. Hooks are read from
+    /// the default folder only, so such a terminal gets no notice.
+    private static func runsWithAgentProfile(
+        _ controller: WorkspaceTerminalController, cli: ConductorCLIID
+    ) -> Bool {
+        guard let kind = AgentsPanelModel.profileKind(for: cli) else { return false }
+        if controller.processSpec?.environment[kind.folderVariable] != nil { return true }
+        return CanvasLiveBridge.shared.agentProfileName(controllerID: controller.id, kind: kind)
+            != nil
     }
 
     /// `.bell` cleared for any reason (tab selected, session revealed,

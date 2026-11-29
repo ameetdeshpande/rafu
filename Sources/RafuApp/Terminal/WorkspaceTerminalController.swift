@@ -86,6 +86,12 @@ final class WorkspaceTerminalManager {
     @ObservationIgnored
     var sessionDidClearAttention: (@MainActor (UUID) -> Void)?
 
+    /// Invoked when a session's agent starts or ends, from the strong
+    /// signals only (`WorkspaceTerminalController.noticeAgentProvider`).
+    /// `WorkspaceSession` wires it to the agent connect notice.
+    @ObservationIgnored
+    var sessionAgentDidChange: (@MainActor (WorkspaceTerminalController, ConductorCLIID?) -> Void)?
+
     var selected: WorkspaceTerminalController? {
         sessions.first { $0.id == selectedID } ?? sessions.first
     }
@@ -604,6 +610,9 @@ final class WorkspaceTerminalManager {
         session.onAttentionCleared = { [weak self] id in
             self?.sessionDidClearAttention?(id)
         }
+        session.onAgentChange = { [weak self] controller, cli in
+            self?.sessionAgentDidChange?(controller, cli)
+        }
     }
 
     private func noteTerminalGroupMutation() {
@@ -1108,6 +1117,15 @@ final class WorkspaceTerminalController: Identifiable {
     @ObservationIgnored
     var onAttentionCleared: (@MainActor (UUID) -> Void)?
 
+    /// Invoked when `noticeAgentProvider` changes: an agent started (or
+    /// another one took over), or (`nil`) it ended. Wired by the manager in
+    /// `installCallbacks`, forwarded to the agent connect notice.
+    @ObservationIgnored
+    var onAgentChange: (@MainActor (WorkspaceTerminalController, ConductorCLIID?) -> Void)?
+    /// The last value `onAgentChange` reported, so one session gives one
+    /// edge.
+    @ObservationIgnored private var reportedAgent: ConductorCLIID?
+
     var isRunning: Bool { status == .running }
 
     var hasLiveProcess: Bool {
@@ -1348,6 +1366,7 @@ final class WorkspaceTerminalController: Identifiable {
             if processSpec.agentProvider == .antigravity {
                 CanvasLiveBridge.shared.recordAntigravityLaunch(self)
             }
+            reportAgentChangeIfNeeded()
         } else {
             let expectedGeneration = generation
             pendingShellStartup = Task { [weak self, weak view] in
@@ -1641,6 +1660,32 @@ final class WorkspaceTerminalController: Identifiable {
         var identity = agentIdentity
         identity.noteForeground(state)
         if identity != agentIdentity { agentIdentity = identity }
+        reportAgentChangeIfNeeded()
+    }
+
+    /// The agent for the connect notice: the Rafu-started provider, else
+    /// the foreground process. A title alone never counts: a shell can be
+    /// called "claude" for a moment, and a false notice is worse than a
+    /// late one. Another program in front keeps the last agent (an agent's
+    /// child can be in front for a moment); the shell in front, or the end
+    /// of the process, ends it.
+    var noticeAgentProvider: ConductorCLIID? {
+        guard hasLiveProcess else { return nil }
+        if let agentProvider { return agentProvider }
+        switch agentIdentity.foreground {
+        case .agent(let cli): return cli
+        case .other: return reportedAgent
+        case .shell, nil: return nil
+        }
+    }
+
+    /// Calls `onAgentChange` on an edge of `noticeAgentProvider` only.
+    /// Internal so tests can drive it.
+    func reportAgentChangeIfNeeded() {
+        let current = noticeAgentProvider
+        guard current != reportedAgent else { return }
+        reportedAgent = current
+        onAgentChange?(self, current)
     }
 
     // MARK: - Foreground sampling
@@ -1721,6 +1766,12 @@ final class WorkspaceTerminalController: Identifiable {
         lastOutputDate = nil
         if agentIdentity != TerminalAgentIdentityState() {
             agentIdentity = TerminalAgentIdentityState()
+        }
+        // The process is gone or going: the agent ended, whatever `status`
+        // says at this moment.
+        if reportedAgent != nil {
+            reportedAgent = nil
+            onAgentChange?(self, nil)
         }
     }
 

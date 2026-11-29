@@ -92,6 +92,9 @@ struct CanvasTerminalCard: View {
                 if pane.status == .exited, pane.runtimeKind == .ordinaryShell {
                     exitedStrip(pane, id: id)
                 }
+                if let controller, block == .live {
+                    AgentConnectNoticeStrip(terminalID: controller.id)
+                }
                 switch block {
                 case .live:
                     if let controller {
