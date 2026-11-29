@@ -301,13 +301,16 @@ nonisolated enum CanvasInlineRename {
     }
 
     /// Board shortcuts (Return, Space, Delete, arrows, Tab, N, T, ⌘A, ⌘Z)
-    /// apply only when no card content is active, no title field is open, and
-    /// the Find in Ensemble field is closed. Otherwise typing "n" in the find
-    /// field would add a note.
+    /// apply only when no card content is active, no title field is open, the
+    /// Find in Ensemble field is closed, and no link label is being edited.
+    /// Otherwise typing "n" in the find field would add a note. The link label
+    /// popover is a child of the board view, so its key presses also reach the
+    /// board's `onKeyPress` handlers: "t" added a terminal and Space was lost.
     static func boardTakesKeys(
-        contentIsActive: Bool, renamingCardID: CanvasCardID?, isFindPresented: Bool
+        contentIsActive: Bool, renamingCardID: CanvasCardID?, isFindPresented: Bool,
+        isEditingLinkLabel: Bool = false
     ) -> Bool {
-        !contentIsActive && renamingCardID == nil && !isFindPresented
+        !contentIsActive && renamingCardID == nil && !isFindPresented && !isEditingLinkLabel
     }
 }
 

@@ -493,7 +493,8 @@ struct WorkspaceCanvasView: View {
             contentIsActive: CanvasContentFocusRestore.contentHoldsKeys(
                 contentIsActive: board.contentIsActive, pending: board.contentFocusToRestore),
             renamingCardID: board.renamingCardID,
-            isFindPresented: board.isFindPresented)
+            isFindPresented: board.isFindPresented,
+            isEditingLinkLabel: board.labelEditorConnectionID != nil)
     }
 
     /// Delete reaches a selected edge even when the board has no keyboard
