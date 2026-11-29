@@ -51,7 +51,7 @@ Labels: CHECKED = seen on this Mac. DOC = in the vendor documentation, not run. 
 - `PreToolUse` and `PostToolUse` need the grouped matcher form: `{"<name>":{"PreToolUse":[{"matcher":"*","hooks":[{"type":"command","command":"...","timeout":<s>}]}]}}`. The flat form never runs (the first user test used it and the hook never ran). Default timeout 30 s. Output keys: `decision` (`allow`, `deny`, `ask`, `force_ask`), `reason`, `permissionOverrides`, `overwrite`. Payload has `toolCall{id,name,args}` and `stepIdx` besides the common fields (from the embedded documentation text in the binary, CHECKED with `strings`).
 - Hooks block the agent and must print a JSON object on standard output. There is no permission-request, notification, user-prompt, session-end or subagent event. Print mode still lists a tool that needs permission in `denied_actions`, whatever the hook says.
 - Note (2026-11-29): the activity hooks built later use the **flat** handler list for `SessionStart`, `PreInvocation`, `PostInvocation` and `Stop`; the grouped form above is for the tool events. See [`antigravity-activity-and-bridge.md`](antigravity-activity-and-bridge.md).
-- Planned Up next design (not built): Reject = a `PreToolUse` hook returning `deny`; Approve and the other options = Rafu reads the OSC 7501 `blocked:kind=permission` state and types the option number into that terminal, after it confirms the visible option text on screen. The decision record about answering requests from Up next (ADR 0042) says lasting grants are not approved from Up next unless the user decides otherwise, so options 3 and 6 stay out.
+- Up next answers (built 2026-11-30; see "Up next key press" below): the first plan was Reject = a `PreToolUse` hook returning `deny`. As built, Rafu never denies in the hook. Run and Deny are both a digit typed into the terminal ("1" and "4"). The decision record about answering requests from Up next (ADR 0042) says lasting grants are not approved from Up next unless the user decides otherwise, so options 3 and 6 stay out.
 
 ### OSC 7501 terminal status (CHECKED with `AGY_CLI_OSC7501=on`)
 
@@ -62,7 +62,7 @@ Labels: CHECKED = seen on this Mac. DOC = in the vendor documentation, not run. 
 
 ### Captures for the Up next key press (2026-11-29 and 2026-11-30, `agy` 1.5.20)
 
-Source: the hand captures in the advisor brief `.rafu/briefs/agy-2-hooks-upnext-brief.md` (sections "Capture results"), done by the user in Rafu Lightning board terminals. Last verified: macOS 26 / Swift 6.2 baseline per the coordinator; the `agy` facts are from those captures. The Up next key-press answers are still **not built**.
+Source: the hand captures in the advisor brief `.rafu/briefs/agy-2-hooks-upnext-brief.md` (sections "Capture results"), done by the user in Rafu Lightning board terminals. Last verified: macOS 26 / Swift 6.2 baseline per the coordinator; the `agy` facts are from those captures. The Up next key-press answers were built on 2026-11-30 (next section).
 
 - **Modes.** `agy` has `accept-edits`, `auto` and `plan`. There is no mode called "default".
 - **Start-up status.** Every start emits OSC 7501 `state=blocked:kind=auth` with the message "Sign in required", then `idle` (within about 1.3 KB of output), **also when signed in**. A handler must not show "Needs you" for an auth block that is followed by idle.
@@ -72,6 +72,39 @@ Source: the hand captures in the advisor brief `.rafu/briefs/agy-2-hooks-upnext-
 - **A `PreToolUse` hook that prints `{}` blocks the tool in every mode** ("pre-tool hook did not allow"), for a command and for a file create. **`{"decision":"allow"}` is the pass-through:** `agy` asks, or does not ask, exactly as with no hook (accept-edits: the command still asks, the file create does not). So the pass-through constant for a future answer hook is `{"decision":"allow"}`, never `{}`. This corrects the old note above that said only "allow does not skip the question".
 - **Hook payload (names only).** Top keys: `artifactDirectoryPath`, `conversationId`, `cwd`, `hookEventName`, `lastUserInput`, `modelName`, `stepIdx`, `toolCall`, `transcriptPath`, `workspacePaths`. Tools: `run_command` (args `CommandLine`, `WaitMsBeforeAsync`, `toolSummary`); `write_file` (args `Path`, `Content`, plus `Overwrite` and `ArtifactMetadata`); `read_file` (args `Path`). The MCP tool name was not captured. The OSC message stays "Approve Bash" for `run_command`.
 - **Not verified.** What `agy` does when a hook times out, crashes or prints nothing (the brief asks that it be checked and documented; no result is in the handoff). The activity hooks that Rafu builds print `{}` for `SessionStart`, `PreInvocation`, `PostInvocation` and `Stop`, not for `PreToolUse`; indirect evidence (2026-11-29/30) says `{}` does not block on those events: with Rafu's activity hooks installed, `agy` sessions ran prompts, commands and edits normally and Rafu showed Working and Done. A direct capture of each event is still open.
+
+### Up next key press (built 2026-11-30)
+
+Code: `Sources/RafuCore/AgentTracking/AntigravityPermissionDialog.swift` (dialog reader and the three-way match), `Sources/RafuApp/AgentTracking/AntigravityRequestCoordinator.swift`, `Sources/RafuAgentEventHelper/AgentEventHelper.swift` (answer mode), `Sources/RafuCore/AgentTracking/AgentHookAntigravityInput.swift` (the pass-through output). The facts about `agy` itself are in the captures above; this section records how Rafu uses them. Verified against the code on `main`; the end-to-end hand test in Rafu Lightning is still open (see below).
+
+**CLI facts the design stands on (`agy` 1.5.20, CHECKED by hand capture):**
+
+- One digit answers the dialog at once. Return is not needed.
+- A `PreToolUse` hook that prints `{}` blocks the tool in every mode. `{"decision":"allow"}` is the pass-through: `agy` asks exactly as with no hook.
+- The default OSC 7501 message for a command question includes the command: `Approve Bash: <command>`. `AGY_CLI_OSC7501_MESSAGES=brief` removes it, so the message is only `Approve Bash`.
+
+**Rules as built:**
+
+- Run types the digit "1". Deny types the digit "4". Rafu does not press Return. Option 2 (allow in this conversation) is hidden. Option 3 (persist to `settings.json`) is never offered.
+- Rafu types a key only when all three agree, checked again in one main-actor turn (no suspension) at the moment of the click:
+  1. The OSC 7501 status is `blocked:kind=permission` and the message is exactly `Approve Bash` or `Approve Bash: <command>`.
+  2. The newest answer-mode `PreToolUse` event of the session in that terminal. The session is found by the process chain, never by the folder. The event must not be older than the end of the last question in that terminal.
+  3. A fresh read of the screen shows the one four-row command dialog.
+- The command from the hook must match the command on the screen exactly, spaces included. Only a row join may hide white space. A command cut with `...`, or a second request row, title row or rule row in the block, gives a notice only (the row says "Open terminal").
+- The `agy` process named in the event must still be alive, so a digit is never typed at a shell prompt.
+- Only `run_command` is answerable. Its label in the status message is "Bash". Every other tool is a notice.
+- After the key: if the question has not changed after 2 s, the row says "Could not answer. Open the terminal." No second key is sent.
+- The answer hook prints `{"decision":"allow"}` first, before it reads anything (never `{}`, which blocks in every mode). It drains standard input on every path, so `agy` never writes into a closed pipe. It writes the event only while Rafu holds a separate watch lock (folder `answers-antigravity/`, folder mode 0700, file mode 0600, atomic write, nothing logged). It never waits and never reads an answer.
+- Settings: the "Answers from Up next" switch is off by default. The Antigravity answer hook has its own reviewed Connect and Disconnect. It writes only the `rafu-answers` group (`rafu-lightning-answers` for Rafu Lightning) in `~/.gemini/config/hooks.json`.
+- Inherent race: bytes that Rafu has not yet read from the terminal are not on Rafu's screen. If the user answers in the terminal in the same few milliseconds as the click, the digit can reach the next input. The checks make this window small. They do not make it zero.
+
+**Open hand tests (do each after every `agy` update):**
+
+- What `agy` does when a hook prints nothing or times out. Probably it blocks (fails closed). The review text in Settings tells the user to Disconnect before removing Rafu.
+- Whether `allow` behaves the same in the Antigravity desktop app and editor. They read the same `hooks.json`.
+- End-to-end Run and Deny in Rafu Lightning.
+
+The earlier hand tests for this feature (one digit or Return, the dialog rows, the neutral hook output, the OSC order between two asks, the 500-character message, the tool name to label table) are done. Their results are in the captures section above.
 
 ### Usage
 
@@ -105,5 +138,5 @@ swift test --filter AntigravityAdapterTests
 
 - Code: `Sources/RafuApp/Conductor/Adapters/AntigravityAdapter.swift`, `Sources/RafuApp/Terminal/AgentTerminalLaunchService.swift`, `Sources/RafuCore/CanvasBridge/CanvasAgentTools.swift` (`CanvasAgentLaunch`), `Sources/RafuApp/Support/AgentIdentity.swift`.
 - Notes: [`antigravity-folder-trust-answer.md`](antigravity-folder-trust-answer.md), [`agent-history.md`](agent-history.md) (Antigravity section), [`conductor-cli-capability-matrix.md`](conductor-cli-capability-matrix.md), [`agent-cli-commands.md`](agent-cli-commands.md).
-- Decision records (accepted 2026-11-29): Antigravity as a supported agent ([`0050`](../decisions/0050-antigravity-as-a-supported-agent.md), which also adds an eighth CLI to the roster of ADR 0018), the hidden usage run ([`0051`](../decisions/0051-hidden-antigravity-usage-run.md)), and the Up next key press (amendment to [`0042`](../decisions/0042-answer-agent-requests-from-up-next.md)). The record about Antigravity in Meetings is still a draft.
+- Decision records (accepted 2026-11-29): Antigravity as a supported agent ([`0050`](../decisions/0050-antigravity-as-a-supported-agent.md), which also adds an eighth CLI to the roster of ADR 0018), the hidden usage run ([`0051`](../decisions/0051-hidden-antigravity-usage-run.md)), and the Up next key press (amendment to [`0042`](../decisions/0042-answer-agent-requests-from-up-next.md), built 2026-11-30). The record about Antigravity in Meetings is still a draft.
 - Phase: [`../plans/phases/ensemble-canvas.md`](../plans/phases/ensemble-canvas.md), status 2026-11-29.

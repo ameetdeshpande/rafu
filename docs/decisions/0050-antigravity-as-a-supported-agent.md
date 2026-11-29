@@ -6,8 +6,9 @@
   **Built later on 2026-11-29:** the activity hooks, the OSC 7501 handler, session end by process exit, the global
   tool-server entry (inert unless three gates hold), `agent_configure` for `agy` (effort in place, model by resume)
   and the official icon; see [`antigravity-activity-and-bridge.md`](../references/antigravity-activity-and-bridge.md).
-  Not built: the Up next answers (see the amendment of the same date in the decision about answering agent requests
-  from the Up next row, 0042). Hand tests T-A1 to T-A4 are open (see "Open"). Antigravity as a
+  **Built on 2026-11-30:** the Up next answers and their answer hook (the `PreToolUse` entry `rafu-answers`; see the
+  amendment in the decision about answering agent requests from the Up next row, 0042, section "Built form"). Hand
+  tests T-A1 to T-A4 are open (see "Open"). Antigravity as a
   meeting agent is **not** part of this record; it stays a draft.
 - **Date:** 2026-11-29
 - **Amends in words:** the roster of the decision about external agent CLIs in the Ensemble
@@ -108,7 +109,9 @@ Two existing rules are touched:
    Rafu never answers the folder-trust dialog of another agent. For Claude Code the rule of the decision about live
    session links (0026) is unchanged: Rafu never answers it.
 10. **One account.** The agent-profiles work (0053) shows no profile choice for Antigravity.
-11. **Up next answers.** See the amendment of the same date in 0042. Lasting grants stay off.
+11. **Up next answers.** See the amendment of the same date in 0042. Lasting grants stay off. The answer hook now
+    exists (built 2026-11-30): a `PreToolUse` entry that prints `{"decision":"allow"}` and never waits; Rafu types one
+    digit into the terminal after a check.
 
 ## Alternatives considered
 

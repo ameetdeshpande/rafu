@@ -1,7 +1,8 @@
 # ADR 0042: Answer agent requests from the Up next row
 
-- **Status:** Amended 2026-11-29 (Antigravity answers by a checked key press, and answers by voice; both accepted,
-  neither built; see the last two amendments). Amended 2026-11-22 (every prompt shows; question sets answer in Rafu; lasting grants pending the
+- **Status:** Amended 2026-11-30 (the Antigravity key-press answers are built; see "Built form" in that amendment).
+  Amended 2026-11-29 (Antigravity answers by a checked key press, and answers by voice; both accepted; voice is
+  built, the key press was built on 2026-11-30; see the last two amendments). Amended 2026-11-22 (every prompt shows; question sets answer in Rafu; lasting grants pending the
   user's decision, see the last amendment). Accepted (2026-11-20) on the user's direction (answer an agent's approval request from the Up next row
   of the notch, the island card or the menu bar card, with no trip to the terminal). Amended the same day after a
   read-only review (the full command always shows, more terminal-only cases, file changes are terminal-only, and a
@@ -375,7 +376,7 @@ run passed in its worktree; counts were not supplied. Coordinator runs on `main`
 ## Amendment: Antigravity requests answer from Up next by a checked key press (2026-11-29)
 
 On the user's direction: "we'd need the same approve, reject, other options in up next ... for AGY". Accepted;
-**not built**. The decision about Antigravity as a supported agent
+**built 2026-11-30** (see "Built form" at the end of this amendment, which changes items 1 to 3, 7 and the open hand tests). The decision about Antigravity as a supported agent
 ([`0050-antigravity-as-a-supported-agent.md`](0050-antigravity-as-a-supported-agent.md)) holds the agent facts.
 
 **Why this needs a decision.** Decision 2 says: "The answer goes on the agent's own channel, never as keystrokes."
@@ -445,14 +446,53 @@ in Rafu for tools that `agy` would run with no question); screen read only, no h
 or is cut on the screen); OSC 7501 only, with "Needs you" and "Open terminal" (the safe fallback, and what ships
 until this amendment is built); `agy acp` (rejected for now: it is not a visible terminal).
 
-Open hand tests: T-D1 (does one digit answer at once, or is Return needed), T-D2 (the exact rows of the command,
-file-edit and tool-server dialogs at 80 and 120 columns), T-D3 (the neutral hook output in `default`, `accept-edits`,
-`auto` and `plan` mode), T-D4 (the OSC sequence between two requests in a row), T-D5 (the OSC message for a command of
-500 characters), T-D6 (the table of tool name to label).
+Hand tests T-D1 to T-D6 (one digit or Return, the dialog rows, the neutral hook output, the OSC order between two
+requests, the 500-character message, the tool name to label table) are done. The results are in
+[`antigravity-cli.md`](../references/antigravity-cli.md).
+
+### Built form (2026-11-30)
+
+Built as decided, with these exact rules. Where they differ from items 1 to 3 and 7 above, this text wins.
+
+- **Keys.** Run types the digit "1". Deny types the digit "4". There is no Return. Option 2 is hidden. Option 3
+  (persist to `settings.json`) is never offered. One digit answers at once (T-D1).
+- **The neutral hook output exists.** It is `{"decision":"allow"}`. An empty object `{}` blocks the tool in every mode
+  (T-D3), so the answer hook never prints `{}`. The condition in item 2 ("if no output is neutral, the answer hook is
+  not built") is met.
+- **When a key is typed.** Only when, in one main-actor turn, three things agree:
+  1. The OSC 7501 status is `blocked:kind=permission` and the message is exactly `Approve Bash` or `Approve Bash:
+     <command>`. The default form includes the command. `AGY_CLI_OSC7501_MESSAGES=brief` removes it. The brief form
+     is now answerable, because the hook and the fresh screen read name the command. This changes the "brief" case of
+     item 7.
+  2. The newest answer-mode `PreToolUse` event of the session in that terminal. The session is found by the process
+     chain, never by the folder. It must not be older than the end of the last question.
+  3. A fresh screen read shows the one four-row command dialog.
+- **Exact match.** The command from the hook must equal the command on the screen, spaces included. Only a row join
+  may hide white space. A command cut with `...`, or a second request row, title row or rule row in the block, gives a
+  notice only ("Open terminal").
+- **Process alive.** The `agy` process of the event must still run.
+- **After the key.** If the question has not changed after 2 s, the row says "Could not answer. Open the terminal." No
+  second key is sent.
+- **Only `run_command` is answerable** (status label "Bash"). Other tools are notices.
+- **The answer hook.** It prints `{"decision":"allow"}` first, before it reads anything. It drains standard input on
+  every path. It writes the event only while Rafu holds a separate watch lock (folder `answers-antigravity/`, mode
+  0700; file mode 0600; atomic; nothing logged). It never waits.
+- **Settings.** "Answers from Up next" is off by default. The Antigravity answer hook has its own reviewed Connect and
+  Disconnect. It writes only the `rafu-answers` group (`rafu-lightning-answers` for Rafu Lightning) in
+  `~/.gemini/config/hooks.json`.
+- **The race that remains.** Bytes that Rafu has not yet read from the terminal are not on Rafu's screen. If the user
+  answers in the terminal in the same few milliseconds as the click, the digit can reach the next input. This is the
+  accepted risk named above. The checks make the window small, not zero.
+
+Still open (hand tests; check again after each `agy` update): what `agy` does when a hook prints nothing or times out
+(probably it blocks and fails closed; the review text tells the user to Disconnect before removing Rafu); whether
+`allow` behaves the same in the Antigravity desktop app and editor, which read the same `hooks.json`; and Run and Deny
+end to end in Rafu Lightning. Detail: [`antigravity-cli.md`](../references/antigravity-cli.md), section "Up next key
+press".
 
 ## Amendment: answers by voice (2026-11-29)
 
-On the user's direction (voice decision 6 of 2026-11-29: yes, Up next answers by voice now). Accepted; **built on `main` (2026-11-29)** for Claude Code and Codex (the Antigravity key-press amendment above stays not built). Built form: the Confirm card shows the whole request or voice refuses, the request is read again before `choose`, and the card has Cancel as the default button; see [`voice-app-tools-built.md`](../references/voice-app-tools-built.md).
+On the user's direction (voice decision 6 of 2026-11-29: yes, Up next answers by voice now). Accepted; **built on `main` (2026-11-29)** for Claude Code and Codex (the Antigravity key-press amendment above was built later, on 2026-11-30; voice for Antigravity still waits, see item 7). Built form: the Confirm card shows the whole request or voice refuses, the request is read again before `choose`, and the card has Cancel as the default button; see [`voice-app-tools-built.md`](../references/voice-app-tools-built.md).
 This amends the decision about voice through the live voice service
 ([`0035-voice-through-gpt-live.md`](0035-voice-through-gpt-live.md), amendment of the same date) and uses the answer
 path of this record with no change.
