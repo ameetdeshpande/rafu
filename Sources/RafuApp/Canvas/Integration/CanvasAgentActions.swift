@@ -861,10 +861,10 @@ enum CanvasAgentActions {
                 "Added a stopped terminal \"\(card.title)\".", state: "stopped", card: card,
                 call: call, caller: caller)
         }
+        let startsAntigravity = CanvasAgentLaunch.startsAntigravity(
+            agent: call.agent, command: call.command)
         let report = try await start(
-            card, line: line, caller: caller,
-            startsAntigravity: CanvasAgentLaunch.startsAntigravity(
-                agent: call.agent, command: call.command))
+            card, line: line, caller: caller, startsAntigravity: startsAntigravity)
         // A fresh node holds no lines, so its first line is always queued. If that
         // ever changed, the node exists: report it instead of an error that
         // would promise "no node behind".
@@ -885,9 +885,39 @@ enum CanvasAgentActions {
             message +=
                 " Codex starts with full access: no approval prompts and no sandbox. The node shows a Full access badge."
         }
+        if startsAntigravity,
+            let warning = antigravityToolsWarning(await currentAntigravityToolsStatus())
+        {
+            message += " " + warning
+        }
         return linked(
             message, state: report.running ? "running" : "stopped", card: card, call: call,
             caller: caller)
+    }
+
+    /// The sentence `terminal_create` adds when it starts Antigravity while
+    /// Rafu's tool entry is not connected (or names another copy of Rafu).
+    /// `nil` when the entry is connected or its state is not known.
+    static func antigravityToolsWarning(_ status: AntigravityToolServerSetupModel.Status)
+        -> String?
+    {
+        switch status {
+        case .notConnected, .stale: antigravityToolsWarningText
+        case .connected, .unknown: nil
+        }
+    }
+
+    static let antigravityToolsWarningText =
+        "Antigravity starts without Rafu's tools: the user did not connect them. It cannot answer through send_message. Tell the user to select Connect in Rafu's Agents pane."
+
+    /// The cached tool entry state; one read of the tool file when it was
+    /// never read in this run. Writes nothing.
+    private static func currentAntigravityToolsStatus() async
+        -> AntigravityToolServerSetupModel.Status
+    {
+        let tools = AgentIntegrationStatusStore.shared.tools
+        if tools.status == .unknown { await tools.refresh() }
+        return tools.status
     }
 
     /// The shell line a `terminal_create` call types, or nil when it starts no

@@ -1055,6 +1055,26 @@ struct CommandPaletteView: View {
             commands.append(contentsOf: agentProfileTerminalCommands(option))
         }
 
+        // "Connect <Agent> to Rafu…" while an installed agent has an open
+        // setup need (cached state, no file read): the same combined Connect
+        // as the Agents pane, with its review.
+        let installedAgents = (AgentAvailabilityStore.shared.options ?? [])
+            .filter { $0.installedExecutableURL != nil }.map(\.id)
+        for cli in AgentIntegrationStatusStore.shared.openNeeds(installed: installedAgents) {
+            commands.append(
+                .init(
+                    id: "agent-setup.connect.\(cli.rawValue)",
+                    title: "Connect \(cli.displayName) to Rafu…",
+                    symbolName: "circle.dashed",
+                    keywords: ["agent", "setup", "connect", "hooks", "skills", cli.displayName],
+                    agent: cli
+                ) {
+                    dismiss()
+                    AgentConnectNoticeStore.shared.requestConnect(cli, session: session)
+                }
+            )
+        }
+
         // Agents and their profiles live in the Agents pane; these show it.
         commands.append(contentsOf: [
             .init(

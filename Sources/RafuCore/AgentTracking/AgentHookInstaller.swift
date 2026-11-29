@@ -58,6 +58,26 @@ public enum AgentHookInstaller {
             identity: identity)
     }
 
+    /// Whether the provider file has Rafu's activity entries, or `nil` when
+    /// Rafu cannot tell: a symbolic link, a file over the size bound, a file
+    /// that is not valid JSON, or a read error. A missing file is `false`.
+    /// The agent connect notice uses it, so a file Rafu cannot read never
+    /// shows as "not connected". It reads one file and writes nothing.
+    public static func activityConnection(
+        provider: AgentHookProvider, destination: URL, paths: AgentTrackingPaths,
+        identity: RafuAppIdentity = .current
+    ) -> Bool? {
+        let existing: Data?
+        do {
+            existing = try readConfiguration(at: destination)
+        } catch {
+            return nil
+        }
+        if let existing, (try? AgentHookConfiguration.parse(existing)) == nil { return nil }
+        return AgentHookConfiguration.isConnected(
+            provider: provider, existing: existing, helper: paths.helper, identity: identity)
+    }
+
     /// Whether the Claude Code file at `destination` has the answer entry.
     /// `false` when unreadable.
     public static func isAnswerConnected(destination: URL, paths: AgentTrackingPaths) -> Bool {

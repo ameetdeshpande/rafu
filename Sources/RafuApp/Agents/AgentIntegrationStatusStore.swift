@@ -291,6 +291,42 @@ final class AgentIntegrationStatusStore {
         checkedAt = now()
     }
 
+    /// Reads the files of one agent only, off the main actor: its hook
+    /// file, its skill files and, with `includeTools`, the Antigravity tool
+    /// file. The agent connect notice calls it at an agent start. A piece
+    /// Rafu cannot read (a link, a file over 1 MB, not valid JSON, a read
+    /// error) is left out of the result and keeps its cached state, so it
+    /// never shows as "not connected". Writes nothing.
+    func refresh(_ cli: ConductorCLIID, includeTools: Bool) async
+        -> [AgentSetupPiece: AgentSetupPieceState]
+    {
+        guard let target = AgentSetupTarget.target(for: cli) else { return [:] }
+        var result: [AgentSetupPiece: AgentSetupPieceState] = [:]
+        if let provider = target.hookProvider {
+            let connected = await AgentHookSetupIO.activityConnection(
+                provider: provider, destination: hooks.destination(for: provider),
+                paths: activityStore.paths)
+            if let connected {
+                hooks.noteActivityConnection(provider, connected: connected)
+                result[.activity] = connected ? .inPlace : .missing
+            }
+        }
+        if includeTools, target.hasToolEntry {
+            let status = await AntigravityToolServerSetupIO.statusIfKnown(
+                destination: tools.destination, cliPath: cliPath, entryName: tools.entryName)
+            if let status {
+                tools.noteStatus(status)
+                result[.tools] = pieceState(.tools, for: cli)
+            }
+        }
+        if let destination = target.skillDestination {
+            let read = await readSkills(at: destination)
+            skills[cli] = read
+            if case .plans = read { result[.skills] = read.pieceState }
+        }
+        return result
+    }
+
     private func loadedCatalogs() throws -> [ConductorBundledSkillCatalog] {
         if let catalogs { return catalogs }
         let loaded = try catalogsProvider()

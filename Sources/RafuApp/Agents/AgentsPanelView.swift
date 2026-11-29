@@ -60,6 +60,12 @@ struct AgentsPanelView: View {
             profiles.pendingCreateRequest = false
             profileSheets.openCreate()
         }
+        .onChange(of: AgentConnectNoticeStore.shared.connectRequest, initial: true) {
+            // Connect… in a terminal's setup notice, or the palette.
+            if let cli = AgentConnectNoticeStore.shared.takeConnectRequest(owner: owner) {
+                connectFromCard(cli)
+            }
+        }
         .agentProfileSheets(profileSheets)
         .background { setupSheetHost }
         .background { answersSheetHost }
@@ -167,8 +173,11 @@ struct AgentsPanelView: View {
                 Task { await profiles.scanFoundFolders() }
             }
             Divider()
-            Button("Show Setup Notices Again") { setupCardDismissed = false }
-                .disabled(!setupCardDismissed)
+            Button("Show Setup Notices Again") {
+                setupCardDismissed = false
+                AgentConnectNoticeStore.shared.resetShown()
+            }
+            .disabled(!setupCardDismissed && !AgentConnectNoticeStore.shared.hasShownKeys)
         } label: {
             Label("More", systemImage: "ellipsis.circle")
                 .labelStyle(.iconOnly)

@@ -110,6 +110,15 @@ final class AgentHookSetupModel {
         if case .failure = refresh { message = Self.helperRefreshFailure }
     }
 
+    /// Records one provider's state from a single-file read (the agent
+    /// connect notice). Writes no file.
+    func noteActivityConnection(_ provider: AgentHookProvider, connected: Bool) {
+        statuses[provider] = connected ? .connected : .notConnected
+        if store.connectedProviders.contains(provider) != connected {
+            store.setConnected(provider, connected)
+        }
+    }
+
     /// The fixed Settings sentence when the helper refresh fails. It names no
     /// path and no file content.
     static let helperRefreshFailure =
@@ -260,6 +269,15 @@ nonisolated enum AgentHookSetupIO {
                     provider: provider, destination: destination, paths: paths)
             )
         }
+    }
+
+    /// One provider file; `nil` when Rafu cannot read it.
+    @concurrent
+    static func activityConnection(
+        provider: AgentHookProvider, destination: URL, paths: AgentTrackingPaths
+    ) async -> Bool? {
+        AgentHookInstaller.activityConnection(
+            provider: provider, destination: destination, paths: paths)
     }
 
     @concurrent

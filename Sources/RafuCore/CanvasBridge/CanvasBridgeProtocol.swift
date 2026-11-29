@@ -152,11 +152,16 @@ public nonisolated struct CanvasBridgePeer: Codable, Hashable, Sendable {
     /// The agent profile (account) name of the peer's agent, or `nil` for the
     /// default account. A name only: never a folder or an email.
     public var profile: String?
+    /// Why a Disconnected link is down, as a fixed word: `agent_not_running`,
+    /// `tools_not_connected`, `session_ended`, `conversation_changed` or
+    /// `connection_lost`. `nil` for any other state. An older reader ignores
+    /// it.
+    public var linkReason: String?
 
     public init(
         id: String, title: String, kind: String, connected: Bool, provider: String? = nil,
         mention: String? = nil, linkState: String? = nil, pending: Int? = nil,
-        lastDelivery: String? = nil, profile: String? = nil
+        lastDelivery: String? = nil, profile: String? = nil, linkReason: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -168,6 +173,7 @@ public nonisolated struct CanvasBridgePeer: Codable, Hashable, Sendable {
         self.pending = pending
         self.lastDelivery = lastDelivery
         self.profile = profile
+        self.linkReason = linkReason
     }
 
     /// A display-name alias, not an identity. Duplicate aliases require an explicit peer ID.

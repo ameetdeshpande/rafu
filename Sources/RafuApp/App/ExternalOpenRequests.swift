@@ -119,6 +119,9 @@ final class RafuAppDelegate: NSObject, NSApplicationDelegate {
         // Replaces a stale installed hook helper after an app update, only
         // when a provider is connected. Never installs or changes hooks.
         AgentHookSetupModel.refreshHelperAtLaunch()
+        // The "agent is not connected" notice in terminals. Reads nothing
+        // now; only an agent start can read that agent's files.
+        AgentConnectNoticeStore.shared.activate()
         // After the companion activates: a usage link that arrived during
         // launch can now show the menu bar card or the panel.
         UsageDeepLink.launchDidFinish()

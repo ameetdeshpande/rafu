@@ -45,6 +45,12 @@ final class AntigravityToolServerSetupModel {
         status = Self.status(result)
     }
 
+    /// Records the state from a single-file read (the agent connect
+    /// notice). Writes no file.
+    func noteStatus(_ status: AntigravityToolServerConfiguration.Status) {
+        self.status = Self.status(status)
+    }
+
     /// Builds the reviewed change. Writes nothing.
     func prepare(removing: Bool) {
         guard !isBusy else { return }
@@ -127,6 +133,15 @@ nonisolated enum AntigravityToolServerSetupIO {
         -> AntigravityToolServerConfiguration.Status
     {
         AntigravityToolServerConfiguration.readStatus(
+            destination: destination, cliPath: cliPath, entryName: entryName)
+    }
+
+    /// `nil` when Rafu cannot read the file.
+    @concurrent
+    static func statusIfKnown(destination: URL, cliPath: String, entryName: String) async
+        -> AntigravityToolServerConfiguration.Status?
+    {
+        AntigravityToolServerConfiguration.readStatusIfKnown(
             destination: destination, cliPath: cliPath, entryName: entryName)
     }
 
