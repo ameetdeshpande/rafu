@@ -159,6 +159,7 @@ nonisolated struct UsageAccountReader: Sendable {
             if Task.isCancelled { break }
             guard enabled.contains(profile.kind.usageProvider) else { continue }
             let account = profile.accountID
+            var noLimitCredit: String?
             if connected.contains(account), connectedReads < Self.maximumConnectedReads,
                 hasConsent(account)
             {
@@ -170,15 +171,21 @@ nonisolated struct UsageAccountReader: Sendable {
                 case .failed:
                     result.failedConnected.insert(account)
                     continue
-                case .noLimitWindows:
+                case .noLimitWindows(let credit):
                     result.noLimitAccounts.insert(account)
+                    noLimitCredit = credit
                 case .credentialMissing:
                     result.missingCredential.insert(account)
                 case .useLocalFiles:
                     break
                 }
             }
-            if let reading = readOne(profile, now: now) { result.readings.append(reading) }
+            let local = readOne(profile, now: now)
+            if let credit = noLimitCredit {
+                result.readings.append(Self.withCredit(credit, local, profile, now: now))
+            } else if let local {
+                result.readings.append(local)
+            }
         }
         return result
     }
@@ -188,8 +195,9 @@ nonisolated struct UsageAccountReader: Sendable {
         case failed
         case useLocalFiles
         /// The service answered with no 5-hour or weekly limit: the local
-        /// numbers show, with a plain note, never 0 % or an error.
-        case noLimitWindows
+        /// numbers show, with a plain note, never 0 % or an error. `credit`
+        /// is the monthly credit line when the answer has one.
+        case noLimitWindows(credit: String?)
         /// The profile's sign-in is not there: local numbers, and Settings
         /// says "Connect again".
         case credentialMissing
@@ -220,11 +228,14 @@ nonisolated struct UsageAccountReader: Sendable {
             }
         do {
             let snapshot = try await strategy.fetch(context)
+            if snapshot.windows.isEmpty { return .noLimitWindows(credit: snapshot.costLine) }
             return .reading(
                 UsageAccountReading(snapshot: Self.tagged(snapshot, profile), observedAt: now))
         } catch {
             if Task.isCancelled { return .failed }
-            if error as? ClaudeOAuthStrategyError == .noLimitWindows { return .noLimitWindows }
+            if error as? ClaudeOAuthStrategyError == .noLimitWindows {
+                return .noLimitWindows(credit: nil)
+            }
             return strategy.shouldFallback(on: error) ? .useLocalFiles : .failed
         }
     }
@@ -272,6 +283,26 @@ nonisolated struct UsageAccountReader: Sendable {
             values.isSymbolicLink != true, values.isDirectory == true
         else { return nil }
         return url
+    }
+
+    /// The local reading of an account with the monthly credit line set on
+    /// it, or a reading that has only the credit line when there is no
+    /// local reading.
+    private static func withCredit(
+        _ credit: String, _ local: UsageAccountReading?, _ profile: UsageAccountProfile, now: Date
+    ) -> UsageAccountReading {
+        guard let local else {
+            let snapshot = UsageSnapshot(
+                providerID: profile.kind.usageProvider, windows: [], costLine: credit,
+                identity: nil, source: .providerAPI)
+            return UsageAccountReading(snapshot: tagged(snapshot, profile), observedAt: now)
+        }
+        let source = local.snapshot
+        var snapshot = UsageSnapshot(
+            providerID: source.providerID, windows: source.windows, costLine: credit,
+            identity: source.identity, source: source.source)
+        snapshot.accountID = source.accountID
+        return UsageAccountReading(snapshot: snapshot, observedAt: local.observedAt)
     }
 
     private static func tagged(_ snapshot: UsageSnapshot, _ profile: UsageAccountProfile)
