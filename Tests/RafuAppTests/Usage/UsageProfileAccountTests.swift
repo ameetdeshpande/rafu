@@ -562,8 +562,7 @@ private func profile(_ kind: AgentProfileKind, folder: String = "/tmp/rafu-test-
     }
 
     @Test func anAnswerWithNoLimitWindowsShowsTheLocalNumbersAndSaysSo() async throws {
-        // The real answer for a spend-credit account is not verified; an
-        // answer with none of the known lanes stands in for it.
+        // An answer with no lane and no credit block at all.
         let transport = RecordingTransport()
         transport.forcedBody.withLock { $0 = "{}" }
         #expect(throws: ClaudeOAuthStrategyError.noLimitWindows) {
@@ -585,6 +584,62 @@ private func profile(_ kind: AgentProfileKind, folder: String = "/tmp/rafu-test-
         #expect(UsageAccountConnectText.noLimitWindows.contains("no 5-hour or weekly limit"))
         // The default account keeps its rule: no fallback on this answer.
         #expect(!ClaudeOAuthStrategy().shouldFallback(on: ClaudeOAuthStrategyError.noLimitWindows))
+    }
+
+    private static let creditOnlyJSON =
+        #"{"five_hour":null,"seven_day":null,"limits":[],"spend":{"enabled":true,"limit":{"amount_minor":15000,"currency":"USD","exponent":2},"used":{"amount_minor":0,"currency":"USD","exponent":2}}}"#
+
+    private func creditReader(
+        transport: RecordingTransport, localLines: [String] = []
+    ) -> UsageAccountReader {
+        UsageAccountReader(
+            readCodex: { _ in nil }, readClaude: { _, _ in localLines },
+            hasConsent: { _ in true },
+            resolveCredential: { _, _ in .token(envelope("t")) },
+            httpClients: UsageAccountHTTPClients(make: { transport.client() }))
+    }
+
+    @Test func aCreditOnlyAnswerGivesAReadingWithTheCreditLineAndNoLocalFiles() async throws {
+        let transport = RecordingTransport()
+        transport.forcedBody.withLock { $0 = Self.creditOnlyJSON }
+        let account = profile(.claude)
+
+        let result = await creditReader(transport: transport).read(
+            [account], enabled: [.claude], connected: [account.accountID], now: now)
+
+        #expect(result.noLimitAccounts == [account.accountID])
+        #expect(result.failedConnected.isEmpty)
+        let reading = try #require(result.readings.first)
+        #expect(result.readings.count == 1)
+        #expect(reading.snapshot.account == account.accountID)
+        #expect(reading.snapshot.windows.isEmpty)
+        #expect(reading.snapshot.costLine?.hasPrefix("Usage credits ") == true)
+        #expect(reading.snapshot.costLine?.contains("150") == true)
+        #expect(reading.observedAt == now)
+    }
+
+    @Test func aCreditOnlyAnswerPutsTheCreditLineOnTheLocalReading() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(
+            path: "rafu-profile-credit-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(
+            at: folder.appending(path: "projects"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let account = UsageAccountProfile(id: UUID(), kind: .claude, folder: folder.path)
+        let transport = RecordingTransport()
+        transport.forcedBody.withLock { $0 = Self.creditOnlyJSON }
+        let line =
+            #"{"timestamp":"2027-01-15T07:00:00.000Z","message":{"usage":{"input_tokens":5,"output_tokens":7}}}"#
+
+        let result = await creditReader(transport: transport, localLines: [line]).read(
+            [account], enabled: [.claude], connected: [account.accountID], now: now)
+
+        #expect(result.noLimitAccounts == [account.accountID])
+        let reading = try #require(result.readings.first)
+        #expect(result.readings.count == 1)
+        #expect(reading.snapshot.source == .localEstimate)
+        #expect(reading.snapshot.windows.count == 2)
+        #expect(reading.snapshot.account == account.accountID)
+        #expect(reading.snapshot.costLine?.hasPrefix("Usage credits ") == true)
     }
 }
 

@@ -947,9 +947,9 @@ nonisolated enum UsageAccountConnectText {
     static let notEligible = "Exact percent is for a subscription sign-in."
     static let limitReached = "Rafu connects at most 6 accounts."
     static let connected = "Connected for exact usage requests."
-    /// The usage service answered with no 5-hour or weekly limit (seen on an
-    /// account with a monthly spend credit). No credit amount is shown: the
-    /// shape of that answer is not verified.
+    /// The usage service answered with no 5-hour or weekly limit (an
+    /// organisation account with a monthly spend credit). When the answer
+    /// has the credit, the card shows it as "Usage credits $0.00 / $150.00".
     static let noLimitWindows =
         "Connected. This account has no 5-hour or weekly limit, so Rafu shows the local numbers."
     static let notConnected = "Not connected. Local usage remains enabled."

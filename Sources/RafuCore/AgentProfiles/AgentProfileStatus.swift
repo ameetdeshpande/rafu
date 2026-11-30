@@ -55,7 +55,11 @@ extension AgentProfileStatus {
         }
 
         var kindWord: String?
-        if raw.authMethod == "oauth", raw.apiProvider == "firstParty",
+        // Claude Code 2.1.332 reports a subscription sign-in (personal and
+        // enterprise) as "claude.ai" and a Console sign-in as "api_key"
+        // (verified 2026-11-30). "oauth" is kept for older versions.
+        if let method = raw.authMethod, ["claude.ai", "oauth"].contains(method),
+            raw.apiProvider == "firstParty",
             let plan = raw.subscriptionType, !plan.isEmpty
         {
             kindWord = "Subscription"

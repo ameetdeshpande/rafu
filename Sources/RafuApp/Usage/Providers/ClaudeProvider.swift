@@ -8,11 +8,12 @@ import RafuCore
 nonisolated enum ClaudeOAuthStrategyError: Error, Equatable, Sendable {
     case credentialUnavailable
     case invalidResponse
-    /// The answer decoded but has no 5-hour, weekly or model lane. Seen on
-    /// an organisation account whose `/usage` shows only a monthly spend
-    /// credit (hand test, 2026-11-29); the raw shape of such an answer is
-    /// not verified, so Rafu reads nothing else from it. Like
-    /// `invalidResponse`, it never falls back for the default account.
+    /// The answer decoded but has no 5-hour, weekly or model lane AND no
+    /// usable monthly credit. An organisation account whose `/usage` shows
+    /// a monthly credit (verified 2026-11-30) does not come here: it gives
+    /// a snapshot with no windows and a credit line. Like
+    /// `invalidResponse`, this error never falls back for the default
+    /// account.
     case noLimitWindows
 }
 
@@ -67,7 +68,8 @@ nonisolated struct ClaudeOAuthStrategy: UsageFetchStrategy {
         return status == 401 || status == 403
     }
 
-    static func parseUsage(_ data: Data) throws -> UsageSnapshot {
+    /// `locale` only formats the credit line; tests pass a fixed one.
+    static func parseUsage(_ data: Data, locale: Locale = .current) throws -> UsageSnapshot {
         let response: Response
         do {
             response = try JSONDecoder().decode(Response.self, from: data)
@@ -89,11 +91,77 @@ nonisolated struct ClaudeOAuthStrategy: UsageFetchStrategy {
         windows.append(
             contentsOf: Self.modelScopedWeeklyWindows(
                 response, cap: Self.maximumWindows - windows.count))
-        guard !windows.isEmpty else { throw ClaudeOAuthStrategyError.noLimitWindows }
+        guard !windows.isEmpty else {
+            // An organisation account has no lane and only a monthly credit.
+            guard let credit = Self.creditLine(response, locale: locale) else {
+                throw ClaudeOAuthStrategyError.noLimitWindows
+            }
+            return UsageSnapshot(
+                providerID: .claude, windows: [], costLine: credit, identity: nil,
+                source: .providerAPI)
+        }
 
         return UsageSnapshot(
             providerID: .claude, windows: windows, costLine: nil, identity: nil,
             source: .providerAPI)
+    }
+
+    /// The largest credit amount, in minor units, that Rafu shows.
+    static let maximumCreditMinorUnits = 1_000_000_000_000
+
+    /// "Usage credits $0.00 / $150.00" from the monthly credit of an
+    /// organisation account, or `nil`. Verified shape (2026-11-30):
+    /// `spend.limit` and `spend.used` hold `amount_minor`, `currency` and
+    /// `exponent`; `extra_usage` holds `monthly_limit` and `used_credits`
+    /// in minor units with `decimal_places` and `currency`. `spend` wins;
+    /// `extra_usage` is the fallback. A disabled block, a mismatch of
+    /// currency, a bad exponent or an amount out of bounds gives `nil`.
+    private static func creditLine(_ response: Response, locale: Locale) -> String? {
+        if let spend = response.spend, spend.enabled != false,
+            let limit = spend.limit, let used = spend.used,
+            let limitMinor = limit.amountMinor, let usedMinor = used.amountMinor,
+            let currency = limit.currency, currency == used.currency,
+            let exponent = limit.exponent, exponent == used.exponent,
+            let line = formatCredit(
+                used: usedMinor, limit: limitMinor, currency: currency, exponent: exponent,
+                locale: locale)
+        {
+            return line
+        }
+        if let extra = response.extraUsage, extra.isEnabled != false,
+            let limitMinor = extra.monthlyLimit, let usedCredits = extra.usedCredits,
+            usedCredits.isFinite, usedCredits >= 0,
+            usedCredits < Double(maximumCreditMinorUnits),
+            let currency = extra.currency, let exponent = extra.decimalPlaces
+        {
+            return formatCredit(
+                used: Int(usedCredits.rounded()), limit: limitMinor, currency: currency,
+                exponent: exponent, locale: locale)
+        }
+        return nil
+    }
+
+    private static func formatCredit(
+        used: Int, limit: Int, currency: String, exponent: Int, locale: Locale
+    ) -> String? {
+        guard (0...4).contains(exponent),
+            (0..<maximumCreditMinorUnits).contains(used),
+            (0..<maximumCreditMinorUnits).contains(limit),
+            currency.count == 3, currency.allSatisfy({ $0.isASCII && $0.isUppercase })
+        else { return nil }
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .currency
+        formatter.locale = locale
+        formatter.currencyCode = currency
+        formatter.minimumFractionDigits = exponent
+        formatter.maximumFractionDigits = exponent
+        func text(_ minor: Int) -> String? {
+            formatter.string(
+                from: Decimal(sign: .plus, exponent: -exponent, significand: Decimal(minor))
+                    as NSDecimalNumber)
+        }
+        guard let usedText = text(used), let limitText = text(limit) else { return nil }
+        return "Usage credits \(usedText) / \(limitText)"
     }
 
     /// Claude's session limit is a rolling 5-hour window and every weekly
@@ -205,13 +273,16 @@ nonisolated struct ClaudeOAuthStrategy: UsageFetchStrategy {
         let sevenDayOpus: Window?
         let sevenDaySonnet: Window?
         let limits: [Limit]?
+        let spend: Spend?
+        let extraUsage: ExtraUsage?
 
         enum CodingKeys: String, CodingKey {
             case fiveHour = "five_hour"
             case sevenDay = "seven_day"
             case sevenDayOpus = "seven_day_opus"
             case sevenDaySonnet = "seven_day_sonnet"
-            case limits
+            case limits, spend
+            case extraUsage = "extra_usage"
         }
 
         /// The two account-wide lanes and `limits` decode strictly, as
@@ -225,6 +296,74 @@ nonisolated struct ClaudeOAuthStrategy: UsageFetchStrategy {
             sevenDayOpus = try? container.decodeIfPresent(Window.self, forKey: .sevenDayOpus)
             sevenDaySonnet = try? container.decodeIfPresent(Window.self, forKey: .sevenDaySonnet)
             limits = try container.decodeIfPresent([Limit].self, forKey: .limits)
+            // The credit blocks decode leniently: a malformed one never
+            // hides the lanes.
+            spend = try? container.decodeIfPresent(Spend.self, forKey: .spend)
+            extraUsage = try? container.decodeIfPresent(ExtraUsage.self, forKey: .extraUsage)
+        }
+
+        /// Every field decodes on its own, so one odd value only drops
+        /// that field.
+        struct Spend: Decodable {
+            let enabled: Bool?
+            let limit: Money?
+            let used: Money?
+
+            enum CodingKeys: String, CodingKey { case enabled, limit, used }
+
+            init(from decoder: Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                enabled = (try? container.decodeIfPresent(Bool.self, forKey: .enabled)) ?? nil
+                limit = (try? container.decodeIfPresent(Money.self, forKey: .limit)) ?? nil
+                used = (try? container.decodeIfPresent(Money.self, forKey: .used)) ?? nil
+            }
+        }
+
+        struct Money: Decodable {
+            let amountMinor: Int?
+            let currency: String?
+            let exponent: Int?
+
+            enum CodingKeys: String, CodingKey {
+                case amountMinor = "amount_minor"
+                case currency, exponent
+            }
+
+            init(from decoder: Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                amountMinor =
+                    (try? container.decodeIfPresent(Int.self, forKey: .amountMinor)) ?? nil
+                currency = (try? container.decodeIfPresent(String.self, forKey: .currency)) ?? nil
+                exponent = (try? container.decodeIfPresent(Int.self, forKey: .exponent)) ?? nil
+            }
+        }
+
+        struct ExtraUsage: Decodable {
+            let isEnabled: Bool?
+            let monthlyLimit: Int?
+            let usedCredits: Double?
+            let currency: String?
+            let decimalPlaces: Int?
+
+            enum CodingKeys: String, CodingKey {
+                case isEnabled = "is_enabled"
+                case monthlyLimit = "monthly_limit"
+                case usedCredits = "used_credits"
+                case currency
+                case decimalPlaces = "decimal_places"
+            }
+
+            init(from decoder: Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                isEnabled = (try? container.decodeIfPresent(Bool.self, forKey: .isEnabled)) ?? nil
+                monthlyLimit =
+                    (try? container.decodeIfPresent(Int.self, forKey: .monthlyLimit)) ?? nil
+                usedCredits =
+                    (try? container.decodeIfPresent(Double.self, forKey: .usedCredits)) ?? nil
+                currency = (try? container.decodeIfPresent(String.self, forKey: .currency)) ?? nil
+                decimalPlaces =
+                    (try? container.decodeIfPresent(Int.self, forKey: .decimalPlaces)) ?? nil
+            }
         }
 
         struct Window: Decodable {

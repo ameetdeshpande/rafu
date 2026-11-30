@@ -380,6 +380,86 @@ func claudeOAuthMapsUsageFixture() throws {
     #expect(snapshot.windows[3].resetsAt == Date(timeIntervalSince1970: 1_785_283_200))
 }
 
+private let claudeEnterpriseCapture = """
+    {"five_hour":null,"seven_day":null,"seven_day_opus":null,"seven_day_sonnet":null,"limits":[],
+     "extra_usage":{"credits_ever_enabled":true,"currency":"USD","decimal_places":2,
+       "is_enabled":true,"monthly_limit":15000,"spend_limit_reached":false,"used_credits":0,
+       "user_disabled":false,"utilization":null,"daily":null,"weekly":null,
+       "disabled_reason":null,"credits_can_pay":"x"},
+     "spend":{"enabled":true,"percent":0,"severity":"x","disclaimer":"x",
+       "limit":{"amount_minor":15000,"currency":"USD","exponent":2},
+       "used":{"amount_minor":0,"currency":"USD","exponent":2},
+       "cap":{"credits":{"amount_minor":15000,"exponent":2},"money":null},
+       "balance":null,"auto_reload":null,"can_purchase_credits":false,"can_toggle":false,
+       "disabled_reason":null}}
+    """
+
+private func claudeCreditLine(_ json: String) throws -> String? {
+    try ClaudeOAuthStrategy.parseUsage(
+        Data(json.utf8), locale: Locale(identifier: "en_US")
+    ).costLine
+}
+
+@Test("A Claude organisation answer with no lane shows the monthly usage credits")
+func claudeOrganisationCreditLine() throws {
+    let snapshot = try ClaudeOAuthStrategy.parseUsage(
+        Data(claudeEnterpriseCapture.utf8), locale: Locale(identifier: "en_US"))
+
+    #expect(snapshot.windows.isEmpty)
+    #expect(snapshot.costLine == "Usage credits $0.00 / $150.00")
+    #expect(snapshot.source == .providerAPI)
+    #expect(snapshot.renderable)
+}
+
+@Test("Claude credits fall back to extra_usage, and no credit block still throws")
+func claudeCreditFallbackAndNone() throws {
+    let extraOnly =
+        #"{"five_hour":null,"extra_usage":{"is_enabled":true,"monthly_limit":15000,"used_credits":2550,"currency":"USD","decimal_places":2}}"#
+    #expect(try claudeCreditLine(extraOnly) == "Usage credits $25.50 / $150.00")
+    // A disabled `spend` block hands over to `extra_usage`.
+    let spendDisabled =
+        #"{"spend":{"enabled":false,"limit":{"amount_minor":1,"currency":"USD","exponent":2},"used":{"amount_minor":0,"currency":"USD","exponent":2}},"extra_usage":{"is_enabled":true,"monthly_limit":15000,"used_credits":0,"currency":"USD","decimal_places":2}}"#
+    #expect(try claudeCreditLine(spendDisabled) == "Usage credits $0.00 / $150.00")
+    #expect(throws: ClaudeOAuthStrategyError.noLimitWindows) {
+        try ClaudeOAuthStrategy.parseUsage(Data(#"{"five_hour":null,"limits":[]}"#.utf8))
+    }
+}
+
+@Test("Claude credits with mismatched currencies, a bad exponent or bad amounts give no line")
+func claudeCreditRejectsBadShapes() {
+    func spend(limit: String, used: String) -> String {
+        #"{"spend":{"enabled":true,"limit":\#(limit),"used":\#(used)}}"#
+    }
+    let usd2 = #"{"amount_minor":15000,"currency":"USD","exponent":2}"#
+    let cases = [
+        spend(limit: usd2, used: #"{"amount_minor":0,"currency":"EUR","exponent":2}"#),
+        spend(limit: usd2, used: #"{"amount_minor":0,"currency":"USD","exponent":3}"#),
+        spend(
+            limit: #"{"amount_minor":15000,"currency":"USD","exponent":9}"#,
+            used: #"{"amount_minor":0,"currency":"USD","exponent":9}"#),
+        spend(limit: usd2, used: #"{"amount_minor":-1,"currency":"USD","exponent":2}"#),
+        spend(
+            limit: #"{"amount_minor":1000000000000,"currency":"USD","exponent":2}"#,
+            used: #"{"amount_minor":0,"currency":"USD","exponent":2}"#),
+        spend(limit: usd2, used: #"{"amount_minor":"zero","currency":"USD","exponent":2}"#),
+        #"{"extra_usage":{"is_enabled":true,"monthly_limit":15000,"used_credits":0,"currency":"USD"}}"#,
+    ]
+    for json in cases {
+        #expect(throws: ClaudeOAuthStrategyError.noLimitWindows) {
+            try ClaudeOAuthStrategy.parseUsage(Data(json.utf8))
+        }
+    }
+}
+
+@Test("A malformed credit block never breaks the lanes of a normal answer")
+func claudeMalformedCreditKeepsLanes() throws {
+    let json =
+        #"{"five_hour":{"utilization":40,"resets_at":"2027-01-15T12:00:00.000Z"},"spend":"oops","extra_usage":{"monthly_limit":"x"}}"#
+    let snapshot = try ClaudeOAuthStrategy.parseUsage(Data(json.utf8))
+    #expect(snapshot.windows.map(\.label) == ["5h"])
+    #expect(snapshot.costLine == nil)
+}
+
 @Test("Claude descriptor strategy order and count are context-independent")
 func claudeOAuthStrategyOrderIsStable() {
     let empty = claudeOAuthContext()

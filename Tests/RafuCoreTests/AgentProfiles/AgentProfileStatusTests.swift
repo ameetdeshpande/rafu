@@ -39,6 +39,16 @@ struct AgentProfileStatusTests {
             claude(signedIn()) == AgentProfileStatus(state: .signedIn, kindWord: "Subscription"))
     }
 
+    @Test("Claude Code 2.1.332 reports a subscription as claude.ai and Console as api_key")
+    func currentAuthMethods() {
+        let subscription = AgentProfileStatus(state: .signedIn, kindWord: "Subscription")
+        #expect(claude(signedIn(method: "claude.ai")) == subscription)
+        #expect(claude(signedIn(method: "claude.ai", plan: "enterprise")) == subscription)
+        let console =
+            #"{"loggedIn":true,"authMethod":"api_key","apiProvider":"firstParty","configDirectory":"\#(folder)"}"#
+        #expect(claude(console) == AgentProfileStatus(state: .signedIn))
+    }
+
     @Test("An unknown sign-in kind gives no kind word")
     func unknownKind() {
         #expect(
