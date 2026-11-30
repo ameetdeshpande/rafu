@@ -24,6 +24,12 @@ import RafuCore
 /// then writes the `PreToolUse` event with its command, only while Rafu
 /// holds the Antigravity watch lock, and exits; it never waits.
 ///
+/// Antigravity's `Stop` entry has its own flag (`--message-note`). There the
+/// helper reads the event first and then prints one object: the fixed
+/// message note when Rafu's bridge left a marker for this terminal and this
+/// run deleted it, else `{}` (`AntigravityMessageNote`). The alarm handler
+/// prints `{}` until then.
+///
 /// With `RAFU_AGENT_EVENTS_IGNORE=1` in the environment (Rafu's hidden usage
 /// run) the helper writes no event.
 enum AgentEventHelper {
@@ -36,7 +42,21 @@ enum AgentEventHelper {
         arguments.count >= 2 && arguments.last == answerFlag
     }
 
+    /// The flag of Antigravity's `Stop` entry.
+    static let messageNoteFlag = AgentHookConfiguration.messageNoteFlag
+
+    /// Whether `arguments` select the Antigravity message note mode:
+    /// `agy <spool> --message-note`.
+    static func isMessageNoteMode(_ arguments: [String]) -> Bool {
+        arguments.count == 4 && arguments[1] == AgentHookProvider.agy.rawValue
+            && arguments.last == messageNoteFlag
+    }
+
     static func run(arguments: [String]) {
+        if isMessageNoteMode(arguments) {
+            runMessageNote(spoolArgument: arguments[2])
+            return
+        }
         let answering = isAnswerMode(arguments)
         let arguments = answering ? Array(arguments.dropLast()) : arguments
         guard arguments.count >= 2, arguments.count <= 3,
@@ -94,6 +114,40 @@ enum AgentEventHelper {
         if let output = request.output(for: channel.wait(eventID: event.id)) {
             FileHandle.standardOutput.write(output + Data("\n".utf8))
         }
+    }
+
+    /// Antigravity's `Stop` with the message note: read the event, print one
+    /// object, then write the activity event as the plain mode does.
+    ///
+    /// The object is the fixed message note only when Rafu's bridge left a
+    /// marker for this terminal and this run deleted it
+    /// (`AntigravityMessageNote.stopOutput`); in every other case `{}`. The
+    /// alarm handler prints `{}` until the object is printed. Nothing of the
+    /// event (prompt, transcript path, model) is printed or logged.
+    private static func runMessageNote(spoolArgument: String) {
+        let spool = URL(fileURLWithPath: spoolArgument, isDirectory: true)
+        // Read first: `agy` writes the event before it reads the answer.
+        let payload = drainStandardInput(limit: AgentHookEvent.maximumPayloadBytes)
+        let environment = ProcessInfo.processInfo.environment
+        let output: Data
+        if AgentTrackingPaths.isSpoolDirectory(spool) {
+            let entryName = AntigravityToolServerConfiguration.entryName(
+                for: AgentTrackingPaths.identity(forSpool: spool))
+            output = AntigravityMessageNote(spool: spool).stopOutput(
+                payload: payload, environment: environment, entryName: entryName)
+        } else {
+            output = AntigravityMessageNote.emptyOutput
+        }
+        HelperAlarm.printOnce(Array(output))
+        guard AgentTrackingPaths.isSpoolDirectory(spool), let payload,
+            !AgentHookHelperPolicy.ignoresEvents(environment: environment),
+            var event = try? AgentHookEvent(provider: .agy, payload: payload)
+        else { return }
+        event.ancestorProcessIDs = ProcessAncestry.parentChain(
+            limit: AgentHookEvent.maximumAncestors)
+        event.agentProcessID = ProcessAncestry.nearestAncestor(
+            named: "agy", limit: AgentHookEvent.maximumAncestors)
+        try? AgentHookSpool.write(event, to: spool)
     }
 
     /// Antigravity's answer mode, after the pass-through was printed: writes

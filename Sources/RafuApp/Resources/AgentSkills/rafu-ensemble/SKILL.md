@@ -102,11 +102,13 @@ logged under "Agents" in the Ensemble bar, and undoable by the user.
    receives each message as a new turn. **To wait for a message, end your
    turn. Never sleep and never poll `receive_messages`.** An Antigravity
    (`agy`) peer has no channel push: its messages wait in Rafu until it calls
-   `receive_messages` (one message for each call). After `send_message` to an
-   idle `agy` peer, tell it with `terminal_send` to read its Ensemble
-   messages. If you are an `agy` agent, call `receive_messages` when your
-   prompt or the user says a message waits, and again until none waits; do
-   not poll in a loop. A Codex peer takes a
+   `receive_messages` (one message for each call). Rafu tells a busy `agy`
+   peer at the end of its turn that a message waits; an idle one is told by
+   Rafu when the user turned that on, or the user clicks Deliver. If an idle
+   `agy` peer still does not read it, tell it with `terminal_send` to read
+   its Ensemble messages. If you are an `agy` agent, call `receive_messages`
+   when Rafu, your prompt or the user says a message waits, and again until
+   none waits; do not poll in a loop. A Codex peer takes a
    message when its current turn ends, so do not write "wait for the next
    message" in a `terminal_create` prompt: give the peer the task and tell it
    to reply with `send_message` and then end its turn. **To answer a message**,

@@ -86,6 +86,10 @@ final class RafuTerminalView: LocalProcessTerminalView {
         return true
     }
 
+    /// Called for each key the person presses while this view is the first
+    /// responder (`TerminalNewlineMonitor`). No key text is passed.
+    var onUserKey: (() -> Void)?
+
     /// A narrow responder-chain seam for Terminal Groups. The callback is
     /// installed with a weak coordinator capture and cleared when its host is
     /// dismantled, so the AppKit view never becomes a focus-state owner.

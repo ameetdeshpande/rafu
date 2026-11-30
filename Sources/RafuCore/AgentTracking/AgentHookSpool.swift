@@ -51,6 +51,33 @@ public struct AgentTrackingPaths: Equatable, Sendable {
             .appending(path: "answers-antigravity", directoryHint: .isDirectory)
     }
 
+    /// `AgentTracking/messages-antigravity/`: one empty marker file for each
+    /// Ensemble terminal whose Antigravity agent has Ensemble messages that
+    /// wait (0700 directory, 0600 files; `AntigravityMessageNote`). The
+    /// bridge writes a marker; the `Stop` hook helper deletes it once and
+    /// tells `agy` that messages wait.
+    public var antigravityMessageNotes: URL {
+        Self.antigravityMessageNotesDirectory(forSpool: spool)
+    }
+
+    /// The Antigravity message marker folder that belongs to `spool`: its
+    /// sibling, so the two app identities never share a marker.
+    public static func antigravityMessageNotesDirectory(forSpool spool: URL) -> URL {
+        spool.deletingLastPathComponent()
+            .appending(path: "messages-antigravity", directoryHint: .isDirectory)
+    }
+
+    /// The app identity whose Application Support folder holds `spool`
+    /// (`…/Rafu Lightning/AgentTracking/spool` is Rafu Lightning). Every
+    /// other path reads as the release app. The hook helper uses it to name
+    /// the tool server entry of its own app.
+    public static func identity(forSpool spool: URL) -> RafuAppIdentity {
+        let folder = spool.standardizedFileURL.deletingLastPathComponent()
+            .deletingLastPathComponent().lastPathComponent
+        return folder == RafuAppIdentity.lightning.applicationSupportDirectory
+            ? .lightning : .release
+    }
+
     public var helper: URL {
         root.appending(path: "bin", directoryHint: .isDirectory)
             .appending(path: Self.helperName, directoryHint: .notDirectory)

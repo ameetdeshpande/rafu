@@ -28,6 +28,11 @@ final class AgentHookSetupModel {
     static let providers: [AgentHookProvider] = [.claude, .codex, .cursor, .agy]
 
     private(set) var statuses: [AgentHookProvider: Status] = [:]
+    /// Providers whose activity hooks are connected with entries of an
+    /// older Rafu (`AgentHookActivityState.outdated`): activity still
+    /// arrives, and the Agents pane offers "Update". Antigravity's `Stop`
+    /// entry without the message note flag is the case today.
+    private(set) var outdatedActivity: Set<AgentHookProvider> = []
     /// Claude Code's opt-in answer entry: `.unknown`, `.notConnected` or
     /// `.connected`.
     private(set) var answerStatus: Status = .unknown
@@ -66,6 +71,11 @@ final class AgentHookSetupModel {
     func destination(for provider: AgentHookProvider) -> URL {
         AgentHookConfiguration.destination(
             provider: provider, home: home, environment: environment)
+    }
+
+    /// Whether `provider`'s activity hooks are from an older Rafu.
+    func isActivityOutdated(_ provider: AgentHookProvider) -> Bool {
+        outdatedActivity.contains(provider)
     }
 
     func status(for provider: AgentHookProvider) -> Status {
@@ -125,11 +135,8 @@ final class AgentHookSetupModel {
         let paths = store.paths
         let targets = Self.providers.map { ($0, destination(for: $0)) }
         let results = await AgentHookSetupIO.connectionStates(targets, paths: paths)
-        for (provider, connected) in results {
-            statuses[provider] = connected ? .connected : .notConnected
-            if store.connectedProviders.contains(provider) != connected {
-                store.setConnected(provider, connected)
-            }
+        for (provider, state) in results {
+            noteActivityConnection(provider, state: state)
         }
         let answers = await AgentHookSetupIO.answerConnectionState(
             destination(for: .claude), paths: paths)
@@ -149,10 +156,17 @@ final class AgentHookSetupModel {
         if case .failure = refresh { message = Self.helperRefreshFailure }
     }
 
-    /// Records one provider's state from a single-file read (the agent
-    /// connect notice). Writes no file.
-    func noteActivityConnection(_ provider: AgentHookProvider, connected: Bool) {
+    /// Records one provider's state from a file read (the refresh, or the
+    /// agent connect notice), with an outdated entry (activity still
+    /// arrives) kept apart. Writes no file.
+    func noteActivityConnection(_ provider: AgentHookProvider, state: AgentHookActivityState) {
+        let connected = state.isConnected
         statuses[provider] = connected ? .connected : .notConnected
+        if state == .outdated {
+            outdatedActivity.insert(provider)
+        } else {
+            outdatedActivity.remove(provider)
+        }
         if store.connectedProviders.contains(provider) != connected {
             store.setConnected(provider, connected)
         }
@@ -267,6 +281,7 @@ final class AgentHookSetupModel {
                 : "Connected. Start a new \(name) session to answer its requests from Up next."
         case .activity:
             statuses[change.provider] = change.removing ? .notConnected : .connected
+            outdatedActivity.remove(change.provider)
             store.setConnected(change.provider, !change.removing)
             // The activity Disconnect also removes the answer entry.
             if change.removing, change.provider == .claude {
@@ -312,11 +327,11 @@ nonisolated enum AgentHookSetupIO {
     @concurrent
     static func connectionStates(
         _ targets: [(AgentHookProvider, URL)], paths: AgentTrackingPaths
-    ) async -> [(AgentHookProvider, Bool)] {
+    ) async -> [(AgentHookProvider, AgentHookActivityState)] {
         targets.map { provider, destination in
             (
                 provider,
-                AgentHookInstaller.isConnected(
+                AgentHookInstaller.activityState(
                     provider: provider, destination: destination, paths: paths)
             )
         }
@@ -326,8 +341,8 @@ nonisolated enum AgentHookSetupIO {
     @concurrent
     static func activityConnection(
         provider: AgentHookProvider, destination: URL, paths: AgentTrackingPaths
-    ) async -> Bool? {
-        AgentHookInstaller.activityConnection(
+    ) async -> AgentHookActivityState? {
+        AgentHookInstaller.activityStateIfKnown(
             provider: provider, destination: destination, paths: paths)
     }
 

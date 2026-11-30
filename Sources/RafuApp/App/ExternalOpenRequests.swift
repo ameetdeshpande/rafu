@@ -116,6 +116,9 @@ final class RafuAppDelegate: NSObject, NSApplicationDelegate {
         // Watches the agent hook spool only if the person connected a
         // provider in Settings ▸ Agents. Never installs or changes hooks.
         AgentActivityStore.shared.start()
+        // Tells an idle Antigravity agent that Ensemble messages wait (the
+        // opt-in line and the Deliver action). Reads and types nothing now.
+        AntigravityMessageNudge.shared.start()
         // Replaces a stale installed hook helper after an app update, only
         // when a provider is connected. Never installs or changes hooks.
         AgentHookSetupModel.refreshHelperAtLaunch()

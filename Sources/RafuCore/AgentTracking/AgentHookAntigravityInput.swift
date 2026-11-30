@@ -69,6 +69,37 @@ public enum AgentHookAntigravityInput {
     static func isCommandLine(_ transcriptPath: String) -> Bool {
         transcriptPath.split(separator: "/").contains { $0 == commandLineComponent }
     }
+
+    /// The environment key of an Ensemble terminal's bridge token. The hook
+    /// helper inherits `agy`'s environment, so the key is there only in a
+    /// Rafu Ensemble terminal.
+    public static let canvasTokenKey = "RAFU_CANVAS_TOKEN"
+
+    /// The bridge token whose message marker the `Stop` hook may delete, or
+    /// `nil`: the hook then prints `{}`. All must hold:
+    ///
+    /// - the payload is a JSON object with `hookEventName` `Stop`;
+    /// - `terminationReason` is `NO_TOOL_CALL` (a normal turn end; an error,
+    ///   a limit or a cancel never continues);
+    /// - `transcriptPath` is there and belongs to the command line program
+    ///   (the desktop app and the editor read the same hooks file);
+    /// - `RAFU_CANVAS_TOKEN` is set and not empty;
+    /// - `RAFU_AGENT_EVENTS_IGNORE` is not `1`.
+    ///
+    /// `continuationActive` is not read: `agy` 1.5.20 keeps it `false` also
+    /// in a forced loop. Nothing of the payload is kept.
+    public static func messageNoteToken(payload: Data, environment: [String: String])
+        -> String?
+    {
+        guard !AgentHookHelperPolicy.ignoresEvents(environment: environment),
+            let token = environment[canvasTokenKey], !token.isEmpty,
+            let object = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
+            object["hookEventName"] as? String == "Stop",
+            object["terminationReason"] as? String == AntigravityMessageNote.turnEndReason,
+            let transcript = object["transcriptPath"] as? String, isCommandLine(transcript)
+        else { return nil }
+        return token
+    }
 }
 
 /// What the hook helper does before it reads anything. Pure, so it is tested
@@ -97,9 +128,13 @@ public enum AgentHookHelperPolicy {
     public static let antigravityAnswerOutput = Data(#"{"decision":"allow"}"#.utf8 + [0x0A])
 
     /// What the helper prints at once, before it reads standard input, for
-    /// `provider` in the given mode. `nil`: print nothing.
-    public static func immediateOutput(provider: AgentHookProvider, answering: Bool) -> Data? {
-        guard provider == .agy else { return nil }
+    /// `provider` in the given mode. `nil`: print nothing. The message note
+    /// mode (Antigravity's `Stop`) prints nothing at once: it reads the
+    /// event first and prints one object after (`AntigravityMessageNote`).
+    public static func immediateOutput(
+        provider: AgentHookProvider, answering: Bool, messageNote: Bool = false
+    ) -> Data? {
+        guard provider == .agy, !messageNote else { return nil }
         return answering ? antigravityAnswerOutput : antigravityActivityOutput
     }
 }

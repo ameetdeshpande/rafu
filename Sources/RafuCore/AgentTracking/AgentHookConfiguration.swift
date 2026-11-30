@@ -68,6 +68,11 @@ public enum AgentHookConfiguration {
     public static let hookTimeoutSeconds = 1
     /// The last helper argument of the answer entry.
     public static let answerFlag = "--answer"
+    /// The last helper argument of Antigravity's `Stop` activity entry: the
+    /// helper reads the event first and may print the message note
+    /// (`AntigravityMessageNote`). The other three activity events keep the
+    /// plain command and its immediate `{}`.
+    public static let messageNoteFlag = "--message-note"
     /// The one event that has an answer entry.
     public static let answerEventName = "PermissionRequest"
 
@@ -117,6 +122,22 @@ public enum AgentHookConfiguration {
         command(helper: helper, provider: provider, spool: spool) + " " + answerFlag
     }
 
+    /// The activity command of `event` for `provider`. Antigravity's `Stop`
+    /// ends with `messageNoteFlag`; every other event is `command(…)`.
+    public static func activityCommand(
+        helper: URL, provider: AgentHookProvider, spool: URL, event: String
+    ) -> String {
+        let base = command(helper: helper, provider: provider, spool: spool)
+        return usesMessageNote(provider: provider, event: event)
+            ? base + " " + messageNoteFlag : base
+    }
+
+    /// Whether `event`'s activity entry of `provider` runs the message note
+    /// mode: Antigravity's `Stop` only.
+    public static func usesMessageNote(provider: AgentHookProvider, event: String) -> Bool {
+        provider == .agy && event == "Stop"
+    }
+
     /// A command that runs Rafu's helper at `helper`, in either mode.
     public static func isRafuCommand(_ command: String, helper: URL) -> Bool {
         command.hasPrefix(shellQuoted(helper.path) + " ")
@@ -156,6 +177,24 @@ public enum AgentHookConfiguration {
         }
         return hasRafuEntries(
             provider: provider, scope: .activity, existing: existing, helper: helper)
+    }
+
+    /// The activity state of `provider` in `existing`: not connected,
+    /// connected with the entries this Rafu writes, or connected with
+    /// entries of an older Rafu (`outdated`, for example an Antigravity
+    /// `Stop` entry without `messageNoteFlag`). An outdated entry still
+    /// reports activity; Connect replaces it after a review.
+    public static func activityState(
+        provider: AgentHookProvider, existing: Data?, helper: URL,
+        identity: RafuAppIdentity = .current
+    ) -> AgentHookActivityState {
+        guard
+            isConnected(provider: provider, existing: existing, helper: helper, identity: identity)
+        else { return .notConnected }
+        guard provider == .agy else { return .connected }
+        return AgentHookAntigravityConfiguration.hasCurrentActivityEntries(
+            existing: existing, helper: helper, identity: identity)
+            ? .connected : .outdated
     }
 
     /// Whether `existing` has Claude Code's answer entry.
@@ -407,4 +446,17 @@ public enum AgentHookConfiguration {
         copy["hooks"] = kept
         return (copy, removed)
     }
+}
+
+/// One provider's activity hooks, as Rafu reads its hook file.
+public enum AgentHookActivityState: Equatable, Sendable {
+    case notConnected
+    /// Every event has the entry this Rafu writes.
+    case connected
+    /// Every event has a Rafu entry, but one is from an older Rafu. Activity
+    /// still arrives; the Agents pane offers "Update".
+    case outdated
+
+    /// Activity arrives: `connected` or `outdated`.
+    public var isConnected: Bool { self != .notConnected }
 }

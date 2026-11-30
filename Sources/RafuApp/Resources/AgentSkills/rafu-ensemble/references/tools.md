@@ -12,7 +12,7 @@ Off blocks edit and sensitive tools.
 |---|---|---|
 | `list_connections` | read | — |
 | `send_message` | Live link | `destination` (@mention or node ID), `text` (≤ 16 KiB) |
-| `receive_messages` | read | — (Claude Code and Antigravity only; Antigravity gets one message for each call and must call it to read; Codex has no inbox: its messages arrive as new turns) |
+| `receive_messages` | read | — (Claude Code and Antigravity only; Antigravity gets one message for each call and must call it to read, and Rafu tells it at the end of a turn that one waits; Codex has no inbox: its messages arrive as new turns) |
 | `ensemble_describe` | read | — |
 | `note_read` | read | `node_id`, `offset`?, `length`? (≤ 4000 scalars) |
 | `note_write` | edit | `node_id`, `text` (≤ 16 KiB), `mode` (append, prepend, replace, insert_after_heading), `heading`? |

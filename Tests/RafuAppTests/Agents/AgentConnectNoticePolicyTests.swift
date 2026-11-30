@@ -128,6 +128,14 @@ struct AgentConnectNoticePolicyTests {
         #expect(older.text == "Codex has Rafu skills from an older Rafu. Update them.")
         #expect(older.actionTitle == "Update…")
         #expect(hooks.accessibilityLabel == "Setup notice, Claude Code")
+        // Antigravity hooks of an older Rafu (no message note on Stop).
+        let olderHooks = try text(
+            .antigravity, [.setup], [.activity: .outdated, .skills: .inPlace])
+        #expect(
+            olderHooks.text
+                == "Antigravity has Rafu hooks from an older Rafu. Update them, so Rafu can tell Antigravity when Ensemble messages wait."
+        )
+        #expect(olderHooks.actionTitle == "Update…")
     }
 
     @Test("No notice word names the internal board or agent prefixes")
