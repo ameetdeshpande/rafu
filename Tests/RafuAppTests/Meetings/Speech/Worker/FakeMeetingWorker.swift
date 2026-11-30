@@ -255,13 +255,21 @@ nonisolated final class FakeWorkerLauncher: MeetingWorkerLaunching {
     }
 
     /// The connection of launch `index` (0-based, counting good launches).
+    ///
+    /// The look-up and the launch count are read under one lock: with two
+    /// reads, a launch between them made the wait ask for one launch more
+    /// than ever came, and the test hung (CI, 2026-11-30).
     func connection(_ index: Int) async -> FakeWorkerConnection {
         while true {
-            let found = state.withLock {
-                $0.connections.count > index ? $0.connections[index] : nil
+            let (found, launches) = state.withLock {
+                state -> (FakeWorkerConnection?, Int) in
+                (
+                    state.connections.count > index ? state.connections[index] : nil,
+                    state.specs.count
+                )
             }
             if let found { return found }
-            await waitForLaunches(state.withLock { $0.specs.count } + 1)
+            await waitForLaunches(launches + 1)
         }
     }
 }
