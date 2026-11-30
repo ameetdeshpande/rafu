@@ -50,7 +50,12 @@ nonisolated struct ClaudeOAuthStrategy: UsageFetchStrategy {
         do {
             let (data, _) = try await context.http.send(request, provider: .claude)
             try Task.checkCancellation()
-            return try Self.parseUsage(data)
+            do {
+                return try Self.parseUsage(data)
+            } catch ClaudeOAuthStrategyError.noLimitWindows {
+                ClaudeUsageShapeDiagnostic.record(data)
+                throw ClaudeOAuthStrategyError.noLimitWindows
+            }
         } catch {
             if Task.isCancelled { throw CancellationError() }
             throw error
