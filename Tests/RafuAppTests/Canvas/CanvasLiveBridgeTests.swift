@@ -1,5 +1,6 @@
 import Foundation
 import RafuCore
+import Synchronization
 import Testing
 
 @testable import RafuApp
@@ -1820,5 +1821,149 @@ struct CanvasAntigravityPeerTests {
         #expect(changed.error == "The session provider cannot change.")
         let other = await fixture.bridge.handle(fixture.request(1, "register", provider: "gemini"))
         #expect(other.error != nil)
+    }
+}
+
+/// Records the Antigravity marker writes in call order, with no file.
+private final class MessageNoteProbe: Sendable {
+    let calls = Mutex<[String]>([])
+
+    var writer: CanvasMessageNoteWriter {
+        CanvasMessageNoteWriter(
+            arm: { token in self.calls.withLock { $0.append("arm \(token)") } },
+            clear: { token in self.calls.withLock { $0.append("clear \(token)") } },
+            clearAll: { self.calls.withLock { $0.append("clearAll") } })
+    }
+
+    var all: [String] { calls.withLock { $0 } }
+
+    func reset() { calls.withLock { $0 = [] } }
+}
+
+/// The marker that tells a busy Antigravity agent at its turn end that
+/// Ensemble messages wait (`AntigravityMessageNote`).
+@Suite("Antigravity message markers in the bridge")
+@MainActor
+struct CanvasAntigravityMessageNoteTests {
+    private func fixture(peer provider: String = "agy") async throws -> (
+        CanvasLiveBridgeFixture, MessageNoteProbe
+    ) {
+        let fixture = try CanvasLiveBridgeFixture()
+        let probe = MessageNoteProbe()
+        fixture.bridge.installMessageNotes(probe.writer)
+        #expect(probe.all == ["clearAll"])
+        probe.reset()
+        #expect(await fixture.bridge.handle(fixture.request(0, "register")).error == nil)
+        #expect(
+            await fixture.bridge.handle(fixture.request(1, "register", provider: provider)).error
+                == nil)
+        fixture.bridge.enable(fixture.edge, in: fixture.board)
+        return (fixture, probe)
+    }
+
+    @Test("Each message to an agy peer writes the marker once; the last receive clears it")
+    func armAndClear() async throws {
+        let (fixture, probe) = try await fixture()
+        let target = fixture.controllers[1].id
+        let token = fixture.tokens[1]
+        #expect(fixture.bridge.antigravityWaitingCount(for: target) == 0)
+        for text in ["one", "two"] {
+            let sent = await fixture.bridge.handle(
+                fixture.request(0, "send", destination: 1, text: text))
+            #expect(sent.toolResult?.delivered == true)
+        }
+        #expect(probe.all == ["arm \(token)", "arm \(token)"])
+        #expect(fixture.bridge.antigravityWaitingCount(for: target) == 2)
+        _ = await fixture.bridge.handle(fixture.request(1, "receive", provider: "agy"))
+        #expect(fixture.bridge.antigravityWaitingCount(for: target) == 1)
+        #expect(probe.all.filter { $0.hasPrefix("clear") }.isEmpty)
+        _ = await fixture.bridge.handle(fixture.request(1, "receive", provider: "agy"))
+        #expect(fixture.bridge.antigravityWaitingCount(for: target) == 0)
+        #expect(probe.all.last == "clear \(token)")
+        // The writer gets the token only, never message text.
+        #expect(probe.all.allSatisfy { !$0.contains("one") && !$0.contains("two") })
+    }
+
+    @Test("Pausing the link clears the marker and the count")
+    func pauseClears() async throws {
+        let (fixture, probe) = try await fixture()
+        _ = await fixture.bridge.handle(fixture.request(0, "send", destination: 1, text: "x"))
+        #expect(fixture.bridge.antigravityWaitingCount(for: fixture.controllers[1].id) == 1)
+        fixture.bridge.pause(fixture.edge, in: fixture.board)
+        #expect(fixture.bridge.antigravityWaitingCount(for: fixture.controllers[1].id) == 0)
+        #expect(probe.all.last == "clear \(fixture.tokens[1])")
+        // Resuming the link makes the waiting message deliverable again.
+        fixture.bridge.resume(fixture.edge, in: fixture.board)
+        #expect(fixture.bridge.antigravityWaitingCount(for: fixture.controllers[1].id) == 1)
+        #expect(probe.all.last == "arm \(fixture.tokens[1])")
+    }
+
+    @Test("A paused link writes no marker")
+    func pausedLinkWritesNothing() async throws {
+        let (fixture, probe) = try await fixture()
+        fixture.bridge.pause(fixture.edge, in: fixture.board)
+        let sent = await fixture.bridge.handle(
+            fixture.request(0, "send", destination: 1, text: "x"))
+        #expect(sent.error != nil)
+        #expect(probe.all.isEmpty)
+    }
+
+    @Test("A Claude peer gets no marker")
+    func claudeGetsNoMarker() async throws {
+        let (fixture, probe) = try await fixture(peer: "claude")
+        let sent = await fixture.bridge.handle(
+            fixture.request(0, "send", destination: 1, text: "x"))
+        #expect(sent.toolResult?.delivered == true)
+        #expect(probe.all.isEmpty)
+        #expect(fixture.bridge.antigravityWaitingCount(for: fixture.controllers[1].id) == 0)
+    }
+
+    @Test("A Codex peer gets no marker")
+    func codexGetsNoMarker() async throws {
+        let fixture = try CanvasLiveBridgeFixture()
+        let probe = MessageNoteProbe()
+        fixture.bridge.installMessageNotes(probe.writer)
+        probe.reset()
+        let route = CanvasLiveBridgeFixture.route()
+        let thread = UUID().uuidString
+        #expect(
+            await fixture.bridge.handle(fixture.bind(1, route: route, thread: thread)).error == nil)
+        #expect(
+            await fixture.bridge.handle(
+                fixture.codexRegistration(1, route: route, client: fixture.clients[1])
+            ).error == nil)
+        #expect(await fixture.bridge.handle(fixture.request(0, "register")).error == nil)
+        fixture.bridge.enable(fixture.edge, in: fixture.board)
+        let sent = await fixture.bridge.handle(
+            fixture.request(0, "send", destination: 1, text: "x"))
+        #expect(sent.toolResult?.delivered == true)
+        #expect(fixture.codex.sent.count == 1)
+        #expect(probe.all.isEmpty)
+    }
+
+    @Test("The sender is told that an agy peer learns of the message at its turn end")
+    func senderText() async throws {
+        let (fixture, _) = try await fixture()
+        let sent = await fixture.bridge.handle(
+            fixture.request(0, "send", destination: 1, text: "x"))
+        #expect(sent.toolResult?.message?.contains("at the end of its turn") == true)
+    }
+
+    @Test("Removing the agy terminal clears its marker")
+    func removeClears() async throws {
+        let (fixture, probe) = try await fixture()
+        _ = await fixture.bridge.handle(fixture.request(0, "send", destination: 1, text: "x"))
+        fixture.bridge.remove(fixture.controllers[1])
+        #expect(probe.all.last == "clear \(fixture.tokens[1])")
+        #expect(fixture.bridge.antigravityWaitingCount(for: fixture.controllers[1].id) == 0)
+    }
+
+    @Test("A new writer clears old markers and arms terminals with waiting messages")
+    func installArmsWaiting() async throws {
+        let (fixture, _) = try await fixture()
+        _ = await fixture.bridge.handle(fixture.request(0, "send", destination: 1, text: "x"))
+        let second = MessageNoteProbe()
+        fixture.bridge.installMessageNotes(second.writer)
+        #expect(second.all == ["clearAll", "arm \(fixture.tokens[1])"])
     }
 }

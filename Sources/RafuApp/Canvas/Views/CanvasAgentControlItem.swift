@@ -101,6 +101,8 @@ private struct CanvasAgentControlPanel: View {
         VStack(alignment: .leading, spacing: 12) {
             CanvasAgentControlPicker(board: board)
             Divider()
+            CanvasIdleAntigravityRow(board: board)
+            Divider()
             CanvasImagesFromTheWebRow(board: board)
             if !approvals.isEmpty {
                 Divider()
@@ -131,6 +133,47 @@ private struct CanvasAgentControlPanel: View {
         }
         .padding(14)
         .frame(width: 360, alignment: .topLeading)
+    }
+}
+
+/// The per-Ensemble switch "Tell an idle Antigravity agent when a message
+/// waits" (default off). With it on, Rafu may type one fixed line at an idle
+/// Antigravity prompt of this Ensemble (`AntigravityMessageNudge`).
+private struct CanvasIdleAntigravityRow: View {
+    @Environment(\.rafuTheme) private var theme
+    let board: CanvasBoardState
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Toggle(
+                Self.title,
+                isOn: Binding(
+                    get: { board.tellsIdleAntigravity },
+                    set: { on in
+                        board.setTellsIdleAntigravity(on)
+                        AntigravityMessageNudge.shared.settingChanged(
+                            ids: Array(CanvasLiveBridge.shared.antigravityWaiting.keys))
+                    })
+            )
+            .toggleStyle(.switch)
+            .controlSize(.small)
+            .font(.system(size: 12, weight: .medium))
+            .disabled(board.agentControlMode == .off)
+            Text(Self.explanation(board.agentControlMode))
+                .font(.caption)
+                .foregroundStyle(theme.palette.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    static let title = "Tell an idle Antigravity agent when a message waits"
+
+    static func explanation(_ mode: CanvasAgentControlMode) -> String {
+        if mode == .off {
+            return "Off while Agent control is Off. The node still shows Deliver."
+        }
+        return
+            "Rafu types one fixed line at an empty Antigravity prompt, at most once for each batch of messages. It never types message text, and never while you type or a menu or question is open."
     }
 }
 
@@ -186,6 +229,8 @@ private struct CanvasAgentControlPicker: View {
                     set: { mode in
                         board.setAgentControlMode(mode)
                         if mode != .allow { CanvasAgentCenter.shared.forgetGrants(on: board.id) }
+                        AntigravityMessageNudge.shared.settingChanged(
+                            ids: Array(CanvasLiveBridge.shared.antigravityWaiting.keys))
                     }),
                 fillsWidth: true
             ) { $0.title }

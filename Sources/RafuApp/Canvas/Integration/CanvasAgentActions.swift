@@ -8,8 +8,15 @@ import RafuCore
 /// the default, Ask.
 nonisolated struct CanvasAgentControl: Codable, Equatable, Sendable {
     var mode: CanvasAgentControlMode
+    /// "Tell an idle Antigravity agent when a message waits": Rafu may type
+    /// one fixed line at an idle `agy` prompt of this Ensemble
+    /// (`AntigravityMessageNudge`). Absent (older boards) means off.
+    var tellsIdleAntigravity: Bool?
 
-    init(mode: CanvasAgentControlMode = .ask) { self.mode = mode }
+    init(mode: CanvasAgentControlMode = .ask, tellsIdleAntigravity: Bool? = nil) {
+        self.mode = mode
+        self.tellsIdleAntigravity = tellsIdleAntigravity
+    }
 }
 
 /// The terminal node that called a tool. It never holds the bridge token.

@@ -59,6 +59,10 @@ struct AgentHookReviewSheet: View {
         return "\(change.changedEvents.count) hook events change. Other hooks stay as they are."
     }
 
+    /// What the Antigravity `Stop` entry with the message note flag does.
+    static let antigravityMessageNoteDetail =
+        "At the end of a turn, Rafu can tell Antigravity that Ensemble messages wait. Only in a Rafu Ensemble terminal, and only once for each new message, the Stop hook asks Antigravity to continue and read its messages with Rafu's receive_messages tool. The note is a fixed text: it never holds message text."
+
     static func detail(_ change: AgentHookChange) -> String {
         var parts: [String] = []
         if change.before != nil, !change.isNoOp {
@@ -82,8 +86,9 @@ struct AgentHookReviewSheet: View {
         }
         if !change.removing, change.scope == .activity, change.provider == .agy {
             parts.append(
-                "The hook runs Rafu's helper from Rafu's Application Support folder. It reads the event, writes one small private file for Rafu, and always exits within one second. This file is read by each Antigravity product on this Mac. Rafu ignores events that are not from the command line program. For these events the helper prints an empty JSON object, so it never changes what Antigravity does."
+                "The hook runs Rafu's helper from Rafu's Application Support folder. It reads the event, writes one small private file for Rafu, and always exits within one second. This file is read by each Antigravity product on this Mac. Rafu ignores events that are not from the command line program. For most events the helper prints an empty JSON object, so it does not change what Antigravity does."
             )
+            parts.append(Self.antigravityMessageNoteDetail)
         } else if !change.removing, change.scope == .activity {
             parts.append(
                 "The hook runs Rafu's helper from Rafu's Application Support folder. It reads the event, writes one small private file for Rafu, and always exits within one second without output, so it never changes what the agent does."

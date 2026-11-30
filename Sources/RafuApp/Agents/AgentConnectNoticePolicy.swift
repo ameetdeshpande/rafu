@@ -158,6 +158,10 @@ nonisolated enum AgentConnectNoticePolicy {
             }
             return "\(name) is not connected to Rafu: \(parts.joined(separator: ", "))."
         }
+        if open[.activity] == .outdated, open[.skills] == nil {
+            return
+                "\(name) has Rafu hooks from an older Rafu. Update them, so Rafu can tell \(name) when Ensemble messages wait."
+        }
         if open[.activity] != nil {
             return open[.skills] == nil
                 ? "Rafu cannot show \(name) activity. Connect it to see Working, Needs you and Done."
@@ -174,6 +178,7 @@ nonisolated enum AgentConnectNoticePolicy {
         switch (piece, state) {
         case (.tools, .outdated): "its tool entry is for another copy of Rafu"
         case (.tools, _): "no Ensemble tools"
+        case (.activity, .outdated): "older Rafu hooks"
         case (.activity, _): "no activity state"
         case (.skills, .outdated): "older Rafu skills"
         case (.skills, _): "no Rafu skills"

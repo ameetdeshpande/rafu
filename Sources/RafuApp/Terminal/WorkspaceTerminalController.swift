@@ -614,7 +614,10 @@ final class WorkspaceTerminalManager {
             self?.sessionAgentDidChange?(controller, cli)
         }
         // Antigravity answers from Up next react to each status report.
+        // The message nudge goes first: it closes its Up next notice before
+        // a permission question can need the row.
         session.onAntigravityStatus = { id in
+            AntigravityMessageNudge.shared.statusChanged(id)
             AgentActivityStore.shared.noteAntigravityStatus(controllerID: id)
         }
     }
@@ -1279,6 +1282,28 @@ final class WorkspaceTerminalController: Identifiable {
         lastOutputDate.map { Date().timeIntervalSince($0) }
     }
 
+    /// When the person last pressed a key in this terminal (the time only,
+    /// never the key). `nil` before the first key.
+    @ObservationIgnored private(set) var lastUserKeyDate: Date?
+
+    /// Records a key press of the person in this terminal. Internal for
+    /// tests.
+    func noteUserKey(at date: Date = Date()) {
+        lastUserKeyDate = date
+    }
+
+    /// Types the fixed Antigravity message line (`AntigravityMessageNote
+    /// .typedLine`) and Return. The only caller is `AntigravityMessageNudge`,
+    /// after its checks in the same main-actor turn. Refuses when `agy` is
+    /// not the terminal's agent or a typed line still owes its Return.
+    @discardableResult
+    func sendAntigravityMessageLine(_ line: String) -> Bool {
+        guard observedAgentProvider == .antigravity, !replyWriter.owesReturn else {
+            return false
+        }
+        return sendReply(line)
+    }
+
     /// Sends one Return (`"\r"`) and nothing else to the live pty. The only
     /// caller is the channel-prompt confirmer (`CanvasChannelPromptConfirmer`),
     /// which answers Claude's development-channel dialog for Rafu's own
@@ -1354,6 +1379,9 @@ final class WorkspaceTerminalController: Identifiable {
         }
         view.onAgentStatus = { [weak self] status in
             self?.acceptAntigravityStatus(status)
+        }
+        view.onUserKey = { [weak self] in
+            self?.noteUserKey()
         }
         view.installNotificationHandlers()
         // Zero-config completion detection: agent TUIs paint constantly

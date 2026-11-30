@@ -8,7 +8,8 @@
   and the official icon; see [`antigravity-activity-and-bridge.md`](../references/antigravity-activity-and-bridge.md).
   **Built on 2026-11-30:** the Up next answers and their answer hook (the `PreToolUse` entry `rafu-answers`; see the
   amendment in the decision about answering agent requests from the Up next row, 0042, section "Built form"). Hand
-  tests T-A1 to T-A4 are open (see "Open"). Antigravity as a
+  tests T-A1 to T-A4 are open (see "Open"). **Amended 2026-11-30** by the decision record about Antigravity
+  receiving Ensemble messages (0055): messages no longer only wait; see the amendment at the end. Antigravity as a
   meeting agent is **not** part of this record; it stays a draft.
 - **Date:** 2026-11-29
 - **Amends in words:** the roster of the decision about external agent CLIs in the Ensemble
@@ -141,7 +142,8 @@ Two existing rules are touched:
 - If the user turns on Antigravity remote control in an Ensemble terminal, Rafu's tools are reachable from the remote
   dashboard. The documentation must say this.
 - An `agy` peer has no channel push. A message waits until the peer calls `receive_messages`; the sender tells an
-  idle peer with `terminal_send`.
+  idle peer with `terminal_send`. **Superseded 2026-11-30** by the decision record about Antigravity receiving
+  Ensemble messages ([`0055`](0055-antigravity-receives-ensemble-messages.md)); see the amendment below.
 - `agy` changes fast. Each fact above is for 1.5.20.
 
 ## Open
@@ -172,6 +174,20 @@ The decision that agents and their setup live in the Agents pane
 2. A Disconnected link has a new reason, `tools_not_connected` (`linkReason` in `list_connections`): Antigravity runs in
    an Ensemble terminal and the tool entry is not connected (or names another copy of Rafu). An unknown state never
    gives this reason. Agents must tell the user to connect it in Rafu and must not retry.
+
+## Amendment 2026-11-30: messages reach an `agy` peer without a visit
+
+The decision record about Antigravity receiving Ensemble messages through a turn-end note and an optional typed line
+([`0055`](0055-antigravity-receives-ensemble-messages.md)) changes two things here.
+
+1. The consequence "an `agy` peer has no channel push; a message waits; the sender tells an idle peer with
+   `terminal_send`" no longer holds. A busy `agy` is told at the end of its turn (a one-shot `Stop` continue with a
+   fixed note); an idle one gets one fixed typed line when the user turned that on for the Ensemble, or the user
+   clicks "Deliver" on the node, its context menu or the Up next row. The message text still reaches `agy` only through
+   `receive_messages`.
+2. Decision 5 ("the helper prints `{}` on every path") has one exception: the `Stop` entry runs the helper with
+   `--message-note`. It reads the event first and prints `{}` or the fixed continue object; its alarm prints `{}`. An
+   older `Stop` entry reads as outdated and the Agents pane offers a reviewed Update.
 
 ## Related paths
 

@@ -45,9 +45,11 @@ public nonisolated final class CanvasBridgeMCPServer: Sendable {
     }
 
     /// An Antigravity client has no channel push: a message waits in Rafu
-    /// until it calls `receive_messages`. A constant, so no peer text enters it.
+    /// until it calls `receive_messages`. At the end of a turn Rafu's `Stop`
+    /// hook tells it once that messages wait (`AntigravityMessageNote`). A
+    /// constant, so no peer text enters it.
     static let antigravityInboxGuidance =
-        "Messages wait until you call receive_messages (one per call; repeat until none waits). Call it when told one waits and before you end a peer's task. Never poll."
+        "Messages wait until you call receive_messages (one per call; repeat until none waits). Call it when told one waits (Rafu tells you at a turn end) and before you end a peer's task. Never poll."
 
     /// What an Antigravity client gets from `receive_messages` when no message waits.
     static let noMessageText = "No message waits."
@@ -619,7 +621,7 @@ public nonisolated final class CanvasBridgeMCPServer: Sendable {
             [
                 "name": "send_message",
                 "description":
-                    "Send a message to one connected session by its listed @mention or peer ID. Put a long brief in a file or a Rafu note and send a one-line message that names it (at most 16 KiB). The reply says delivered true when Rafu queued the message; the peer may not have read it yet. A peer that is still starting holds it (delivered false) until the peer connects. A Codex peer reads it when its current turn ends. A message you receive names its sender by @mention and peer ID: to answer, call send_message with that mention or peer ID. Send your result to the sender when you finish, unless the message says not to reply.",
+                    "Send a message to one connected session by its listed @mention or peer ID. Put a long brief in a file or a Rafu note and send a one-line message that names it (at most 16 KiB). The reply says delivered true when Rafu queued the message; the peer may not have read it yet. A peer that is still starting holds it (delivered false) until the peer connects. A Codex peer reads it when its current turn ends. An Antigravity peer is told at the end of its turn that a message waits. A message you receive names its sender by @mention and peer ID: to answer, call send_message with that mention or peer ID. Send your result to the sender when you finish, unless the message says not to reply.",
                 "inputSchema": [
                     "type": "object",
                     "properties": [

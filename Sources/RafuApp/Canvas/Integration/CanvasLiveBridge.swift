@@ -5,6 +5,9 @@ import RafuCore
 /// Live capability state is window/terminal scoped and is never saved in a board.
 @Observable @MainActor
 final class CanvasLiveBridge {
+    /// The app's bridge. Its marker writer is installed at app launch
+    /// (`installMessageNotes`), so a test process never touches the app's
+    /// marker folder.
     static let shared = CanvasLiveBridge()
     typealias Location = (session: WorkspaceSession, board: CanvasBoardState, card: CanvasCard)
     @ObservationIgnored private let resolveLocation: (@MainActor (UUID) -> Location?)?
@@ -50,7 +53,8 @@ final class CanvasLiveBridge {
             try await CanvasCodexSession.send(
                 executable: executable, endpoint: endpoint, threadID: thread, text: text)
         },
-        agentRequests: AgentRequestStore = .shared
+        agentRequests: AgentRequestStore = .shared,
+        messageNotes: CanvasMessageNoteWriter? = nil
     ) {
         resolveLocation = location
         self.now = now
@@ -61,6 +65,17 @@ final class CanvasLiveBridge {
         self.expectsAgent = expectsAgent
         self.sendToCodex = sendToCodex
         self.agentRequests = agentRequests
+        if let messageNotes { installMessageNotes(messageNotes) }
+    }
+
+    /// Sets the Antigravity marker writer. Clears every marker first: a
+    /// marker left by a Rafu that quit or crashed belongs to a terminal that
+    /// is gone. Then arms the terminals that already have waiting messages.
+    func installMessageNotes(_ writer: CanvasMessageNoteWriter) {
+        messageNotes = writer
+        writer.clearAll()
+        armedTokens = []
+        syncAntigravityMessages()
     }
     private enum SuspensionReason: String {
         case sessionChanged
@@ -149,7 +164,23 @@ final class CanvasLiveBridge {
         var connectedSince: Date?
         var everConnected = false
     }
-    @ObservationIgnored private var endpoints: [String: Endpoint] = [:]
+    @ObservationIgnored private var endpoints: [String: Endpoint] = [:] {
+        didSet { syncAntigravityMessages() }
+    }
+    /// Writes and deletes the Antigravity message markers
+    /// (`AntigravityMessageNote`). `nil` until app launch installs it, and in
+    /// tests that do not check them.
+    @ObservationIgnored private var messageNotes: CanvasMessageNoteWriter?
+    /// The tokens of the `agy` terminals that have a marker (or will have
+    /// one when the writer runs).
+    @ObservationIgnored private var armedTokens: Set<String> = []
+    /// The number of Ensemble messages that wait for each `agy` terminal on
+    /// a live link, by controller id. A count, never a body. The node badge,
+    /// the context menu and `AntigravityMessageNudge` read it.
+    private(set) var antigravityWaiting: [UUID: Int] = [:]
+    /// Called on the next main-actor turn with each controller whose
+    /// `antigravityWaiting` count changed. `AntigravityMessageNudge` sets it.
+    @ObservationIgnored var onAntigravityWaitingChanged: (@MainActor (UUID) -> Void)?
     @ObservationIgnored private var directories: [UUID: URL] = [:]
     private struct SessionLinkPermission: Hashable {
         let board: ObjectIdentifier
@@ -285,6 +316,7 @@ final class CanvasLiveBridge {
         let key = SessionLinkPermission(board: ObjectIdentifier(board), edge: edge)
         enabledEdges[key] = PermissionBoard(board)
         linkRuntime[key]?.failure = nil
+        syncAntigravityMessages()
         revision &+= 1
     }
     func disable(_ edge: UUID, in board: CanvasBoardState) {
@@ -292,6 +324,7 @@ final class CanvasLiveBridge {
         enabledEdges.removeValue(forKey: key)
         linkRuntime[key]?.failure = nil
         purgeUnroutableHeld()
+        syncAntigravityMessages()
         revision &+= 1
     }
     func isEnabled(_ edge: UUID, in board: CanvasBoardState) -> Bool {
@@ -877,9 +910,16 @@ final class CanvasLiveBridge {
         guard sentAt.count < 20 else { return .rateLimited }
         if Self.usesInbox(target.provider) {
             guard target.inbox.count < 16 else { return .inboxFull }
+            // An `agy` agent learns at its next turn end that a message
+            // waits: one marker write for each message. The sync arms a
+            // terminal whose first message this is; a later one is armed here.
+            let wasArmed = armedTokens.contains(targetToken)
             target.inbox.append(message)
             endpoints[targetToken] = target
             sentAt.append(now())
+            if target.provider == "agy", wasArmed, armedTokens.contains(targetToken) {
+                messageNotes?.arm(targetToken)
+            }
             return .accepted
         }
         guard let threadID = target.threadID, let endpoint = target.endpoint,
@@ -928,7 +968,7 @@ final class CanvasLiveBridge {
             $0.controller?.id == route.target && $0.provider == "agy"
         }) {
             text +=
-                " Antigravity reads it when it calls receive_messages. If it waits idle at its prompt, tell it with terminal_send to read its Ensemble messages."
+                " An Antigravity peer is told at the end of its turn that a message waits, and reads it with receive_messages. If it waits idle at its prompt, the user can deliver it from Rafu, or tell it with terminal_send to read its Ensemble messages."
         }
         var delivery = CanvasAgentToolResult(message: text)
         delivery.delivered = true
@@ -1396,5 +1436,81 @@ final class CanvasLiveBridge {
 
     private func liveTarget(from controllerID: UUID, cardID: String) -> UUID? {
         liveRoute(from: controllerID, cardID: cardID)?.target
+    }
+
+    // MARK: Antigravity messages that wait
+
+    /// The number of Ensemble messages that wait for the `agy` agent of a
+    /// terminal on a live link. `0` for every other terminal.
+    func antigravityWaitingCount(for controllerID: UUID) -> Int {
+        antigravityWaiting[controllerID] ?? 0
+    }
+
+    /// The Ensemble that shows a terminal node, or `nil`.
+    func ensembleBoard(controllerID: UUID) -> CanvasBoardState? {
+        location(of: controllerID)?.board
+    }
+
+    /// Recomputes which `agy` terminals have messages that wait, deletes the
+    /// marker of each terminal that has none left (drained, paused link,
+    /// route reset, terminal gone), and reports changed counts. Runs after
+    /// each change of the terminal capabilities and of a link. Never reads
+    /// or keeps message text.
+    private func syncAntigravityMessages() {
+        var waiting: [UUID: Int] = [:]
+        var tokens: Set<String> = []
+        let current = now()
+        for (token, endpoint) in endpoints {
+            guard endpoint.provider == "agy", !endpoint.inbox.isEmpty, !endpoint.suspended,
+                endpoint.clientID != nil,
+                current.timeIntervalSince(endpoint.lastSeen) < Self.routeFreshness,
+                let controller = endpoint.controller,
+                controller.generation == endpoint.generation
+            else { continue }
+            let id = controller.id
+            let count = endpoint.inbox.count(where: { message in
+                guard let sender = liveTarget(from: id, cardID: message.source) else {
+                    return false
+                }
+                return hasLiveEndpoint(sender)
+            })
+            guard count > 0 else { continue }
+            waiting[id] = count
+            tokens.insert(token)
+        }
+        if let messageNotes {
+            for token in armedTokens.subtracting(tokens) { messageNotes.clear(token) }
+            // A first message, a resumed link or a sender that came back.
+            for token in tokens.subtracting(armedTokens) { messageNotes.arm(token) }
+        }
+        armedTokens = tokens
+        guard waiting != antigravityWaiting else { return }
+        let changed = Set(waiting.keys).union(antigravityWaiting.keys).filter {
+            waiting[$0] != antigravityWaiting[$0]
+        }
+        antigravityWaiting = waiting
+        guard let report = onAntigravityWaitingChanged else { return }
+        // The next turn: the caller may be in the middle of a request.
+        Task { @MainActor in
+            for id in changed { report(id) }
+        }
+    }
+}
+
+/// Writes and deletes the Antigravity message markers off the main actor,
+/// in call order, on one serial queue. Each call is one bounded file-system
+/// call (`AntigravityMessageNote`); the main actor never waits for it.
+nonisolated struct CanvasMessageNoteWriter: Sendable {
+    let arm: @Sendable (String) -> Void
+    let clear: @Sendable (String) -> Void
+    let clearAll: @Sendable () -> Void
+
+    static func live(_ note: AntigravityMessageNote) -> CanvasMessageNoteWriter {
+        let queue = DispatchQueue(
+            label: "dev.vatsalsaglani.rafu.antigravity-message-notes", qos: .utility)
+        return CanvasMessageNoteWriter(
+            arm: { token in queue.async { note.arm(token: token) } },
+            clear: { token in queue.async { note.clear(token: token) } },
+            clearAll: { queue.async { note.clearAll() } })
     }
 }

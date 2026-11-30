@@ -106,6 +106,24 @@ Code: `Sources/RafuCore/AgentTracking/AntigravityPermissionDialog.swift` (dialog
 
 The earlier hand tests for this feature (one digit or Return, the dialog rows, the neutral hook output, the OSC order between two asks, the 500-character message, the tool name to label table) are done. Their results are in the captures section above.
 
+### `Stop` hook continue, hook timeout and the idle prompt (CHECKED 2026-11-30)
+
+Full table and the built design: [`antigravity-message-delivery.md`](antigravity-message-delivery.md). In short:
+
+- A `Stop` hook that prints `{"decision":"continue","reason":"…"}` makes `agy` continue the turn and obey the reason
+  (the reason is not printed). `continuationActive` stays `false` in a forced loop: there is no built-in loop guard.
+  Escape fires no `Stop`. `Stop` input keys include `terminationReason` (`NO_TOOL_CALL` at a normal end),
+  `continuationActive`, `executionNum`, `fullyIdle`, `conversationId`, `cwd`, `transcriptPath`.
+- **A hook killed by its `timeout` is ignored**: the turn ends normally. This answers one open question of the captures
+  section above for `Stop` (a hook that prints nothing is still not captured).
+- The hook's parent is `agy` and it inherits `agy`'s environment.
+- `PostInvocation` `injectSteps` and `systemMessage` are ignored.
+- `--settings '{"permissions":{"allow":["mcp(<entry>/receive_messages)"]}}'` removes the permission dialog for that
+  tool (hand check P1). This answers hand test T-A1 for one tool; the wildcard form is still not checked.
+- Idle prompt with an empty input row and no picker, menu or dialog ⇔ the last non-blank screen row starts with
+  `? for shortcuts` (80 and 120 columns). The input row shows placeholder text in some modes; do not test it. Typed
+  text at an open `/model` picker goes into its search field.
+
 ### Usage
 
 - `agy -p /usage` exits 0 and prints four tab-separated lines: `<model group>\t<Weekly|Five Hour> Limit Remaining\t<N>%\t<ISO-8601 reset time>`. Model groups: "Gemini Models" and "Claude and GPT models" (CHECKED by the coordinator). Running it on a timer is a hidden process; its decision record is accepted ([`0051`](../decisions/0051-hidden-antigravity-usage-run.md)).

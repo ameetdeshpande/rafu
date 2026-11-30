@@ -225,7 +225,8 @@ final class AgentIntegrationStatusStore {
             switch hooks.status(for: provider) {
             case .unknown: return .checking
             case .notConnected: return .missing
-            case .connected, .receiving: return .inPlace
+            case .connected, .receiving:
+                return hooks.isActivityOutdated(provider) ? .outdated : .inPlace
             }
         case .tools:
             guard target.hasToolEntry else { return nil }
@@ -310,12 +311,17 @@ final class AgentIntegrationStatusStore {
         guard let target = AgentSetupTarget.target(for: cli) else { return [:] }
         var result: [AgentSetupPiece: AgentSetupPieceState] = [:]
         if let provider = target.hookProvider {
-            let connected = await AgentHookSetupIO.activityConnection(
+            let state = await AgentHookSetupIO.activityConnection(
                 provider: provider, destination: hooks.destination(for: provider),
                 paths: activityStore.paths)
-            if let connected {
-                hooks.noteActivityConnection(provider, connected: connected)
-                result[.activity] = connected ? .inPlace : .missing
+            if let state {
+                hooks.noteActivityConnection(provider, state: state)
+                result[.activity] =
+                    switch state {
+                    case .connected: .inPlace
+                    case .outdated: .outdated
+                    case .notConnected: .missing
+                    }
             }
         }
         if includeTools, target.hasToolEntry {

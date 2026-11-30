@@ -75,8 +75,44 @@ struct CanvasCardCommands {
         }
     }
 
+    /// The terminal controller of a terminal node, if it runs.
+    var terminalControllerID: UUID? {
+        guard case .terminal(let groupID) = card.content,
+            let pane = session.terminal.terminalGroup(groupID)?.panes.first
+        else { return nil }
+        return session.terminal.terminalController(for: pane.id)?.id
+    }
+
+    /// The number of Ensemble messages that wait for the Antigravity agent of
+    /// this node on a live link; `0` for every other node.
+    var antigravityWaitingCount: Int {
+        guard let id = terminalControllerID else { return 0 }
+        return CanvasLiveBridge.shared.antigravityWaitingCount(for: id)
+    }
+
+    /// "Deliver Messages" while Ensemble messages wait for this node's
+    /// Antigravity agent; "Open Terminal" after a Deliver that failed a
+    /// check. `nil` when no message waits.
+    var deliverMessages: Action? {
+        guard let id = terminalControllerID,
+            CanvasLiveBridge.shared.antigravityWaitingCount(for: id) > 0
+        else { return nil }
+        let nudge = AntigravityMessageNudge.shared
+        if nudge.deliverFails(id) {
+            return Action(id: "deliverMessages", title: "Open Terminal", symbol: "terminal") {
+                board.focus(card.id)
+            }
+        }
+        return Action(
+            id: "deliverMessages", title: "Deliver Messages", symbol: "tray.and.arrow.down"
+        ) {
+            nudge.deliver(id)
+        }
+    }
+
     /// Extra primary-group items that appear only in the menu.
     var secondary: [Action] {
+        if let deliverMessages { return [deliverMessages] }
         switch card.content {
         case .web:
             guard let web = resources?.web(for: card) else { return [] }
@@ -417,6 +453,44 @@ struct CanvasReturnToBoardButton: View {
         .help("Return to Board (Control-Tab)")
         .accessibilityLabel("Return to Board")
         .accessibilityHint("Moves keyboard focus out of the card. The card stays selected.")
+    }
+}
+
+/// "1 message waits · Deliver" on a terminal node whose Antigravity agent has
+/// Ensemble messages that wait on a live link. Words, not colour alone. The
+/// button reads "Open terminal" after a Deliver that failed a check.
+struct CanvasAntigravityMessagesBadge: View {
+    let commands: CanvasCardCommands
+
+    var body: some View {
+        let count = commands.antigravityWaitingCount
+        let fails =
+            commands.terminalControllerID.map(AntigravityMessageNudge.shared.deliverFails) ?? false
+        if count > 0, let action = commands.deliverMessages {
+            HStack(spacing: 4) {
+                CanvasHeaderBadge(
+                    text: AntigravityMessageNudge.badgeText(count: count), symbol: "tray"
+                )
+                .accessibilityHidden(true)
+                Button(
+                    fails
+                        ? AntigravityMessageNudge.openTerminalTitle
+                        : AntigravityMessageNudge.deliverTitle,
+                    action: action.perform
+                )
+                .buttonStyle(RafuSecondaryButtonStyle(compact: true))
+                .help(
+                    "Type one line in this terminal that tells Antigravity to read its Ensemble messages. Rafu types it only when Antigravity waits at an empty prompt."
+                )
+                .accessibilityLabel(
+                    fails
+                        ? "Open the Antigravity terminal"
+                        : AntigravityMessageNudge.deliverAccessibilityLabel
+                )
+                .accessibilityValue(AntigravityMessageNudge.badgeText(count: count))
+            }
+            .fixedSize()
+        }
     }
 }
 

@@ -3,7 +3,8 @@ import RafuCore
 
 // The hook helper: `rafu-agent-events <claude|codex|cursor|agy> [spoolDirectory]`
 // and, for Claude Code's `PermissionRequest` and Antigravity's `PreToolUse`,
-// `rafu-agent-events <claude|agy> <spoolDirectory> --answer`.
+// `rafu-agent-events <claude|agy> <spoolDirectory> --answer`, and for
+// Antigravity's `Stop`, `rafu-agent-events agy <spoolDirectory> --message-note`.
 //
 // An observer must never delay or change the agent's decision. In the normal
 // mode a 1 s alarm ends the process whatever it is doing; every path exits 0;
@@ -13,9 +14,18 @@ import RafuCore
 // Claude Code answer mode waits for Rafu's answer for up to
 // `AgentAnswerChannel.waitSeconds` and prints a decision only when the person
 // chose one in Rafu; its alarm is the last resort. Every other answer mode
-// keeps the 1 s alarm. See `AgentEventHelper`.
-signal(SIGALRM) { _ in _exit(0) }
+// keeps the 1 s alarm.
+//
+// The Antigravity message note mode reads the `Stop` event first and then
+// prints one object: `{}`, or the fixed message note. Its alarm handler
+// prints `{}` before it exits, so `agy` always gets a JSON object, also when
+// the alarm ends the read. See `AgentEventHelper`.
 let arguments = CommandLine.arguments
+if AgentEventHelper.isMessageNoteMode(arguments) {
+    HelperAlarm.installPrintingEmptyObject()
+} else {
+    HelperAlarm.installSilent()
+}
 if AgentEventHelper.isAnswerMode(arguments), arguments.count >= 2, arguments[1] == "claude" {
     alarm(UInt32(AgentAnswerChannel.alarmSeconds))
 } else {

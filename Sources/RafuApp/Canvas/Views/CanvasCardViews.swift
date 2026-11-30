@@ -407,6 +407,7 @@ struct CanvasCardShell: View {
             }
             if case .terminal = card.content {
                 agentProfileBadge(scale: scale)
+                CanvasAntigravityMessagesBadge(commands: commands)
             }
             if let agentStatus {
                 AgentStatusPill(
@@ -937,6 +938,9 @@ private struct CanvasCardAccessibility: ViewModifier {
             .accessibilityAction(named: "Move Up") { commands.move(dx: 0, dy: -8) }
             .accessibilityAction(named: "Move Down") { commands.move(dx: 0, dy: 8) }
             .accessibilityActions {
+                if let deliver = commands.deliverMessages {
+                    Button(deliver.title, action: deliver.perform)
+                }
                 // A frame fits its members; it has no size of its own.
                 if !card.content.hasDerivedSize {
                     Button("Make Larger") { commands.resize(dw: 8, dh: 8) }

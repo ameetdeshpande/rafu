@@ -789,7 +789,24 @@ final class CanvasBoardState: Identifiable {
     /// A setting change, not an edit: it is saved but is not an undo step.
     func setAgentControlMode(_ mode: CanvasAgentControlMode) {
         guard mode != agentControlMode else { return }
-        document.agentControl = CanvasAgentControl(mode: mode)
+        document.agentControl = CanvasAgentControl(
+            mode: mode, tellsIdleAntigravity: document.agentControl?.tellsIdleAntigravity)
+        markDirty()
+        requestSave?()
+    }
+
+    /// The saved per-Ensemble switch "Tell an idle Antigravity agent when a
+    /// message waits". Default off. Undo and redo never change it.
+    var tellsIdleAntigravity: Bool {
+        _ = changeStamp
+        return document.agentControl?.tellsIdleAntigravity == true
+    }
+
+    /// A setting change, not an edit: it is saved but is not an undo step.
+    func setTellsIdleAntigravity(_ on: Bool) {
+        guard on != tellsIdleAntigravity else { return }
+        document.agentControl = CanvasAgentControl(
+            mode: agentControlMode, tellsIdleAntigravity: on ? true : nil)
         markDirty()
         requestSave?()
     }

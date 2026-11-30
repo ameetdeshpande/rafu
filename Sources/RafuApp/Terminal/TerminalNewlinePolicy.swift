@@ -44,9 +44,11 @@ enum TerminalNewlineMonitor {
             NSApp.modalWindow == nil,
             let view = window.firstResponder as? RafuTerminalView,
             view.window === window, !view.isHiddenOrHasHiddenAncestor,
-            registrations.contains(ObjectIdentifier(view)),
-            view.handleLegacyNewline(event)
+            registrations.contains(ObjectIdentifier(view))
         else { return event }
-        return nil
+        // The time of the key only, never the key: Rafu types no automatic
+        // line into a terminal the person typed in a moment ago.
+        view.onUserKey?()
+        return view.handleLegacyNewline(event) ? nil : event
     }
 }

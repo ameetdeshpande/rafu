@@ -46,7 +46,7 @@ enum AgentHookAntigravityConfiguration {
                 throw AgentHookConfigurationError.unexpectedStructure
             }
         }
-        let hookCommand =
+        let baseCommand =
             scope == .answers
             ? AgentHookConfiguration.answerCommand(helper: helper, provider: .agy, spool: spool)
             : AgentHookConfiguration.command(helper: helper, provider: .agy, spool: spool)
@@ -60,6 +60,10 @@ enum AgentHookAntigravityConfiguration {
                 if let value = named[event], !(value is [Any]) {
                     throw AgentHookConfigurationError.unexpectedStructure
                 }
+                // `Stop` runs the message note mode; an entry of an older
+                // Rafu without the flag is replaced.
+                let hookCommand = command(
+                    for: event, scope: current, base: baseCommand)
                 let grouped = groupedEventNames.contains(event)
                 var entries = named[event] as? [Any] ?? []
                 let alreadyExact =
@@ -107,7 +111,7 @@ enum AgentHookAntigravityConfiguration {
             scope: scope,
             destination: destination,
             removing: removing,
-            command: hookCommand,
+            command: baseCommand,
             preview: String(decoding: previewData, as: UTF8.self),
             changedEvents: changed,
             before: existing,
@@ -130,6 +134,40 @@ enum AgentHookAntigravityConfiguration {
             return entries.contains { entry in
                 commands(in: entry, grouped: grouped).contains {
                     belongs($0, to: scope, helper: helper)
+                }
+            }
+        }
+    }
+
+    /// The command of `event`: `base` with `messageNoteFlag` for the
+    /// activity `Stop`, else `base`.
+    private static func command(for event: String, scope: AgentHookScope, base: String)
+        -> String
+    {
+        scope == .activity && AgentHookConfiguration.usesMessageNote(provider: .agy, event: event)
+            ? base + " " + AgentHookConfiguration.messageNoteFlag : base
+    }
+
+    /// Whether every activity event has a Rafu handler in the form this Rafu
+    /// writes: `Stop` ends with `messageNoteFlag`, the other events do not.
+    /// The spool path is not compared (`plan` replaces an older spool path).
+    static func hasCurrentActivityEntries(
+        existing: Data?, helper: URL, identity: RafuAppIdentity
+    ) -> Bool {
+        let events = AgentHookConfiguration.eventNames(provider: .agy, scope: .activity)
+        guard let existing,
+            let document = try? AgentHookConfiguration.parse(existing),
+            let named = document[hookName(scope: .activity, identity: identity)]
+                as? [String: Any]
+        else { return false }
+        let suffix = " " + AgentHookConfiguration.messageNoteFlag
+        return events.allSatisfy { event in
+            guard let entries = named[event] as? [Any] else { return false }
+            let wantsNote = AgentHookConfiguration.usesMessageNote(provider: .agy, event: event)
+            return entries.contains { entry in
+                commands(in: entry, grouped: false).contains { command in
+                    belongs(command, to: .activity, helper: helper)
+                        && command.hasSuffix(suffix) == wantsNote
                 }
             }
         }

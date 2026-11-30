@@ -78,6 +78,34 @@ public enum AgentHookInstaller {
             provider: provider, existing: existing, helper: paths.helper, identity: identity)
     }
 
+    /// The activity state of the provider file at `destination`:
+    /// `notConnected` when unreadable.
+    public static func activityState(
+        provider: AgentHookProvider, destination: URL, paths: AgentTrackingPaths,
+        identity: RafuAppIdentity = .current
+    ) -> AgentHookActivityState {
+        AgentHookConfiguration.activityState(
+            provider: provider, existing: try? readConfiguration(at: destination),
+            helper: paths.helper, identity: identity)
+    }
+
+    /// The activity state of the provider file, or `nil` when Rafu cannot
+    /// tell (the same rules as `activityConnection`). Reads one file.
+    public static func activityStateIfKnown(
+        provider: AgentHookProvider, destination: URL, paths: AgentTrackingPaths,
+        identity: RafuAppIdentity = .current
+    ) -> AgentHookActivityState? {
+        let existing: Data?
+        do {
+            existing = try readConfiguration(at: destination)
+        } catch {
+            return nil
+        }
+        if let existing, (try? AgentHookConfiguration.parse(existing)) == nil { return nil }
+        return AgentHookConfiguration.activityState(
+            provider: provider, existing: existing, helper: paths.helper, identity: identity)
+    }
+
     /// Whether the Claude Code file at `destination` has the answer entry.
     /// `false` when unreadable.
     public static func isAnswerConnected(destination: URL, paths: AgentTrackingPaths) -> Bool {
