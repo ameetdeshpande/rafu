@@ -21,10 +21,16 @@ nonisolated struct AppMover: Sendable {
     /// Creates the parent folder of `destination` (0755) when it is missing,
     /// moves an existing item at `destination` to the Trash only when
     /// `replaceExisting` is true, and then moves `source` to `destination`.
+    /// After the move, `clearQuarantine` runs on the moved bundle only. The
+    /// moved copy keeps `com.apple.quarantine` from the download, and macOS
+    /// would run it from an App Translocation copy again. A failure to clear
+    /// it does not undo the move; the result is false then.
+    @discardableResult
     func move(
         source: URL, to destination: URL, replaceExisting: Bool,
-        trash: @Sendable (URL) async throws -> Void
-    ) async throws {
+        trash: @Sendable (URL) async throws -> Void,
+        clearQuarantine: @Sendable (URL) throws -> Void = AppMover.removeQuarantine
+    ) async throws -> Bool {
         let folder = destination.deletingLastPathComponent()
         if !fileManager.fileExists(atPath: folder.path(percentEncoded: false)) {
             try fileManager.createDirectory(
@@ -36,6 +42,38 @@ nonisolated struct AppMover: Sendable {
             try await trash(destination)
         }
         try fileManager.moveItem(at: source, to: destination)
+        do {
+            try clearQuarantine(destination)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    static let xattrExecutable = URL(filePath: "/usr/bin/xattr")
+
+    /// `xattr -dr com.apple.quarantine <bundle>`. The path is one argument.
+    static func quarantineArguments(for bundleURL: URL) -> [String] {
+        ["-dr", "com.apple.quarantine", bundleURL.path(percentEncoded: false)]
+    }
+
+    /// Removes the quarantine attribute from the bundle that Rafu just moved.
+    /// The user asked for the move, so this is allowed. `xattr` exits with 0
+    /// when the attribute is already gone.
+    static func removeQuarantine(from bundleURL: URL) throws {
+        let process = Process()
+        process.executableURL = xattrExecutable
+        process.arguments = quarantineArguments(for: bundleURL)
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else { throw QuarantineError.xattrFailed }
+    }
+
+    enum QuarantineError: Error, Equatable {
+        case xattrFailed
     }
 }
 

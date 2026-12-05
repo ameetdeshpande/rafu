@@ -11,7 +11,7 @@ final class MoveToApplicationsPrompt {
     private let defaults: UserDefaults
     private let mover = AppMover()
     private var windowObserver: (any NSObjectProtocol)?
-    private var pendingMove: (source: URL, destination: URL)?
+    private var pendingMove: (source: URL, destination: URL, updaterAvailable: Bool)?
     private let logger = Logger(subsystem: "dev.vatsalsaglani.rafu", category: "AppUpdate")
 
     init(defaults: UserDefaults = .standard) {
@@ -42,7 +42,11 @@ final class MoveToApplicationsPrompt {
             source = bundleURL
         }
         let destination = AppLocationPolicy.destination(for: source, homeDirectory: home)
-        pendingMove = (source, destination)
+        let updaterAvailable =
+            AppUpdatePolicy.availability(
+                identity: identity, version: RafuBuildInformation.version, bundle: .main
+            ).isAvailable
+        pendingMove = (source, destination, updaterAvailable)
         if RafuPopupPresenter.parentWindow() != nil {
             presentPendingMove()
             return
@@ -62,19 +66,22 @@ final class MoveToApplicationsPrompt {
             NotificationCenter.default.removeObserver(observer)
             windowObserver = nil
         }
-        guard let (source, destination) = pendingMove else { return }
+        guard let (source, destination, updaterAvailable) = pendingMove else { return }
         pendingMove = nil
-        offerMove(source: source, destination: destination)
+        offerMove(source: source, destination: destination, updaterAvailable: updaterAvailable)
     }
 
     /// A Rafu popup sheet (the decision record about Rafu popups, ADR 0033).
-    /// Cancel is the "Not Now" answer.
-    private func offerMove(source: URL, destination: URL) {
-        defaults.set(true, forKey: AppLocationPolicy.offerShownKey)
-        let message = String(
-            format:
-                "Rafu runs from “%@”. In ~/Applications, updates can replace it. After the move, Rafu restarts. All terminals and agents in Rafu stop.",
-            source.deletingLastPathComponent().path(percentEncoded: false))
+    /// Cancel is the "Not Now" answer. The offer is marked as shown only
+    /// after a move that worked or after this answer, so a failed move shows
+    /// the offer again at the next launch.
+    private func offerMove(source: URL, destination: URL, updaterAvailable: Bool) {
+        let message = AppLocationPolicy.offerMessage(
+            sourceFolder: source.deletingLastPathComponent().path(percentEncoded: false),
+            updaterAvailable: updaterAvailable,
+            copyInApplications: FileManager.default.fileExists(
+                atPath: AppLocationPolicy.systemApplicationsCopy(for: source)
+                    .path(percentEncoded: false)))
         RafuPopupPresenter.presentSheet(size: NSSize(width: 420, height: 220)) { dismiss in
             RafuConfirmPopup(
                 symbol: "folder",
@@ -87,7 +94,10 @@ final class MoveToApplicationsPrompt {
                     }
                 ],
                 defaultActionID: "Move and Restart",
-                cancel: dismiss)
+                cancel: { [weak self] in
+                    self?.markOfferAnswered()
+                    dismiss()
+                })
         }
     }
 
@@ -111,8 +121,15 @@ final class MoveToApplicationsPrompt {
                         self?.performMove(source: source, destination: destination, replace: true)
                     }
                 ],
-                cancel: dismiss)
+                cancel: { [weak self] in
+                    self?.markOfferAnswered()
+                    dismiss()
+                })
         }
+    }
+
+    private func markOfferAnswered() {
+        defaults.set(true, forKey: AppLocationPolicy.offerShownKey)
     }
 
     private func performMove(source: URL, destination: URL, replace: Bool) {
@@ -122,8 +139,15 @@ final class MoveToApplicationsPrompt {
                 try await mover.move(
                     source: source, to: destination, replaceExisting: replace,
                     trash: { url in _ = try await NSWorkspace.shared.recycle([url]) })
+                markOfferAnswered()
                 try AppRelauncher.scheduleRelaunch(of: destination)
                 NSApp.terminate(nil)
+                // The call returns only when the quit was cancelled (for
+                // example, a window asked to save). The move is done.
+                RafuPopupPresenter.presentMessage(
+                    kind: .info, title: "Rafu moved to ~/Applications.",
+                    message: AppLocationPolicy.movedButStillOpenMessage(
+                        destinationPath: destination.path(percentEncoded: false)))
             } catch {
                 logger.error(
                     "Move to Applications failed: \(error.localizedDescription, privacy: .public)")

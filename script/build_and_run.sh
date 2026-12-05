@@ -266,14 +266,28 @@ fi
 SPARKLE_FRAMEWORK_SOURCE=""
 for candidate in \
   "${RAFU_SPARKLE_FRAMEWORK:-}" \
-  "$BUILD_BIN_DIR/Sparkle.framework" \
-  "$(swift build -c release --show-bin-path)/Sparkle.framework" \
-  "$ROOT_DIR"/.build/artifacts/*/Sparkle/Sparkle.xcframework/macos-*/Sparkle.framework; do
+  "$BUILD_BIN_DIR/Sparkle.framework"; do
   if [[ -n "$candidate" && -d "$candidate" ]]; then
     SPARKLE_FRAMEWORK_SOURCE="$candidate"
     break
   fi
 done
+# `swift build --show-bin-path` starts SwiftPM, so it runs only when the
+# earlier candidates are missing.
+if [[ -z "$SPARKLE_FRAMEWORK_SOURCE" ]]; then
+  RELEASE_BIN_PATH="$(swift build -c release --show-bin-path || true)"
+  if [[ -n "$RELEASE_BIN_PATH" && -d "$RELEASE_BIN_PATH/Sparkle.framework" ]]; then
+    SPARKLE_FRAMEWORK_SOURCE="$RELEASE_BIN_PATH/Sparkle.framework"
+  fi
+fi
+if [[ -z "$SPARKLE_FRAMEWORK_SOURCE" ]]; then
+  for candidate in "$ROOT_DIR"/.build/artifacts/*/Sparkle/Sparkle.xcframework/macos-*/Sparkle.framework; do
+    if [[ -d "$candidate" ]]; then
+      SPARKLE_FRAMEWORK_SOURCE="$candidate"
+      break
+    fi
+  done
+fi
 SPARKLE_FRAMEWORK=""
 if [[ -n "$SPARKLE_FRAMEWORK_SOURCE" ]]; then
   SPARKLE_FRAMEWORK="$APP_FRAMEWORKS/Sparkle.framework"

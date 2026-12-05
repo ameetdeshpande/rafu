@@ -574,6 +574,7 @@ final class AgentIntegrationStatusStore {
         if change.removing {
             memory?.forget(cli)
         } else {
+            memory?.reconnected(cli)
             rememberInPlace()
         }
 

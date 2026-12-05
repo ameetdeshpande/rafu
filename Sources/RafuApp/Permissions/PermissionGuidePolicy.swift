@@ -318,17 +318,23 @@ nonisolated enum PermissionGuidePolicy {
         )
     }
 
-    /// Builds `/bin/sh -c 'sleep 1; open "$0"' "<bundle path>"`.
-    /// Passing the bundle path as `$0` avoids shell interpolation for any path
-    /// characters. Returns `nil` when the URL does not point to an `.app`
-    /// bundle.
-    static func relaunchCommand(bundleURL: URL) -> PermissionProcessCommand? {
+    /// Builds the relaunch command of `AppRelauncher`: a fixed script that
+    /// waits until the process `processIdentifier` has exited, then opens the
+    /// bundle. The bundle path is an argument, never part of the script. The
+    /// quit can take longer than one second (it can wait for a save), so a
+    /// fixed sleep is not safe. Returns `nil` when the URL does not point to
+    /// an `.app` bundle.
+    static func relaunchCommand(
+        bundleURL: URL,
+        processIdentifier: Int32 = ProcessInfo.processInfo.processIdentifier
+    ) -> PermissionProcessCommand? {
         guard bundleURL.isFileURL, bundleURL.pathExtension == "app", !bundleURL.path.isEmpty else {
             return nil
         }
         return PermissionProcessCommand(
-            executableURL: URL(fileURLWithPath: "/bin/sh"),
-            arguments: ["-c", #"sleep 1; open "$0""#, bundleURL.path]
+            executableURL: AppRelauncher.executable,
+            arguments: AppRelauncher.arguments(
+                processIdentifier: processIdentifier, appURL: bundleURL)
         )
     }
 

@@ -16,6 +16,13 @@ pre-release part (0.1.31-beta) gets <sparkle:channel>beta</sparkle:channel>,
 so only builds that opted into the beta channel see it. An item with the same
 SemVer version is replaced, so a release built again does not make a duplicate.
 The newest item goes first. It reads and writes no secret.
+
+The new item must have both the highest SemVer version (SemVer 2.0 order,
+with the pre-release rules) and the highest build number of the whole feed.
+Otherwise the script writes no feed, prints the reason, and exits with 1:
+Sparkle would offer an older release as an update, or never offer the new one.
+The release workflow runs this script before it publishes the release, so
+such a run stops the release and fails visibly in the appcast step.
 """
 
 import argparse
@@ -31,6 +38,70 @@ ET.register_namespace("sparkle", SPARKLE_NS)
 ET.register_namespace("dc", DC_NS)
 
 VERSION_PATTERN = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?$")
+
+
+class FeedOrderError(Exception):
+    """The new item would break the order of the feed."""
+
+
+def parse_semver(text):
+    """(major, minor, patch, prerelease identifiers) of a version string."""
+    match = re.match(r"^([0-9]+)\.([0-9]+)\.([0-9]+)(?:-([A-Za-z0-9.]+))?$", text or "")
+    if not match:
+        raise FeedOrderError("'%s' is not a semantic version." % text)
+    core = tuple(int(match.group(i)) for i in (1, 2, 3))
+    prerelease = tuple(match.group(4).split(".")) if match.group(4) else ()
+    return core, prerelease
+
+
+def _compare_identifiers(left, right):
+    left_numeric, right_numeric = left.isdigit(), right.isdigit()
+    if left_numeric and right_numeric:
+        return (int(left) > int(right)) - (int(left) < int(right))
+    if left_numeric != right_numeric:
+        return -1 if left_numeric else 1  # a number is lower than text
+    return (left > right) - (left < right)
+
+
+def compare_semver(left, right):
+    """-1, 0 or 1 in SemVer 2.0 order. A release is higher than its
+    pre-releases (0.1.31 > 0.1.31-beta)."""
+    (left_core, left_pre), (right_core, right_pre) = parse_semver(left), parse_semver(right)
+    if left_core != right_core:
+        return -1 if left_core < right_core else 1
+    if not left_pre or not right_pre:
+        return (not left_pre) - (not right_pre)
+    for a, b in zip(left_pre, right_pre):
+        result = _compare_identifiers(a, b)
+        if result:
+            return result
+    return (len(left_pre) > len(right_pre)) - (len(left_pre) < len(right_pre))
+
+
+def check_feed_order(items, version, build_number):
+    """Raises FeedOrderError when an item of the feed (other than the one
+    with the same version, which the new item replaces) has a higher SemVer
+    version than `version`, or has a build number that is not lower than
+    `build_number`."""
+    for item in items:
+        old_version = item.findtext(sparkle("shortVersionString"))
+        if old_version == version:
+            continue
+        old_build_text = item.findtext(sparkle("version"))
+        if not old_build_text or not old_build_text.strip().isdigit():
+            raise FeedOrderError(
+                "The feed item '%s' has no whole build number (sparkle:version)." % old_version
+            )
+        if compare_semver(old_version, version) > 0:
+            raise FeedOrderError(
+                "The feed already has version %s, which is higher than %s. "
+                "Sparkle would offer the older release as an update." % (old_version, version)
+            )
+        if int(old_build_text) >= int(build_number):
+            raise FeedOrderError(
+                "The feed item %s has build number %s, which is not lower than %s. "
+                "Sparkle would not offer the new release." % (old_version, old_build_text, build_number)
+            )
 
 
 def sparkle(tag):
@@ -116,6 +187,11 @@ def main():
 
     tree = load_feed(args.existing)
     channel = tree.getroot().find("channel")
+    try:
+        check_feed_order(channel.findall("item"), args.version, args.build_number)
+    except FeedOrderError as error:
+        print("The appcast is not changed: %s" % error, file=sys.stderr)
+        return 1
     for old in list(channel.findall("item")):
         if old.findtext(sparkle("shortVersionString")) == args.version:
             channel.remove(old)

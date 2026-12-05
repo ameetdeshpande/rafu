@@ -56,4 +56,42 @@ struct AppLocationPolicyTests {
             homeDirectory: URL(filePath: home, directoryHint: .isDirectory))
         #expect(destination.path(percentEncoded: false) == "/Users/someone/Applications/Rafu.app/")
     }
+
+    @Test func theOfferNamesUpdatesOnlyWhenTheUpdaterCanRun() {
+        let withUpdater = AppLocationPolicy.offerMessage(
+            sourceFolder: "/Users/someone/Downloads", updaterAvailable: true,
+            copyInApplications: false)
+        #expect(withUpdater.contains("updates can replace it"))
+        #expect(withUpdater.contains("/Users/someone/Downloads"))
+        #expect(!withUpdater.contains("A copy of Rafu"))
+
+        let withoutUpdater = AppLocationPolicy.offerMessage(
+            sourceFolder: "/Users/someone/Downloads", updaterAvailable: false,
+            copyInApplications: false)
+        #expect(!withoutUpdater.contains("updates"))
+        #expect(withoutUpdater.contains("All terminals and agents in Rafu stop."))
+    }
+
+    @Test func theOfferNamesAnOldCopyInApplications() {
+        let message = AppLocationPolicy.offerMessage(
+            sourceFolder: "/Users/someone/Downloads", updaterAvailable: false,
+            copyInApplications: true)
+        #expect(message.contains("A copy of Rafu is in /Applications."))
+        #expect(message.contains("The Dock can open that old copy."))
+        #expect(message.contains("Rafu does not delete it."))
+    }
+
+    @Test func theSystemCopyIsInApplicationsWithTheSameName() {
+        let url = AppLocationPolicy.systemApplicationsCopy(
+            for: URL(filePath: "/Users/someone/Downloads/Rafu.app"))
+        #expect(url.path(percentEncoded: false) == "/Applications/Rafu.app/")
+    }
+
+    @Test func theCancelledQuitMessageNamesThePath() {
+        #expect(
+            AppLocationPolicy.movedButStillOpenMessage(
+                destinationPath: "/Users/someone/Applications/Rafu.app")
+                == "Rafu moved to /Users/someone/Applications/Rafu.app. Quit Rafu and open it again from there."
+        )
+    }
 }

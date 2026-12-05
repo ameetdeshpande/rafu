@@ -268,8 +268,14 @@ jobs:
           echo "Notarization accepted (submission $SUBMISSION_ID)."
           xcrun stapler staple dist/Rafu.app
           xcrun stapler validate dist/Rafu.app
-          SPCTL="$(spctl -a -vv -t exec dist/Rafu.app 2>&1)"
+          # A failing spctl must print its output before the step fails.
+          SPCTL_STATUS=0
+          SPCTL="$(spctl -a -vv -t exec dist/Rafu.app 2>&1)" || SPCTL_STATUS=$?
           echo "$SPCTL"
+          if [[ "$SPCTL_STATUS" -ne 0 ]]; then
+            echo "spctl rejected dist/Rafu.app (exit code ${SPCTL_STATUS})." >&2
+            exit 1
+          fi
           grep -F "Notarized Developer ID" <<<"$SPCTL" >/dev/null
           rm -f "$ZIP"
           ditto -c -k --keepParent dist/Rafu.app "$ZIP"

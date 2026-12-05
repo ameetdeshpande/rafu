@@ -286,6 +286,68 @@ struct AgentSetupUpdateCheckTests {
         #expect(needs.first?.reason == .removed)
     }
 
+    @Test("An agent disconnected on purpose stays out of the alert; the card may list it")
+    func disconnectedAgentStaysOutOfTheAlert() async throws {
+        let fixture = try Fixture()
+        defer { fixture.tearDown() }
+        try fixture.install("claude")
+        fixture.memory.noteUsed(.claudeCode)
+
+        // Control: installed and used, not connected: the alert lists it.
+        let control = fixture.makeCheck()
+        await control.checkNow(version: "0.1.31")
+        #expect(fixture.presented.first?.1.map(\.cli) == [.claudeCode])
+
+        // A reviewed Disconnect: no alert at the next update, card kept.
+        fixture.memory.forget(.claudeCode)
+        #expect(fixture.memory.disconnected == [.claudeCode])
+        let check = fixture.makeCheck()
+        await check.checkNow(version: "0.1.32")
+        #expect(fixture.presented.count == 1)
+        #expect(check.cardAgents == [.claudeCode])
+
+        // "Later" and a closed card never mark an agent as disconnected.
+        check.dismissCard()
+        #expect(fixture.memory.disconnected == [.claudeCode])
+
+        // A reviewed Connect makes the agent eligible again.
+        fixture.memory.reconnected(.claudeCode)
+        #expect(fixture.memory.disconnected.isEmpty)
+        await fixture.makeCheck().checkNow(version: "0.1.33")
+        #expect(fixture.presented.count == 2)
+    }
+
+    @Test("A reviewed Disconnect through the store records the agent; Connect clears it")
+    func storeDisconnectRecordsTheAgent() async throws {
+        let fixture = try Fixture()
+        defer { fixture.tearDown() }
+        let store = fixture.store
+        await store.refresh()
+        await store.prepareNow(.codex, removing: false, owner: fixture.owner)
+        await store.applyNow()
+        #expect(fixture.memory.disconnected.isEmpty)
+        await store.prepareNow(.codex, removing: true, owner: fixture.owner)
+        await store.applyNow()
+        #expect(fixture.memory.disconnected == [.codex])
+        await store.prepareNow(.codex, removing: false, owner: fixture.owner)
+        await store.applyNow()
+        #expect(fixture.memory.disconnected.isEmpty)
+    }
+
+    @Test("The alert list drops a disconnected agent unless a piece is from an older Rafu")
+    func alertNeedsFilter() {
+        let notConnected = AgentSetupUpdateNeed(
+            cli: .codex, reason: .notConnectedHere, pieces: [.activity])
+        let older = AgentSetupUpdateNeed(cli: .claudeCode, reason: .olderRafu, pieces: [.activity])
+        let other = AgentSetupUpdateNeed(
+            cli: .cursor, reason: .notConnectedHere, pieces: [.activity])
+        let needs = [notConnected, older, other]
+        #expect(
+            AgentSetupUpdatePolicy.alertNeeds(needs, disconnected: [.codex, .claudeCode])
+                == [older, other])
+        #expect(AgentSetupUpdatePolicy.alertNeeds(needs, disconnected: []) == needs)
+    }
+
     @Test("Nothing to update shows no alert and no card")
     func nothingToUpdate() async throws {
         let fixture = try Fixture()

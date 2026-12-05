@@ -1,4 +1,6 @@
+import Darwin
 import Foundation
+import Synchronization
 import Testing
 
 @testable import RafuApp
@@ -82,6 +84,83 @@ struct AppMoverTests {
 
         #expect(await log.trashed == [destination])
         #expect(try marker(at: destination) == "new")
+    }
+
+    private static let quarantine = "com.apple.quarantine"
+
+    private func setQuarantine(at url: URL) throws {
+        let value = Array("0081;00000000;Safari;".utf8)
+        let status = url.path(percentEncoded: false).withCString { path in
+            setxattr(path, Self.quarantine, value, value.count, 0, 0)
+        }
+        try #require(status == 0)
+    }
+
+    private func hasQuarantine(at url: URL) -> Bool {
+        url.path(percentEncoded: false).withCString { path in
+            getxattr(path, Self.quarantine, nil, 0, 0, 0) >= 0
+        }
+    }
+
+    @Test func theMovedBundleLosesTheQuarantineAttribute() async throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let source = home.appending(path: "Downloads/Rafu.app", directoryHint: .isDirectory)
+        try makeBundle(at: source, marker: "new")
+        try setQuarantine(at: source)
+        try setQuarantine(at: source.appending(path: "Contents/marker"))
+        let destination = AppLocationPolicy.destination(for: source, homeDirectory: home)
+
+        let cleared = try await AppMover().move(
+            source: source, to: destination, replaceExisting: false, trash: { _ in })
+
+        #expect(cleared)
+        #expect(!hasQuarantine(at: destination))
+        #expect(!hasQuarantine(at: destination.appending(path: "Contents/marker")))
+    }
+
+    @Test func theQuarantineStepGetsTheMovedBundle() async throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let source = home.appending(path: "Downloads/Rafu.app", directoryHint: .isDirectory)
+        try makeBundle(at: source, marker: "new")
+        let destination = AppLocationPolicy.destination(for: source, homeDirectory: home)
+        let seen = Mutex<[URL]>([])
+
+        try await AppMover().move(
+            source: source, to: destination, replaceExisting: false, trash: { _ in },
+            clearQuarantine: { url in
+                // The bundle is already at the destination when this runs.
+                #expect(FileManager.default.fileExists(atPath: url.path(percentEncoded: false)))
+                seen.withLock { $0.append(url) }
+            })
+
+        #expect(seen.withLock { $0 } == [destination])
+        #expect(!FileManager.default.fileExists(atPath: source.path(percentEncoded: false)))
+    }
+
+    @Test func aFailedQuarantineStepKeepsTheMove() async throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let source = home.appending(path: "Downloads/Rafu.app", directoryHint: .isDirectory)
+        try makeBundle(at: source, marker: "new")
+        let destination = AppLocationPolicy.destination(for: source, homeDirectory: home)
+
+        let cleared = try await AppMover().move(
+            source: source, to: destination, replaceExisting: false, trash: { _ in },
+            clearQuarantine: { _ in throw AppMover.QuarantineError.xattrFailed })
+
+        #expect(!cleared)
+        #expect(try marker(at: destination) == "new")
+    }
+
+    @Test func theQuarantineCommandIsAnArgumentArray() {
+        let bundle = URL(filePath: "/Users/someone/Applications/Rafu \"x\"; rm.app")
+        #expect(AppMover.xattrExecutable.path(percentEncoded: false) == "/usr/bin/xattr")
+        #expect(
+            AppMover.quarantineArguments(for: bundle) == [
+                "-dr", "com.apple.quarantine", "/Users/someone/Applications/Rafu \"x\"; rm.app",
+            ])
     }
 
     @Test func theRelaunchScriptTakesThePathsAsArguments() {

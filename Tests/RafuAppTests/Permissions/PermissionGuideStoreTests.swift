@@ -216,7 +216,9 @@ struct PermissionGuideStoreTests {
             okState.detachedCommands == [
                 PermissionProcessCommand(
                     executableURL: URL(fileURLWithPath: "/bin/sh"),
-                    arguments: ["-c", #"sleep 1; open "$0""#, "/Applications/Rafu.app"])
+                    arguments: AppRelauncher.arguments(
+                        processIdentifier: ProcessInfo.processInfo.processIdentifier,
+                        appURL: bundleURL))
             ])
         #expect(okState.terminateCount == 1)
         #expect(store.restartError == nil)
