@@ -10,12 +10,12 @@ struct SettingsPresentationTests {
         #expect(
             SettingsPane.allCases == [
                 .general, .appearance, .ai, .voice, .languageServers, .usage, .agents,
-                .ensemble, .meetings,
+                .ensemble, .permissions, .meetings,
             ])
         #expect(
             SettingsPane.allCases.map(\.title) == [
                 "General", "Appearance", "AI", "Voice", "Language Servers", "Usage", "Agents",
-                "Ensemble", "Meetings",
+                "Ensemble", "Permissions", "Meetings",
             ])
         #expect(SettingsPane.allCases.allSatisfy { !$0.title.isEmpty })
         #expect(SettingsPane.allCases.allSatisfy { $0.systemImage != .system("") })

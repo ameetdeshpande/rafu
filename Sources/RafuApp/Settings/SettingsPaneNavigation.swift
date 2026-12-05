@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The nine Settings panes, in toolbar order.
+/// The ten Settings panes, in toolbar order.
 ///
 /// The standard `Settings` scene hosts them as a `TabView`, which macOS
 /// renders as toolbar-style panes (symbol above label). Lifted out of
@@ -17,6 +17,7 @@ nonisolated enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
     case usage
     case agents
     case ensemble
+    case permissions
     case meetings
 
     var id: String { rawValue }
@@ -31,6 +32,7 @@ nonisolated enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
         case .usage: "Usage"
         case .agents: "Agents"
         case .ensemble: "Ensemble"
+        case .permissions: "Permissions"
         case .meetings: "Meetings"
         }
     }
@@ -45,6 +47,7 @@ nonisolated enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
         case .usage: "gauge.medium"
         case .agents: "person.2.badge.gearshape"
         case .ensemble: CanvasBoardState.ensembleSymbol
+        case .permissions: "lock.shield"
         case .meetings: "waveform.and.person.filled"
         }
     }
