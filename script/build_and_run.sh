@@ -338,7 +338,13 @@ else
   GRAMMAR_RESOURCE_ROOT="$APP_RESOURCES/$RESOURCE_BUNDLE_NAME"
 fi
 
-"$ROOT_DIR/script/generate_app_icon.sh" "$APP_ICON" "$SEAM_COLOR"
+# The release app of a pre-release version (a hyphen, such as 0.1.31-beta)
+# gets the BETA ribbon. Rafu Lightning keeps its plain silver seam.
+ICON_STYLE="plain"
+if [[ "$APP_NAME" == "Rafu" && "$VERSION" == *-* ]]; then
+  ICON_STYLE="beta"
+fi
+"$ROOT_DIR/script/generate_app_icon.sh" "$APP_ICON" "$SEAM_COLOR" "$ICON_STYLE"
 
 # Sparkle keys. Release variant only: Rafu Lightning never updates itself.
 # Sparkle compares the feed item's `sparkle:version` with CFBundleVersion, so

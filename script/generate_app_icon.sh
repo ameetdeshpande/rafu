@@ -2,14 +2,24 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-SOURCE_SVG="$ROOT_DIR/Resources/AppIcon/rafu-icon-seam.svg"
 OUTPUT_ICNS="${1:-$ROOT_DIR/dist/Rafu.icns}"
 SEAM_COLOR="${2:-#C0C6CE}"
+# "beta" adds the diagonal BETA ribbon (release builds of a pre-release
+# version). The ribbon takes the seam colour too.
+ICON_STYLE="${3:-plain}"
 
-if [[ $# -gt 2 ]]; then
-  echo "usage: $0 [output.icns] [#RRGGBB]" >&2
+if [[ $# -gt 3 ]]; then
+  echo "usage: $0 [output.icns] [#RRGGBB] [plain|beta]" >&2
   exit 2
 fi
+case "$ICON_STYLE" in
+  plain) SOURCE_SVG="$ROOT_DIR/Resources/AppIcon/rafu-icon-seam.svg" ;;
+  beta) SOURCE_SVG="$ROOT_DIR/Resources/AppIcon/rafu-icon-seam-beta.svg" ;;
+  *)
+    echo "icon style must be plain or beta" >&2
+    exit 2
+    ;;
+esac
 
 if [[ ! -f "$SOURCE_SVG" ]]; then
   echo "missing app icon source: $SOURCE_SVG" >&2

@@ -182,7 +182,11 @@ the Launch Services declaration". The release workflow runs the same
 
 Validate theme resources with `jq empty Resources/Themes/*.json`, the SVG with
 `xmllint --noout Resources/AppIcon/rafu-icon-seam.svg`, and icon generation with
-`script/generate_app_icon.sh`. A copied SVG is not a macOS bundle icon: the staged
+`script/generate_app_icon.sh`. The release app of a pre-release version (a hyphen in
+the version, such as `0.1.31-beta`) uses `Resources/AppIcon/rafu-icon-seam-beta.svg`,
+the same icon with a diagonal BETA ribbon (third argument `beta`); a stable version and
+Rafu Lightning keep the plain icon. `sips` renders the SVG `<text>` and `clipPath` in
+that file correctly (checked on macOS 27.2, 5 Dec 2026). A copied SVG is not a macOS bundle icon: the staged
 bundle needs a complete `.icns` file at its Resources root and a matching
 `CFBundleIconFile` entry. On the verified macOS 26.1 host, `plutil -lint` rejected
 otherwise valid plain JSON at the opening `{`, so it is not the canonical
