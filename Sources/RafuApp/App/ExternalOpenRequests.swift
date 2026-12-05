@@ -125,6 +125,11 @@ final class RafuAppDelegate: NSObject, NSApplicationDelegate {
         // The "agent is not connected" notice in terminals. Reads nothing
         // now; only an agent start can read that agent's files.
         AgentConnectNoticeStore.shared.activate()
+        // After an app update only: one read of each agent's files, off the
+        // main actor, then one alert sheet when a connection needs a review.
+        // Writes no agent file; only the reviewed sheets write.
+        AgentSetupUpdateCheck.shared.start()
+        // WP3 launch hook goes here
         // After the companion activates: a usage link that arrived during
         // launch can now show the menu bar card or the panel.
         UsageDeepLink.launchDidFinish()

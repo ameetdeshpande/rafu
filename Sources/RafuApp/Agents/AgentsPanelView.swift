@@ -30,6 +30,7 @@ struct AgentsPanelView: View {
     private var profiles: AgentProfilesModel { .shared }
     private var integration: AgentIntegrationStatusStore { .shared }
     private var conductor: ConductorSettingsModel { .shared }
+    private var updateCheck: AgentSetupUpdateCheck { .shared }
 
     /// The review sheets of this window only.
     private var owner: ObjectIdentifier { ObjectIdentifier(session) }
@@ -67,6 +68,12 @@ struct AgentsPanelView: View {
             // Connect… in a terminal's setup notice, or the palette.
             if let cli = AgentConnectNoticeStore.shared.takeConnectRequest(owner: owner) {
                 connectFromCard(cli)
+            }
+        }
+        .onChange(of: AgentSetupUpdateCheck.shared.reviewAllRequest, initial: true) {
+            // Review… in the alert after an app update.
+            if let clis = AgentSetupUpdateCheck.shared.takeReviewAllRequest(owner: owner) {
+                integration.reviewAll(clis, owner: owner)
             }
         }
         .agentProfileSheets(profileSheets)
@@ -112,6 +119,20 @@ struct AgentsPanelView: View {
                 if open { ids.insert(id) } else { ids.remove(id) }
                 storedExpanded = AgentsPanelModel.stored(ids)
             })
+    }
+
+    /// The agents of the notice after an update that still need a
+    /// connection, with the words of each line.
+    private var updateCardLines: [(cli: ConductorCLIID, text: String)] {
+        updateCheck.cardAgents.compactMap { cli in
+            guard integration.state(for: cli)?.isOpenNeed == true else { return nil }
+            let pieces = AgentSetupPiece.all.compactMap { integration.pieceState($0, for: cli) }
+            return (
+                cli,
+                AgentSetupUpdatePolicy.cardLine(
+                    cli, pieces: pieces, otherCopyName: updateCheck.cardOtherCopy[cli])
+            )
+        }
     }
 
     private var setupCardNeeds: [(cli: ConductorCLIID, pieces: [AgentSetupPiece])] {
@@ -217,8 +238,20 @@ struct AgentsPanelView: View {
 
     private func list(rows: [AgentsPanelModel.AgentRow]) -> some View {
         let running = AgentsPanelModel.runningRows(runningInputs)
-        let needs = setupCardNeeds
+        let updateLines = updateCardLines
+        // The update card replaces the first-run card while it shows.
+        let needs = updateLines.isEmpty ? setupCardNeeds : []
         return List(selection: $selection) {
+            if !updateLines.isEmpty {
+                AgentSetupUpdateCard(
+                    lines: updateLines, isBusy: integration.isBusy,
+                    update: { connectFromCard($0) },
+                    reviewAll: { integration.reviewAll(updateLines.map(\.cli), owner: owner) },
+                    dismiss: { updateCheck.dismissCard() }
+                )
+                .listRowSeparator(.hidden)
+                .selectionDisabled()
+            }
             if !needs.isEmpty {
                 AgentsFirstRunCard(
                     needs: needs, isBusy: integration.isBusy,

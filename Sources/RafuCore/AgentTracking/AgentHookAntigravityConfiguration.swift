@@ -119,16 +119,18 @@ enum AgentHookAntigravityConfiguration {
     }
 
     /// Whether Rafu's hook of `scope` has a Rafu handler of that scope for
-    /// every event of the scope.
+    /// every event of the scope, or with `requireAll: false` for at least
+    /// one event.
     static func hasRafuEntries(
-        scope: AgentHookScope, existing: Data?, helper: URL, identity: RafuAppIdentity
+        scope: AgentHookScope, existing: Data?, helper: URL, identity: RafuAppIdentity,
+        requireAll: Bool = true
     ) -> Bool {
         let events = AgentHookConfiguration.eventNames(provider: .agy, scope: scope)
         guard !events.isEmpty, let existing,
             let document = try? AgentHookConfiguration.parse(existing),
             let named = document[hookName(scope: scope, identity: identity)] as? [String: Any]
         else { return false }
-        return events.allSatisfy { event in
+        let hasEntry = { (event: String) -> Bool in
             guard let entries = named[event] as? [Any] else { return false }
             let grouped = groupedEventNames.contains(event)
             return entries.contains { entry in
@@ -137,6 +139,7 @@ enum AgentHookAntigravityConfiguration {
                 }
             }
         }
+        return requireAll ? events.allSatisfy(hasEntry) : events.contains(where: hasEntry)
     }
 
     /// The command of `event`: `base` with `messageNoteFlag` for the

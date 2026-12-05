@@ -181,16 +181,22 @@ public enum AgentHookConfiguration {
 
     /// The activity state of `provider` in `existing`: not connected,
     /// connected with the entries this Rafu writes, or connected with
-    /// entries of an older Rafu (`outdated`, for example an Antigravity
-    /// `Stop` entry without `messageNoteFlag`). An outdated entry still
-    /// reports activity; Connect replaces it after a review.
+    /// entries of an older Rafu (`outdated`). Outdated is an Antigravity
+    /// `Stop` entry without `messageNoteFlag`, or Rafu entries for some
+    /// events but not all (an older Rafu wrote fewer events). An outdated
+    /// entry still reports activity; Connect adds or replaces entries after
+    /// a review.
     public static func activityState(
         provider: AgentHookProvider, existing: Data?, helper: URL,
         identity: RafuAppIdentity = .current
     ) -> AgentHookActivityState {
         guard
             isConnected(provider: provider, existing: existing, helper: helper, identity: identity)
-        else { return .notConnected }
+        else {
+            return hasAnyActivityEntry(
+                provider: provider, existing: existing, helper: helper, identity: identity)
+                ? .outdated : .notConnected
+        }
         guard provider == .agy else { return .connected }
         return AgentHookAntigravityConfiguration.hasCurrentActivityEntries(
             existing: existing, helper: helper, identity: identity)
@@ -239,14 +245,32 @@ public enum AgentHookConfiguration {
         }
     }
 
+    /// Whether `existing` has a Rafu activity entry for at least one event
+    /// of `provider`. The answer entry does not count.
+    static func hasAnyActivityEntry(
+        provider: AgentHookProvider, existing: Data?, helper: URL, identity: RafuAppIdentity
+    ) -> Bool {
+        if provider == .agy {
+            return AgentHookAntigravityConfiguration.hasRafuEntries(
+                scope: .activity, existing: existing, helper: helper, identity: identity,
+                requireAll: false)
+        }
+        return hasRafuEntries(
+            provider: provider, scope: .activity, existing: existing, helper: helper,
+            requireAll: false)
+    }
+
+    /// Whether `existing` has a Rafu entry of `scope` for every event of the
+    /// scope, or with `requireAll: false` for at least one event.
     private static func hasRafuEntries(
-        provider: AgentHookProvider, scope: AgentHookScope, existing: Data?, helper: URL
+        provider: AgentHookProvider, scope: AgentHookScope, existing: Data?, helper: URL,
+        requireAll: Bool = true
     ) -> Bool {
         let events = eventNames(provider: provider, scope: scope)
         guard !events.isEmpty, let existing, let document = try? parse(existing),
             let hooks = document["hooks"] as? [String: Any]
         else { return false }
-        return events.allSatisfy { event in
+        let hasEntry = { (event: String) -> Bool in
             guard let entries = hooks[event] as? [[String: Any]] else { return false }
             return entries.contains { entry in
                 commands(in: entry, provider: provider).contains {
@@ -254,6 +278,7 @@ public enum AgentHookConfiguration {
                 }
             }
         }
+        return requireAll ? events.allSatisfy(hasEntry) : events.contains(where: hasEntry)
     }
 
     /// Whether `command` is a Rafu command of `scope`.
@@ -453,8 +478,9 @@ public enum AgentHookActivityState: Equatable, Sendable {
     case notConnected
     /// Every event has the entry this Rafu writes.
     case connected
-    /// Every event has a Rafu entry, but one is from an older Rafu. Activity
-    /// still arrives; the Agents pane offers "Update".
+    /// Rafu entries of an older Rafu: one has an older form, or only some
+    /// events have an entry. Activity still arrives (for the events that
+    /// have an entry); the Agents pane offers "Update".
     case outdated
 
     /// Activity arrives: `connected` or `outdated`.

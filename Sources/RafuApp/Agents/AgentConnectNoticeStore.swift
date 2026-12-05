@@ -62,6 +62,9 @@ final class AgentConnectNoticeStore {
     /// The current check of each terminal; a newer edge wins.
     @ObservationIgnored private var checks: [UUID: UUID] = [:]
     @ObservationIgnored private var owners: [UUID: WeakOwner] = [:]
+    /// Records the agents that start in a Rafu terminal, for the notice
+    /// after an update. Uses the same defaults as the shown keys.
+    @ObservationIgnored private let usage: AgentSetupMemory
 
     private final class WeakOwner {
         weak var session: WorkspaceSession?
@@ -82,6 +85,7 @@ final class AgentConnectNoticeStore {
         self.defaults = defaults
         self.reader = reader
         self.cache = cache
+        usage = AgentSetupMemory(defaults: defaults)
         shown = Set(defaults.stringArray(forKey: Self.shownKey) ?? [])
         enabled = defaults.object(forKey: Self.enabledKey) as? Bool ?? true
     }
@@ -107,6 +111,8 @@ final class AgentConnectNoticeStore {
             return
         }
         guard isActive else { return }
+        // The update notice lists only agents used on this Mac.
+        usage.noteUsed(cli)
         if notices[terminalID]?.cli == cli { return }
         notices[terminalID] = nil
         checks[terminalID] = nil
@@ -200,6 +206,16 @@ final class AgentConnectNoticeStore {
             guard let key = AgentConnectNoticeKey(rawValue: raw) else { return false }
             return AgentConnectNoticePolicy.allInPlace(
                 cli: key.cli, needs: [key.need], cached: { cache(key.cli, $0) })
+        }
+        guard !cleared.isEmpty else { return }
+        shown.subtract(cleared)
+        saveShown()
+    }
+
+    /// After an app update: the strip may show one more time for `clis`.
+    func forgetShown(for clis: Set<ConductorCLIID>) {
+        let cleared = shown.filter { raw in
+            AgentConnectNoticeKey(rawValue: raw).map { clis.contains($0.cli) } ?? false
         }
         guard !cleared.isEmpty else { return }
         shown.subtract(cleared)
