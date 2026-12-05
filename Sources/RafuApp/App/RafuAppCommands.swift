@@ -58,6 +58,10 @@ struct RafuAppCommands: Commands {
     }
 
     var body: some Commands {
+        CommandGroup(after: .appInfo) {
+            CheckForUpdatesCommand()
+        }
+
         CommandGroup(replacing: .appSettings) {
             // Settings is the standard Settings scene window, never an editor
             // tab: one window serves every workspace window.

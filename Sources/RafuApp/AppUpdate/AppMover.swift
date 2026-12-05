@@ -1,0 +1,98 @@
+import Darwin
+import Foundation
+
+/// Moves the app bundle to `~/Applications` and starts the moved copy after
+/// this process exits. The file steps take explicit paths and an injected
+/// trash function, so tests run them in a temporary folder.
+nonisolated struct AppMover: Sendable {
+    enum MoveError: Error, Equatable {
+        /// A bundle is at the destination and the user did not confirm that
+        /// Rafu may move it to the Trash.
+        case destinationExists(URL)
+    }
+
+    private var fileManager: FileManager { .default }
+
+    /// True when something is already at `destination`.
+    func destinationExists(_ destination: URL) -> Bool {
+        fileManager.fileExists(atPath: destination.path(percentEncoded: false))
+    }
+
+    /// Creates the parent folder of `destination` (0755) when it is missing,
+    /// moves an existing item at `destination` to the Trash only when
+    /// `replaceExisting` is true, and then moves `source` to `destination`.
+    func move(
+        source: URL, to destination: URL, replaceExisting: Bool,
+        trash: @Sendable (URL) async throws -> Void
+    ) async throws {
+        let folder = destination.deletingLastPathComponent()
+        if !fileManager.fileExists(atPath: folder.path(percentEncoded: false)) {
+            try fileManager.createDirectory(
+                at: folder, withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o755])
+        }
+        if destinationExists(destination) {
+            guard replaceExisting else { throw MoveError.destinationExists(destination) }
+            try await trash(destination)
+        }
+        try fileManager.moveItem(at: source, to: destination)
+    }
+}
+
+/// Starts the moved copy after this process exits.
+nonisolated enum AppRelauncher {
+    /// A fixed script; the process id and the app path are arguments, never
+    /// part of the script text. It waits at most 30 seconds for the old
+    /// process to exit, then opens the app.
+    static let script = """
+        pid="$1"; app="$2"; n=0
+        while /bin/kill -0 "$pid" 2>/dev/null; do
+          n=$((n+1)); [ "$n" -gt 300 ] && break
+          /bin/sleep 0.1
+        done
+        exec /usr/bin/open "$app"
+        """
+
+    static let executable = URL(filePath: "/bin/sh")
+
+    static func arguments(processIdentifier: Int32, appURL: URL) -> [String] {
+        [
+            "-c", script, "rafu-relaunch", String(processIdentifier),
+            appURL.path(percentEncoded: false),
+        ]
+    }
+
+    /// Starts the waiting script. The caller then quits the app.
+    static func scheduleRelaunch(of appURL: URL) throws {
+        let process = Process()
+        process.executableURL = executable
+        process.arguments = arguments(
+            processIdentifier: ProcessInfo.processInfo.processIdentifier, appURL: appURL)
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+    }
+}
+
+/// The original path of an app that macOS runs from an App Translocation
+/// copy. Security.framework exports the function but has no public header,
+/// so it is looked up at run time; nil when it is not there or fails.
+nonisolated enum AppTranslocation {
+    private typealias CreateOriginalPath =
+        @convention(c) (CFURL, UnsafeMutablePointer<Unmanaged<CFError>?>?) -> Unmanaged<CFURL>?
+
+    static func originalURL(of translocatedURL: URL) -> URL? {
+        guard
+            let handle = dlopen(
+                "/System/Library/Frameworks/Security.framework/Security", RTLD_LAZY),
+            let symbol = dlsym(handle, "SecTranslocateCreateOriginalPathForURL")
+        else { return nil }
+        let function = unsafeBitCast(symbol, to: CreateOriginalPath.self)
+        guard let original = function(translocatedURL as CFURL, nil)?.takeRetainedValue() else {
+            return nil
+        }
+        let url = original as URL
+        return url.path(percentEncoded: false).contains("/AppTranslocation/") ? nil : url
+    }
+}
