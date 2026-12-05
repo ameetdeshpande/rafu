@@ -147,7 +147,7 @@ nonisolated struct AgentSetupChange: Identifiable, Sendable {
 @Observable
 @MainActor
 final class AgentIntegrationStatusStore {
-    static let shared = AgentIntegrationStatusStore()
+    static let shared = AgentIntegrationStatusStore(memory: .standard)
 
     typealias CatalogsProvider = @MainActor () throws -> [ConductorBundledSkillCatalog]
 
@@ -175,6 +175,12 @@ final class AgentIntegrationStatusStore {
         answersMessages[provider]
     }
     private(set) var checkedAt: Date?
+    /// The agents that "Review All…" still reviews, in order. The review of
+    /// the first one is open (or is being built).
+    private(set) var reviewQueue: [ConductorCLIID] = []
+    /// True while "Review All…" runs: a write, a no-op or a failure goes on
+    /// to the next agent; Cancel stops the sequence.
+    private(set) var isReviewingAll = false
 
     @ObservationIgnored private let activityStore: AgentActivityStore
     @ObservationIgnored private let home: URL
@@ -185,6 +191,10 @@ final class AgentIntegrationStatusStore {
     @ObservationIgnored private let now: @MainActor () -> Date
     @ObservationIgnored private let maximumAge: TimeInterval
     @ObservationIgnored private var isRefreshing = false
+    /// The "was connected" list of the notice after an update. `nil` in
+    /// tests that do not check it.
+    @ObservationIgnored private let memory: AgentSetupMemory?
+    @ObservationIgnored private var queueOwner: ObjectIdentifier?
 
     init(
         activityStore: AgentActivityStore = .shared,
@@ -197,8 +207,10 @@ final class AgentIntegrationStatusStore {
             try ConductorBundledSkillCatalog.bundledSkills()
         },
         now: @escaping @MainActor () -> Date = { Date() },
-        maximumAge: TimeInterval = AgentIntegrationStatusStore.defaultMaximumAge
+        maximumAge: TimeInterval = AgentIntegrationStatusStore.defaultMaximumAge,
+        memory: AgentSetupMemory? = nil
     ) {
+        self.memory = memory
         self.activityStore = activityStore
         self.home = home
         self.bundledHelper = bundledHelper
@@ -297,6 +309,19 @@ final class AgentIntegrationStatusStore {
             await refreshSkills(for: cli)
         }
         checkedAt = now()
+        rememberInPlace()
+    }
+
+    /// Adds each piece that reads in place to the "was connected" list.
+    private func rememberInPlace() {
+        guard let memory else { return }
+        var keys: Set<String> = []
+        for cli in ConductorCLIID.allCases {
+            for piece in AgentSetupPiece.all where pieceState(piece, for: cli) == .inPlace {
+                keys.insert(AgentSetupUpdatePolicy.key(cli, piece))
+            }
+        }
+        memory.noteInPlace(keys)
     }
 
     /// Reads the files of one agent only, off the main actor: its hook
@@ -337,6 +362,11 @@ final class AgentIntegrationStatusStore {
             skills[cli] = read
             if case .plans = read { result[.skills] = read.pieceState }
         }
+        memory?.noteInPlace(
+            Set(
+                result.filter { $0.value == .inPlace }.keys.map {
+                    AgentSetupUpdatePolicy.key(cli, $0)
+                }))
         return result
     }
 
@@ -447,6 +477,44 @@ final class AgentIntegrationStatusStore {
         pending = nil
         pendingAnswers = nil
         pendingOwner = nil
+        // Cancel stops "Review All…".
+        reviewQueue = []
+        isReviewingAll = false
+        queueOwner = nil
+    }
+
+    // MARK: - Review All
+
+    /// "Review All…": one reviewed Connect for each agent of `clis`, in
+    /// order. An agent with nothing to write is skipped. Cancel stops.
+    func reviewAll(_ clis: [ConductorCLIID], owner: ObjectIdentifier) {
+        guard !isBusy, !clis.isEmpty else { return }
+        isWorking = true
+        Task { await reviewAllNow(clis, owner: owner) }
+    }
+
+    /// The work of `reviewAll`; tests await it directly.
+    func reviewAllNow(_ clis: [ConductorCLIID], owner: ObjectIdentifier) async {
+        reviewQueue = clis.filter { AgentSetupTarget.target(for: $0) != nil }
+        queueOwner = owner
+        isReviewingAll = true
+        // `prepareNow` marks each step as busy on its own.
+        isWorking = false
+        await advanceReviewQueue()
+    }
+
+    /// Builds the review of the next agent in the queue. Returns when a
+    /// review waits, or when the queue is empty.
+    private func advanceReviewQueue() async {
+        while isReviewingAll, pending == nil, let owner = queueOwner, !reviewQueue.isEmpty {
+            let next = reviewQueue.removeFirst()
+            await prepareNow(next, removing: false, owner: owner)
+        }
+        if pending == nil {
+            isReviewingAll = false
+            queueOwner = nil
+            reviewQueue = []
+        }
     }
 
     /// Writes the reviewed change: the hooks, then the tool entry, then the
@@ -457,8 +525,14 @@ final class AgentIntegrationStatusStore {
         Task { await applyNow() }
     }
 
-    /// The work of `apply`; tests await it directly.
+    /// The work of `apply`; tests await it directly. During "Review All…"
+    /// it then builds the review of the next agent.
     func applyNow() async {
+        await applyPendingNow()
+        if isReviewingAll { await advanceReviewQueue() }
+    }
+
+    private func applyPendingNow() async {
         guard let change = pending else { return }
         isWorking = true
         defer { isWorking = false }
@@ -497,6 +571,11 @@ final class AgentIntegrationStatusStore {
         }
         await refreshSkills(for: cli)
         messages[cli] = Self.successMessage(change)
+        if change.removing {
+            memory?.forget(cli)
+        } else {
+            rememberInPlace()
+        }
 
     }
 

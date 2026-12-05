@@ -703,4 +703,86 @@ struct AgentHookAnswerEntryTests {
             #expect(AgentHookConfiguration.eventNames(provider: provider, scope: .answers).isEmpty)
         }
     }
+
+    @Test("Rafu entries for some events but not all read as outdated; Connect adds the rest")
+    func partialEntriesAreOutdated() throws {
+        let full = try plan(.claude, existing: nil)
+        var document = try json(full.after)
+        var hooks = try #require(document["hooks"] as? [String: Any])
+        let events = AgentHookProvider.claude.hookEventNames
+        // An older Rafu wrote fewer events: keep only the first two.
+        for event in events.dropFirst(2) { hooks.removeValue(forKey: event) }
+        document["hooks"] = hooks
+        let partial = try JSONSerialization.data(withJSONObject: document)
+        #expect(
+            !AgentHookConfiguration.isConnected(
+                provider: .claude, existing: partial, helper: paths.helper))
+        #expect(
+            AgentHookConfiguration.activityState(
+                provider: .claude, existing: partial, helper: paths.helper) == .outdated)
+        let update = try plan(.claude, existing: partial)
+        #expect(update.changedEvents == Array(events.dropFirst(2)))
+        #expect(
+            AgentHookConfiguration.activityState(
+                provider: .claude, existing: update.after, helper: paths.helper) == .connected)
+    }
+
+    @Test("Only the answer entry, or another helper, is not connected")
+    func answerOnlyIsNotConnected() throws {
+        let answers = try AgentHookConfiguration.plan(
+            provider: .claude, destination: URL(fileURLWithPath: "/tmp/settings.json"),
+            existing: nil, helper: paths.helper, spool: paths.spool, removing: false,
+            scope: .answers)
+        #expect(
+            AgentHookConfiguration.activityState(
+                provider: .claude, existing: answers.after, helper: paths.helper)
+                == .notConnected)
+        let other = AgentTrackingPaths(root: URL(fileURLWithPath: "/Other/AgentTracking"))
+        let full = try plan(.codex, existing: nil)
+        #expect(
+            AgentHookConfiguration.activityState(
+                provider: .codex, existing: full.after, helper: other.helper) == .notConnected)
+    }
+
+    @Test("Antigravity: some events of Rafu's hook read as outdated")
+    func antigravityPartialIsOutdated() throws {
+        let full = try AgentHookConfiguration.plan(
+            provider: .agy, destination: URL(fileURLWithPath: "/tmp/hooks.json"),
+            existing: nil, helper: paths.helper, spool: paths.spool, removing: false,
+            identity: .lightning)
+        var document = try json(full.after)
+        var named = try #require(document["rafu-lightning-activity"] as? [String: Any])
+        named.removeValue(forKey: "Stop")
+        document["rafu-lightning-activity"] = named
+        let partial = try JSONSerialization.data(withJSONObject: document)
+        #expect(
+            AgentHookConfiguration.activityState(
+                provider: .agy, existing: partial, helper: paths.helper, identity: .lightning)
+                == .outdated)
+        // The release copy reads the Rafu Lightning hook name as not its own.
+        #expect(
+            AgentHookConfiguration.activityState(
+                provider: .agy, existing: partial, helper: paths.helper, identity: .release)
+                == .notConnected)
+    }
+
+    @Test("The installer tells whether a file runs another copy's helper")
+    func installerReferencesHelper() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(
+            path: "rafu-hook-refs-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let destination = folder.appending(path: "hooks.json")
+        #expect(
+            !AgentHookInstaller.referencesHelper(
+                provider: .codex, destination: destination, helper: paths.helper))
+        try plan(.codex, existing: nil).after.write(to: destination)
+        #expect(
+            AgentHookInstaller.referencesHelper(
+                provider: .codex, destination: destination, helper: paths.helper))
+        let other = AgentTrackingPaths(root: URL(fileURLWithPath: "/Other/AgentTracking"))
+        #expect(
+            !AgentHookInstaller.referencesHelper(
+                provider: .codex, destination: destination, helper: other.helper))
+    }
 }

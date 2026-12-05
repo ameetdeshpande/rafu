@@ -123,6 +123,18 @@ public enum AgentHookInstaller {
             helper: paths.helper, identity: identity)
     }
 
+    /// Whether the provider file at `destination` has any hook command that
+    /// runs `helper`, in any mode. The update notice reads it with the
+    /// helper of the other app copy (Rafu or Rafu Lightning), to tell that
+    /// the agent is used on this Mac. `false` when unreadable. Reads one file
+    /// and writes nothing.
+    public static func referencesHelper(
+        provider: AgentHookProvider, destination: URL, helper: URL
+    ) -> Bool {
+        AgentHookConfiguration.referencesHelper(
+            provider: provider, existing: try? readConfiguration(at: destination), helper: helper)
+    }
+
     /// Keeps the installed helper equal to the bundled helper, so a Rafu
     /// update reaches agents that are already connected.
     ///
