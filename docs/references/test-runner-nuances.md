@@ -1,0 +1,59 @@
+# Test-runner nuances: PTY `SIGTTIN`, dialog policy, and Python fake-client shutdown
+
+- Applies to: `./script/test.sh`, `Tests/RafuAppTests/Canvas/CanvasTerminalBootstrapTests.swift`,
+  `Tests/RafuAppTests/RafuDialogPolicyTests.swift`, and `Tests/RafuCoreTests/CanvasCodexApprovalTests.swift`.
+- Last verified: macOS 27.2 / Xcode 27.2 / Swift 6.2, 2026-12-05.
+
+## Rule or observed behavior
+
+1. **Running `./script/test.sh` inside a tool that allocates a pseudo-terminal stops `CanvasTerminalBootstrapTests` on
+   `SIGTTIN`.** When an agent tool runner allocates a PTY, the test process inherits a controlling terminal. Inside
+   `CanvasTerminalBootstrapTests`, `zsh` and `dash` child processes stop on `SIGTTIN` until the 2-minute test timeout
+   fires (the same mechanism documented for `script -q /dev/null` in
+   [`ci-headless-test-hang.md`](ci-headless-test-hang.md)). Run `./script/test.sh` in a new session (`setsid` or
+   Python's `start_new_session=True`) to detach the controlling terminal.
+2. **The dialog policy test forbids `NSAlert` in `Sources/RafuApp`.** `Tests/RafuAppTests/RafuDialogPolicyTests.swift`
+   scans `Sources/RafuApp` and fails on `.alert(`, `.confirmationDialog(`, `NSAlert(`, or `alert.runModal()` anywhere
+   except the single no-window fallback inside `RafuPopupPresenter.swift` (enforcing the decision record about Rafu
+   popups, ADR 0033). Use `RafuPopupPresenter`, `RafuConfirmPopup`, or `RafuMessagePopup` for every alert and
+   confirmation sheet.
+3. **The fake Python Codex client in `CanvasCodexApprovalTests` must exit with `os._exit(0)` under its output lock.**
+   The fake client runs a daemon listener thread that writes to `stdout` when its socket closes. When the main thread
+   exited normally, Python's interpreter shutdown collided with the daemon thread's buffered `stdout` write, aborting
+   with `_enter_buffered_busy: could not acquire lock for stdout ... possibly due to daemon threads`, and macOS
+   displayed a `"Python quit unexpectedly"` dialog during test runs. Joining the thread does not work because on macOS
+   `close()` and `shutdown()` do not wake a thread blocked in `recv()`. Commit `471ebf40` fixed this by acquiring the
+   output lock and calling `os._exit(0)`.
+
+## Why it matters
+
+- A PTY-induced `SIGTTIN` timeout looks like a broken terminal test when the code is healthy.
+- Three parallel work packages in the reconnect/permissions/updater fan-out introduced `NSAlert` before hitting
+  `RafuDialogPolicyTests`; knowing the policy up front avoids rework.
+- Unclean daemon-thread shutdown in embedded Python test fixtures triggers macOS crash reporter popups on developer
+  machines during normal test runs.
+
+## Reproduction or evidence
+
+- **PTY `SIGTTIN`:** observed during the Permissions pane work package (`agy-wp2-permissions`) on macOS 27.2 when
+  running `./script/test.sh` from a PTY-backed tool runner; re-running in a detached session (`start_new_session=True`)
+  passed all 23 tests in `CanvasTerminalBootstrapTests` in 0.085 s.
+- **Dialog policy:** `Tests/RafuAppTests/RafuDialogPolicyTests.swift` (5 tests) failed on `NSAlert(` across three
+  work packages before each switched to `RafuPopupPresenter` / `RafuConfirmPopup`.
+- **Python fake-client crash:** commit `471ebf40` (`Tests/RafuCoreTests/CanvasCodexApprovalTests.swift`), observed on
+  macOS 27.2 with `_enter_buffered_busy` and macOS `"Python quit unexpectedly"` dialogs.
+
+## Verification
+
+```bash
+python3 -c 'import subprocess; subprocess.run(["./script/test.sh", "--filter", "CanvasTerminalBootstrapTests"], start_new_session=True, check=True)'
+swift test --filter "RafuDialogPolicyTests|CanvasCodexApprovalTests"
+```
+
+## Related code, ADRs, and phases
+
+- Decision: [`0033-rafu-popup-language.md`](../decisions/0033-rafu-popup-language.md) (Rafu popup language).
+- Related notes: [`ci-headless-test-hang.md`](ci-headless-test-hang.md),
+  [`repository-policy-tests.md`](repository-policy-tests.md).
+- Tests: `Tests/RafuAppTests/RafuDialogPolicyTests.swift`, `Tests/RafuCoreTests/CanvasCodexApprovalTests.swift`,
+  `Tests/RafuAppTests/Canvas/CanvasTerminalBootstrapTests.swift`.

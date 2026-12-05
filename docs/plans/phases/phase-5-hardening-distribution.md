@@ -1,8 +1,24 @@
 # Phase 5 — Hardening and distribution
 
-- **Status:** Planned
+- **Status:** Partially pulled forward (2026-12-05: Developer ID signing, Hardened Runtime, notarization, and Sparkle self-updates are built on `main`, gated on GitHub secrets; remaining hardening, performance, and clean-machine release verification stay planned)
 - **Depends on:** Phase 4 feature set; continuous earlier-phase tests remain required
 - **Canonical scope:** v0.4 §13, §14, §15 Phase 5, and §18
+
+## Pulled-forward distribution status (2026-12-05)
+
+Signing, notarization, and direct self-updates were pulled forward from this phase (see the decision record about app updates with Sparkle and signed releases, [`0058`](../../decisions/0058-app-updates-with-sparkle-and-signed-releases.md), and [`app-self-update-and-release-pipeline.md`](../../references/app-self-update-and-release-pipeline.md)).
+
+- **Done on `main`:**
+  - Sparkle 2.10.1 dependency (`Package.swift`), `AppUpdateStore` / `AppUpdatePolicy` guards (disabled in Rafu Lightning, `-dev`, and unconfigured builds), `"Check for Updates…"` menu item, `Settings ▸ General` Updates section, and `beta` channel routing for pre-releases.
+  - One-time `"Move to Applications"` (`~/Applications`) prompt with App Translocation resolution, post-move quarantine removal on explicit user click, and `AppRelauncher`.
+  - Inside-out signing in `script/build_and_run.sh` (helpers, CLI, widget extension, Sparkle XPC services with preserved entitlements, `Sparkle.framework`, `MediaRemoteAdapter.framework`, app bundle) with Hardened Runtime (`--options runtime` + `--timestamp`) for Developer ID identities and minimal entitlements in `script/Rafu.entitlements` (`device.audio-input`, `automation.apple-events`).
+  - Secret-gated Developer ID import, `notarytool submit --wait`, `stapler staple`, `spctl -a -vv -t exec`, and EdDSA-signed `appcast.xml` publication (`script/update_appcast.py` with anti-downgrade order checks and CI tests) in `.github/workflows/release.yml`.
+- **Waits on the Apple Developer Program membership and GitHub secrets:**
+  - Apple Developer Program approval and agreement acceptance.
+  - Exporting the `Developer ID Application` `.p12` certificate and adding `MACOS_CERT_P12_BASE64`, `MACOS_CERT_PASSWORD`, `MACOS_KEYCHAIN_PASSWORD`, and `APPLE_TEAM_ID`.
+  - Creating the App Store Connect notarization API key and adding `NOTARY_KEY_P8_BASE64`, `NOTARY_KEY_ID`, and `NOTARY_ISSUER_ID`.
+  - Generating the Sparkle EdDSA keypair (`generate_keys`) and adding `SPARKLE_ED_PRIVATE_KEY` (secret) and `SPARKLE_PUBLIC_ED_KEY` (repository variable).
+  - Running the first signed and notarized test release to verify `spctl`, MediaRemote Now Playing under Hardened Runtime, the WidgetKit App Group, Keychain access, and one live Sparkle update from the previous beta.
 
 ## Goal
 
