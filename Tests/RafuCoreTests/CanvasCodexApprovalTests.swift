@@ -131,7 +131,7 @@ struct CanvasCodexApprovalTests {
         """#
 
     private static let clientScript = #"""
-        import json, socket, struct, sys, threading, time
+        import json, os, socket, struct, sys, threading, time
         lock = threading.Lock()
         def emit(value):
             with lock:
@@ -180,6 +180,12 @@ struct CanvasCodexApprovalTests {
             elif command['cmd'] == 'close':
                 break
         c.close()
+        # The listener thread writes to stdout when the socket ends. If Python
+        # shuts down while it writes, Python aborts with a fatal error and
+        # macOS shows a crash dialog. Take the output lock, so no line is half
+        # written, and exit with no interpreter shutdown.
+        with lock:
+            os._exit(0)
         """#
 
     /// One fake TUI process.
