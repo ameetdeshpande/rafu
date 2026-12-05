@@ -2,7 +2,7 @@
 
 - Applies to: `Sources/RafuApp/Agents/` (the pane, its model, the integration status store, the availability store, the connect notice, the usage marks on rows), `Sources/RafuApp/AgentProfiles/` (rows, sign-in sheet), `Sources/RafuApp/Canvas/Integration/CanvasAgentStartCatalog.swift` and `CanvasAgentProfileActions.swift`, `Sources/RafuApp/Canvas/Domain/CanvasLinkState.swift` (link reason), and the Settings sections that were reduced (`ConductorSettingsTab.swift`, `AgentProfilesSettingsSection.swift`, `AgentTrackingSettingsSection.swift`).
 - Last verified: macOS 26 / Swift 6.2 (the coordinator's stated baseline), 2026-11-30. Facts are from the source on `main` and the coordinator's handoff. The handoff gives **no test counts and no test-mode results** for these packages; none are recorded here.
-- Decision: [`0054`](../decisions/0054-agents-and-their-setup-live-in-the-agents-pane.md), the decision that agents and their setup live in the Agents pane.
+- Decision: [`0054`](../decisions/0054-agents-and-their-setup-live-in-the-agents-pane.md), the decision that agents and their setup live in the Agents pane; amended by [`0056`](../decisions/0056-agent-setup-check-and-notice-after-app-update.md), the decision to check agent connections once after an app update.
 
 ## Rule or observed behavior
 
@@ -33,6 +33,13 @@ One availability store (`AgentAvailabilityStore.shared`) serves the pane, the co
 - **The one bounded read** (`AgentIntegrationStatusStore.refresh(_:includeTools:)`): that agent's hook and skill files, plus `~/.gemini/config/mcp_config.json` for Antigravity in an Ensemble terminal. No symbolic link, at most 1 MB, regular files only, off the main actor, nothing logged. A file Rafu cannot read (link, over 1 MB, invalid JSON, read error) keeps its cached state and never shows as "not connected": no notice. The notice writes nothing.
 - A terminal that runs an agent profile gets no notice (`hasProfile` stops it before any read): hooks are read from the default account's folder only, so a profile session would get a wrong answer.
 - The store is inactive until app launch calls `activate()`, so a test process that makes terminals never reads the real agent files through `shared`.
+
+### Post-update check and reconnect notice (2026-12-05)
+
+- On the first launch of a new app version (`AppVersionChange.thisLaunch.isUpdate`), or on the first launch of a build with this check when an agent was already connected, `AgentSetupUpdateCheck.shared.start()` runs once after `AgentConnectNoticeStore.shared.activate()`. It reads each configurable agent's files once off the main actor through `AgentIntegrationStatusStore.refresh(_:includeTools:)`, checks executable files on `PATH` without starting a process, and checks whether the other app copy has hook entries. It writes no agent file.
+- Partial activity hook entries (at least one Rafu entry, not all events) now read `.outdated` for every provider (`AgentHookConfiguration.activityState`), not only Antigravity.
+- Per-copy memory in `UserDefaults` (`AgentSetupMemory`): `agentSetup.wasInPlace` (`<agent>.<piece>`, seeded once from `agentTrackingConnectedProviders` before the first read; cleared on reviewed Disconnect), `agentSetup.usedAgents`, and `agentSetup.disconnectedAgents` (excluded from the alert sheet unless a piece is `.outdated`, kept on the Agents-pane card).
+- One `RafuPopupPresenter` sheet (`AgentSetupUpdatePopup`, never `NSAlert`) shows on the first key workspace window, once per pair of version and sorted open keys (`agentSetup.updateNotice.told`). The Agents pane shows `AgentSetupUpdateCard` (`agentSetup.updateNotice.card`, `agentSetup.updateNotice.otherCopy`) with `"Update…"` per agent and `"Review All…"` (runs the existing combined review sheet for each agent in sequence; Cancel stops). Open agents also have their terminal strip shown keys cleared so the strip can appear once more.
 
 ### Link reason `tools_not_connected`
 

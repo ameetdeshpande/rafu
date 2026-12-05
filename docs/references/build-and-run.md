@@ -226,21 +226,37 @@ validation.
 - `./script/build_and_run.sh --package` stages
   `dist/Rafu Lightning.app` without stopping, launching, or deleting it.
   Release CI sets `RAFU_APP_NAME=Rafu`, which instead stages `dist/Rafu.app`.
-- `RAFU_VERSION=<semver>` overrides the Info.plist bundle version at staging
+- `RAFU_VERSION=<semver>` overrides `CFBundleShortVersionString` at staging
   time; the release workflow also stamps the same version into
   `Sources/RafuCore/BuildInformation.swift` before building.
+  `RAFU_BUILD_NUMBER=<integer>` sets `CFBundleVersion` (workflow `github.run_number`
+  in CI, `1` locally), which Sparkle compares against `<sparkle:version>`.
+- **Sparkle framework staging (2026-12-05):** `script/build_and_run.sh` copies
+  `Sparkle.framework` into `Contents/Frameworks` using `ditto` for every variant
+  (because `RafuApp` links it). Release `Rafu` bundles receive `SUFeedURL`,
+  `SUEnableAutomaticChecks=true`, `SUScheduledCheckInterval=86400`,
+  `SUAutomaticallyUpdate=false`, `SUAllowsAutomaticUpdates=false`, and
+  `SUPublicEDKey` (when `SPARKLE_PUBLIC_ED_KEY` is set). The script fails if
+  `Rafu Lightning` carries `SUFeedURL`.
+- **Hardened Runtime and entitlements (2026-12-05):** when `RAFU_SIGN_IDENTITY`
+  is a `Developer ID Application` identity (or `RAFU_HARDENED_RUNTIME=1`), the
+  script signs inside-out with `--options runtime`, a secure `--timestamp`, and
+  `script/Rafu.entitlements` (`com.apple.security.device.audio-input`,
+  `com.apple.security.automation.apple-events`). Ad-hoc and Apple Development
+  builds keep `--timestamp=none` and skip `script/Rafu.entitlements`.
 - `.github/workflows/release.yml`: pushing a `release/v<semver>` branch
   builds, verifies, zips, and publishes a GitHub release named for that
-  version. The first run creates the `v<semver>` tag. A later push to the same
-  release branch replaces the named ZIP, updates the release notes and state,
-  and moves that tag to the successful release build commit. No manual tag or
-  asset management is required. A hyphenated version (e.g. `v0.1.0-beta`)
-  publishes as a pre-release. The workflow refuses to run unless the latest
-  completed CI run on `main` succeeded. Release notes include the
-  `xattr -dr com.apple.quarantine` step required for the unsigned build.
+  version. Developer ID signing, notarization (`xcrun notarytool` + `stapler` +
+  `spctl`), and Sparkle `appcast.xml` publication (on the fixed `updates`
+  pre-release tag) are each gated on their own GitHub secrets; partial secret
+  groups fail the release, while all-absent secrets produce the ad-hoc build
+  with the manual `xattr -dr com.apple.quarantine` note. See
+  [`app-self-update-and-release-pipeline.md`](app-self-update-and-release-pipeline.md)
+  and [`test-runner-nuances.md`](test-runner-nuances.md).
 - The generated Info.plist declares `CFBundleDocumentTypes` for
   `public.folder` so `open -a Rafu <folder>` (the CLI's mechanism) routes as
-  a document-open event.
+  a document-open event, and sets `NSAppleEventsUsageDescription` to cover both
+  Now Playing and terminal programs.
 
 See [`app-variants-and-state-isolation.md`](app-variants-and-state-isolation.md)
 for bundle/process/state identity, CLI pairing, and the intentionally empty

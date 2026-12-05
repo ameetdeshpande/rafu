@@ -4,6 +4,7 @@
   profile start in an Agent Terminal, and the first-run notice; see [`agents-pane-and-connect.md`](../references/agents-pane-and-connect.md)).
   The handoff gives no acceptance date; the work merged between 2026-11-29 and 2026-11-30.
 - **Date:** 2026-11-30 (written)
+- **Amended by:** the decision record about checking agent connections after an app update ([`0056-agent-setup-check-and-notice-after-app-update.md`](0056-agent-setup-check-and-notice-after-app-update.md), 2026-12-05): adds one launch read per agent after an app version change (off the main actor, no writes) with one popup sheet and an Agents-pane card, and makes partial hook entries read `.outdated` for every agent.
 - **Amends in words:**
   - the decision about agent profiles ([`0053-agent-profiles.md`](0053-agent-profiles.md)): profile lifecycle, status
     and sign-in move from Settings to the Agents pane, and decision 22 changes (a profile now applies to an Agent
