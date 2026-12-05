@@ -129,7 +129,10 @@ final class RafuAppDelegate: NSObject, NSApplicationDelegate {
         // main actor, then one alert sheet when a connection needs a review.
         // Writes no agent file; only the reviewed sheets write.
         AgentSetupUpdateCheck.shared.start()
-        // WP3 launch hook goes here
+        // The release app's Sparkle updater and the one-time "Move to
+        // Applications" offer. Does nothing in Rafu Lightning, in a -dev
+        // build, or without a feed and a public key in the Info.plist.
+        AppUpdateLaunchHook.start()
         // After the companion activates: a usage link that arrived during
         // launch can now show the menu bar card or the panel.
         UsageDeepLink.launchDidFinish()
