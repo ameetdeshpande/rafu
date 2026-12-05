@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+"""Tests of script/update_appcast.py: the order of the feed.
+
+Run: python3 -I -m unittest discover -s script -p 'test_*.py'
+"""
+
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+import xml.etree.ElementTree as ET
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import update_appcast as appcast  # noqa: E402
+
+SCRIPT = os.path.join(HERE, "update_appcast.py")
+SIGN = 'sparkle:edSignature="c2lnbmF0dXJl" length="%d"'
+
+
+class Fixture:
+    def __init__(self, test):
+        self.dir = tempfile.TemporaryDirectory()
+        test.addCleanup(self.dir.cleanup)
+        self.archive = os.path.join(self.dir.name, "Rafu.zip")
+        with open(self.archive, "wb") as handle:
+            handle.write(b"archive")
+        self.feed = os.path.join(self.dir.name, "appcast.xml")
+        self.output = os.path.join(self.dir.name, "out.xml")
+
+    def run(self, version, build, existing=True):
+        command = [
+            sys.executable, "-I", SCRIPT, "--output", self.output,
+            "--version", version, "--build-number", str(build),
+            "--archive", self.archive, "--url", "https://example.com/Rafu.zip",
+            "--notes-url", "https://example.com/notes",
+            "--sign-output", SIGN % os.path.getsize(self.archive),
+        ]
+        if existing:
+            command += ["--existing", self.feed]
+        return subprocess.run(command, capture_output=True, text=True)
+
+    def versions(self, path=None):
+        root = ET.parse(path or self.output).getroot()
+        return [
+            (
+                item.findtext("{%s}shortVersionString" % appcast.SPARKLE_NS),
+                item.findtext("{%s}version" % appcast.SPARKLE_NS),
+            )
+            for item in root.find("channel").findall("item")
+        ]
+
+    def publish(self, version, build):
+        """Adds a release and keeps the result as the current feed."""
+        result = self.run(version, build, existing=os.path.exists(self.feed))
+        assert result.returncode == 0, result.stderr
+        os.replace(self.output, self.feed)
+
+
+class SemVerOrderTests(unittest.TestCase):
+    def test_order_follows_semver_two_point_zero(self):
+        ordered = [
+            "0.1.30-alpha",
+            "0.1.30-alpha.1",
+            "0.1.30-alpha.beta",
+            "0.1.30-beta",
+            "0.1.30-beta.2",
+            "0.1.30-beta.11",
+            "0.1.30-rc.1",
+            "0.1.30",
+            "0.1.31-beta",
+            "0.1.31",
+            "0.2.0",
+            "0.10.0",
+            "1.0.0",
+        ]
+        for lower, higher in zip(ordered, ordered[1:]):
+            self.assertEqual(appcast.compare_semver(lower, higher), -1, (lower, higher))
+            self.assertEqual(appcast.compare_semver(higher, lower), 1, (higher, lower))
+        self.assertEqual(appcast.compare_semver("0.1.31", "0.1.31"), 0)
+
+    def test_a_version_that_does_not_parse_is_refused(self):
+        with self.assertRaises(appcast.FeedOrderError):
+            appcast.parse_semver("0.1")
+
+
+class FeedOrderTests(unittest.TestCase):
+    def test_a_new_feed_takes_the_first_release(self):
+        fixture = Fixture(self)
+        result = fixture.run("0.1.30", 10, existing=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(fixture.versions(), [("0.1.30", "10")])
+
+    def test_a_higher_version_and_build_goes_first(self):
+        fixture = Fixture(self)
+        fixture.publish("0.1.30", 10)
+        fixture.publish("0.1.31-beta", 11)
+        fixture.publish("0.1.31", 12)
+        self.assertEqual(
+            fixture.versions(fixture.feed),
+            [("0.1.31", "12"), ("0.1.31-beta", "11"), ("0.1.30", "10")],
+        )
+
+    def test_a_lower_version_is_refused_and_nothing_is_written(self):
+        fixture = Fixture(self)
+        fixture.publish("0.1.31", 12)
+        result = fixture.run("0.1.30", 13)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("0.1.31", result.stderr)
+        self.assertIn("higher", result.stderr)
+        self.assertFalse(os.path.exists(fixture.output))
+
+    def test_a_pre_release_of_an_older_core_is_refused(self):
+        fixture = Fixture(self)
+        fixture.publish("0.1.31", 12)
+        result = fixture.run("0.1.31-beta", 13)
+        self.assertEqual(result.returncode, 1)
+        self.assertFalse(os.path.exists(fixture.output))
+
+    def test_a_build_number_that_does_not_rise_is_refused(self):
+        fixture = Fixture(self)
+        fixture.publish("0.1.30", 20)
+        for build in (20, 19):
+            result = fixture.run("0.1.31", build)
+            self.assertEqual(result.returncode, 1, build)
+            self.assertIn("build number", result.stderr)
+            self.assertFalse(os.path.exists(fixture.output))
+
+    def test_the_same_version_again_replaces_its_item(self):
+        fixture = Fixture(self)
+        fixture.publish("0.1.30", 10)
+        fixture.publish("0.1.31", 11)
+        result = fixture.run("0.1.31", 12)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(fixture.versions(), [("0.1.31", "12"), ("0.1.30", "10")])
+
+    def test_an_old_version_built_again_is_refused(self):
+        fixture = Fixture(self)
+        fixture.publish("0.1.30", 10)
+        fixture.publish("0.1.31", 11)
+        result = fixture.run("0.1.30", 12)
+        self.assertEqual(result.returncode, 1)
+        self.assertFalse(os.path.exists(fixture.output))
+
+    def test_an_item_without_a_build_number_stops_the_run(self):
+        fixture = Fixture(self)
+        with open(fixture.feed, "w", encoding="utf-8") as handle:
+            handle.write(
+                '<rss version="2.0" xmlns:sparkle="%s"><channel>'
+                "<item><sparkle:shortVersionString>0.1.29</sparkle:shortVersionString></item>"
+                "</channel></rss>" % appcast.SPARKLE_NS
+            )
+        result = fixture.run("0.1.30", 10)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("build number", result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

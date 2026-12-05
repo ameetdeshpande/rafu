@@ -44,6 +44,37 @@ nonisolated enum AppLocationPolicy {
             path: bundleURL.lastPathComponent, directoryHint: .isDirectory)
     }
 
+    /// `/Applications/<bundle name>`: the system-wide folder. Rafu never
+    /// writes there, but an old copy there stays in the Dock and in Spotlight.
+    static func systemApplicationsCopy(for bundleURL: URL) -> URL {
+        URL(filePath: "/Applications", directoryHint: .isDirectory).appending(
+            path: bundleURL.lastPathComponent, directoryHint: .isDirectory)
+    }
+
+    /// The text of the "Move Rafu" offer. The sentence about updates shows
+    /// only when the updater can run in this copy. The sentence about an old
+    /// copy shows only when one is in `/Applications`.
+    static func offerMessage(
+        sourceFolder: String, updaterAvailable: Bool, copyInApplications: Bool
+    ) -> String {
+        var sentences = ["Rafu runs from “\(sourceFolder)”."]
+        if updaterAvailable {
+            sentences.append("In ~/Applications, updates can replace it.")
+        }
+        if copyInApplications {
+            sentences.append(
+                "A copy of Rafu is in /Applications. The Dock can open that old copy. Rafu does not delete it."
+            )
+        }
+        sentences.append("After the move, Rafu restarts. All terminals and agents in Rafu stop.")
+        return sentences.joined(separator: " ")
+    }
+
+    /// The text when the move worked but the quit did not happen.
+    static func movedButStillOpenMessage(destinationPath: String) -> String {
+        "Rafu moved to \(destinationPath). Quit Rafu and open it again from there."
+    }
+
     private static func standardized(_ path: String) -> String {
         var value = (path as NSString).standardizingPath
         while value.count > 1, value.hasSuffix("/") { value.removeLast() }

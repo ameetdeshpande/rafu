@@ -192,15 +192,20 @@ struct PermissionGuidePolicyTests {
                 == nil)
     }
 
-    @Test("Relaunch command passes bundle path as $0 without shell interpolation")
+    @Test("Relaunch command waits for the process id and passes the path as an argument")
     func relaunchCommandArguments() {
         let bundleURL = URL(fileURLWithPath: "/Applications/Rafu Lightning.app")
-        let command = PermissionGuidePolicy.relaunchCommand(bundleURL: bundleURL)
+        let command = PermissionGuidePolicy.relaunchCommand(
+            bundleURL: bundleURL, processIdentifier: 4321)
         #expect(command?.executableURL.path == "/bin/sh")
         #expect(
             command?.arguments == [
-                "-c", #"sleep 1; open "$0""#, "/Applications/Rafu Lightning.app",
+                "-c", AppRelauncher.script, "rafu-relaunch", "4321",
+                "/Applications/Rafu Lightning.app",
             ])
+        // The wait is by process id, not by a fixed sleep.
+        #expect(AppRelauncher.script.contains("kill -0"))
+        #expect(!(command?.arguments.contains(#"sleep 1; open "$0""#) ?? true))
 
         let rawBinary = URL(fileURLWithPath: "/tmp/.build/debug/RafuApp")
         #expect(PermissionGuidePolicy.relaunchCommand(bundleURL: rawBinary) == nil)

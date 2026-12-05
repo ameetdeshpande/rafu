@@ -106,6 +106,16 @@ nonisolated enum AgentSetupUpdatePolicy {
         }
     }
 
+    /// The needs for the alert sheet. An agent that the person disconnected
+    /// on purpose (`disconnected`) stays out of it, unless a piece is from an
+    /// older Rafu: that piece still needs a review. The card in the Agents
+    /// pane takes the full list.
+    static func alertNeeds(
+        _ needs: [AgentSetupUpdateNeed], disconnected: Set<ConductorCLIID>
+    ) -> [AgentSetupUpdateNeed] {
+        needs.filter { !disconnected.contains($0.cli) || $0.reason == .olderRafu }
+    }
+
     /// The stored "told" value: the version and the sorted open keys. The
     /// alert shows one time for each value.
     static func toldValue(version: String, needs: [AgentSetupUpdateNeed]) -> String {

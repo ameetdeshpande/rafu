@@ -13,6 +13,10 @@ final class AgentSetupMemory {
     static let wasInPlaceKey = "agentSetup.wasInPlace"
     /// The raw ids of the agents that Rafu saw start in a terminal.
     static let usedKey = "agentSetup.usedAgents"
+    /// The raw ids of the agents that the person disconnected on purpose
+    /// with a reviewed Disconnect. A reviewed Connect removes the id. "Later"
+    /// on the alert never adds an id.
+    static let disconnectedKey = "agentSetup.disconnectedAgents"
 
     private let defaults: UserDefaults
 
@@ -31,6 +35,12 @@ final class AgentSetupMemory {
         Set((defaults.stringArray(forKey: Self.usedKey) ?? []).compactMap(ConductorCLIID.init))
     }
 
+    var disconnected: Set<ConductorCLIID> {
+        Set(
+            (defaults.stringArray(forKey: Self.disconnectedKey) ?? []).compactMap(
+                ConductorCLIID.init))
+    }
+
     /// Fills the list one time from the providers that were connected before
     /// this list existed. Call it before the first read.
     func seedIfNeeded(connected: Set<AgentHookProvider>) {
@@ -47,10 +57,21 @@ final class AgentSetupMemory {
 
     /// A reviewed Disconnect of `cli`.
     func forget(_ cli: ConductorCLIID) {
+        var declined = disconnected
+        if declined.insert(cli).inserted {
+            defaults.set(declined.map(\.rawValue).sorted(), forKey: Self.disconnectedKey)
+        }
         let current = wasInPlace
         let kept = current.filter { !$0.hasPrefix(cli.rawValue + ".") }
         guard kept.count != current.count else { return }
         defaults.set(kept.sorted(), forKey: Self.wasInPlaceKey)
+    }
+
+    /// A reviewed Connect of `cli`: the agent may show in the alert again.
+    func reconnected(_ cli: ConductorCLIID) {
+        var declined = disconnected
+        guard declined.remove(cli) != nil else { return }
+        defaults.set(declined.map(\.rawValue).sorted(), forKey: Self.disconnectedKey)
     }
 
     func noteUsed(_ cli: ConductorCLIID) {
@@ -182,10 +203,15 @@ final class AgentSetupUpdateCheck {
         dependencies.resetStripKeys(Set(agents))
         guard !needs.isEmpty else { return }
         setCard(needs)
-        let told = AgentSetupUpdatePolicy.toldValue(version: version, needs: needs)
+        // The card may list an agent that the person disconnected on
+        // purpose. The alert never repeats for it.
+        let alertNeeds = AgentSetupUpdatePolicy.alertNeeds(
+            needs, disconnected: memory.disconnected)
+        guard !alertNeeds.isEmpty else { return }
+        let told = AgentSetupUpdatePolicy.toldValue(version: version, needs: alertNeeds)
         guard defaults.string(forKey: Self.toldKey) != told else { return }
         defaults.set(told, forKey: Self.toldKey)
-        dependencies.present(version, needs)
+        dependencies.present(version, alertNeeds)
     }
 
     private func setCard(_ needs: [AgentSetupUpdateNeed]) {
