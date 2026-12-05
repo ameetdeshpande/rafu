@@ -118,6 +118,7 @@ struct RafuSettingsView: View {
                 value: "Bundled as \(RafuBuildInformation.cliName)"
             )
         }
+        AppUpdateSettingsSection()
 
         Section("Workspace") {
             Toggle("Show process memory in status bar", isOn: $showsProcessMemory)

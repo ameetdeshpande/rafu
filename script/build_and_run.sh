@@ -377,9 +377,8 @@ cat >"$INFO_PLIST" <<PLIST
   <string>Rafu listens to your microphone only while you use Voice or record a meeting that you started.</string>
   <key>NSAudioCaptureUsageDescription</key>
   <string>Rafu records the sound that this Mac plays only while you record a meeting that you started.</string>
-  <!-- TODO(coordinator): replace this text with the new Apple events text from the permissions work package at merge. -->
   <key>NSAppleEventsUsageDescription</key>
-  <string>Rafu asks Music and Spotify what is playing, and sends them play, pause, next, and previous, only when you use Now Playing in the notch.</string>
+  <string>Rafu sends Apple Events to Music and Spotify when you use Now Playing in the notch, and when a program that runs in a Rafu terminal controls another app.</string>
   <key>LSMinimumSystemVersion</key>
   <string>$MIN_SYSTEM_VERSION</string>
   <key>NSPrincipalClass</key>
