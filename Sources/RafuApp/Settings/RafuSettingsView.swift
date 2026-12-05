@@ -86,6 +86,8 @@ struct RafuSettingsView: View {
                 AgentHistorySettingsSection()
             case .ensemble:
                 EnsembleSettingsSection()
+            case .permissions:
+                PermissionsSettingsSection()
             case .meetings:
                 // Settings ▸ Meetings: the Meetings feature's settings hook.
                 MeetingsSettingsPaneHost()
