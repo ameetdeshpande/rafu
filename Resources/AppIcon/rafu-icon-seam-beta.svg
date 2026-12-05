@@ -1,16 +1,26 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
   <title>Rafu app icon — the seam, with the beta ribbon</title>
-  <defs><clipPath id="tile"><rect x="0" y="0" width="512" height="512" rx="116"/></clipPath></defs>
   <rect x="0" y="0" width="512" height="512" rx="116" fill="#151A24"/>
   <rect x="96" y="102" width="143" height="307" rx="27" fill="#1E2634"/>
   <rect x="273" y="102" width="143" height="307" rx="27" fill="#1E2634"/>
-  <polyline points="218,137 294,178 218,219 294,260 218,301 294,342 218,376" fill="none" stroke="#E3A857" stroke-width="19" stroke-linecap="round" stroke-linejoin="round"/>
-  <g clip-path="url(#tile)">
-    <g transform="translate(512,0) rotate(45)">
-      <rect x="-300" y="118" width="600" height="80" fill="#E3A857"/>
-      <rect x="-300" y="126" width="600" height="3" fill="#151A24" opacity="0.35"/>
-      <rect x="-300" y="187" width="600" height="3" fill="#151A24" opacity="0.35"/>
-      <text x="0" y="174" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial" font-weight="800" font-size="50" letter-spacing="8" fill="#151A24">BETA</text>
-    </g>
+  <polyline points="218,137 294,178 218,219 294,260 218,301 294,342 218,376"
+            fill="none" stroke="#E3A857" stroke-width="19"
+            stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- BETA ribbon. Plain polygons only (no clipPath, no text), so every SVG
+       renderer draws it the same. The band lies inside the tile; the folds at
+       its two ends show where it wraps over the top and right edges. -->
+  <polygon points="262,0 286,0 286,24" fill="#9C7238"/>
+  <polygon points="512,250 512,226 488,226" fill="#9C7238"/>
+  <polygon points="278,0 374,0 512,138 512,234" fill="#0A0D13" opacity="0.45"/>
+  <polygon points="286,0 374,0 512,138 512,226" fill="#E3A857"/>
+  <line x1="365" y1="0" x2="512" y2="147" stroke="#151A24" stroke-opacity="0.5"
+        stroke-width="2.5" stroke-dasharray="9 6"/>
+  <line x1="295" y1="0" x2="512" y2="217" stroke="#151A24" stroke-opacity="0.5"
+        stroke-width="2.5" stroke-dasharray="9 6"/>
+  <g transform="translate(421 91) rotate(45) scale(0.8) translate(-59.5 20)" fill="#151A24" fill-rule="evenodd">
+    <path d="M0,-40 H14 A10,10 0 0 1 14,-20 A10,10 0 0 1 14,0 H0 Z M8,-32 H13 A4,4 0 0 1 13,-24 H8 Z M8,-16 H13 A4,4 0 0 1 13,-8 H8 Z"/>
+    <path transform="translate(29 0)" d="M0,-40 H23 V-32 H8.5 V-24 H20 V-16 H8.5 V-8 H23 V0 H0 Z"/>
+    <path transform="translate(57 0)" d="M0,-40 H26 V-32 H17.5 V0 H8.5 V-32 H0 Z"/>
+    <path transform="translate(88 0)" d="M0,0 L10.5,-40 H19.5 L30,0 H21 L19,-8 H11 L9,0 Z M12.8,-15.5 H17.2 L15,-25 Z"/>
   </g>
 </svg>

@@ -185,8 +185,11 @@ Validate theme resources with `jq empty Resources/Themes/*.json`, the SVG with
 `script/generate_app_icon.sh`. The release app of a pre-release version (a hyphen in
 the version, such as `0.1.31-beta`) uses `Resources/AppIcon/rafu-icon-seam-beta.svg`,
 the same icon with a diagonal BETA ribbon (third argument `beta`); a stable version and
-Rafu Lightning keep the plain icon. `sips` renders the SVG `<text>` and `clipPath` in
-that file correctly (checked on macOS 27.2, 5 Dec 2026). A copied SVG is not a macOS bundle icon: the staged
+Rafu Lightning keep the plain icon. The ribbon uses plain polygons and outline letter
+paths only: no `<text>` and no `clipPath`. `sips` draws both, but other SVG viewers
+did not (the band went past the rounded corner and the letters changed), so a shape
+must stay inside the tile by its own coordinates (checked on macOS 27.2, 5 Dec 2026).
+A copied SVG is not a macOS bundle icon: the staged
 bundle needs a complete `.icns` file at its Resources root and a matching
 `CFBundleIconFile` entry. On the verified macOS 26.1 host, `plutil -lint` rejected
 otherwise valid plain JSON at the opening `{`, so it is not the canonical
