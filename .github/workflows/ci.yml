@@ -63,3 +63,8 @@ jobs:
           RAFU_TEST_FLAGS: --no-parallel
           RAFU_TEST_WATCHDOG_SECONDS: "1500"
         run: ./script/verify.sh
+
+      - name: Test the update feed script
+        # The release writes appcast.xml with this script. Its order check
+        # stops a downgrade from reaching users, so it is tested on each push.
+        run: python3 -I -m unittest discover -s script -p 'test_*.py'
