@@ -496,19 +496,24 @@ struct RafuAppCommands: Commands {
             .disabled(isTerminalGroupModalPresented)
         }
 
-        terminalGroupCommands
+        // One `Group`: the Xcode 26.6 SDK on CI accepts at most 10 items in a
+        // `CommandsBuilder` block. A newer local SDK accepts more, so only CI
+        // shows the "extra argument in call" error.
+        Group {
+            terminalGroupCommands
 
-        meetingsCommands
+            meetingsCommands
 
-        // `after: .help`, never `replacing: .help` — replacing deletes the
-        // system Help menu item entirely.
-        CommandGroup(after: .help) {
-            Button("Play the Intro Again") {
-                guard let workspaceSession else { return }
-                FirstLaunchExperienceModel.shared.replay(hostedBy: workspaceSession)
+            // `after: .help`, never `replacing: .help` — replacing deletes the
+            // system Help menu item entirely.
+            CommandGroup(after: .help) {
+                Button("Play the Intro Again") {
+                    guard let workspaceSession else { return }
+                    FirstLaunchExperienceModel.shared.replay(hostedBy: workspaceSession)
+                }
+                .disabled(workspaceSession == nil)
+                meetingsExportDiagnosticsButton
             }
-            .disabled(workspaceSession == nil)
-            meetingsExportDiagnosticsButton
         }
     }
 

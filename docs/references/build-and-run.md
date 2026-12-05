@@ -463,3 +463,12 @@ release app's helper). Cause of the orphaning was not investigated.
   `codesign --verify --deep --strict --verbose=2 Rafu.app` on the unzipped
   asset, and `ls Rafu.app` must show only `Contents`.
 - **Related:** [`claude-keychain-usage-credential.md`](claude-keychain-usage-credential.md).
+
+## CI SDK limit: at most 10 items in one `CommandsBuilder` block
+
+Applies to `Sources/RafuApp/App/RafuAppCommands.swift` and every `Commands` body.
+Verified 5 Dec 2026: CI (Xcode 26.6, macOS 26.5 SDK) fails with "extra argument in
+call" when one `var body: some Commands` block has 11 items; the local toolchain
+(Swift 6.4.2 on macOS 27.2) builds the same code. A local build that passes is
+therefore not proof. Keep each block at 10 items or fewer; wrap related items in
+`Group { … }` (each `Group` counts as one item).
