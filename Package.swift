@@ -114,6 +114,13 @@ let package = Package(
             url: "https://github.com/argmaxinc/argmax-oss-swift.git",
             exact: "1.1.1"
         ),
+        // App self-update (Sparkle 2, MIT). A binary target: SwiftPM puts
+        // Sparkle.framework beside the built executables, and the release
+        // bundle stages it in Contents/Frameworks. Linked by RafuApp only.
+        .package(
+            url: "https://github.com/sparkle-project/Sparkle",
+            exact: "2.10.1"
+        ),
         // NOTE: elk-swift (the ELK layout port) is a transitive dependency of
         // beautiful-mermaid-swift and is deliberately NOT declared here.
         // Declaring it produces "dependency 'elk-swift' is not used by any
@@ -189,6 +196,7 @@ let package = Package(
                 .product(name: "JSONRenderStandardCatalog", package: "swift-json-render"),
                 .product(name: "JSONRenderCharts", package: "swift-json-render"),
                 .product(name: "JSONRenderCompose", package: "swift-json-render"),
+                .product(name: "Sparkle", package: "Sparkle"),
             ],
             resources: [
                 // Vendored tree-sitter `highlights.scm` queries (lane-1
@@ -212,6 +220,12 @@ let package = Package(
             ],
             swiftSettings: [
                 .defaultIsolation(MainActor.self)
+            ],
+            linkerSettings: [
+                // The staged app keeps Sparkle.framework in Contents/Frameworks.
+                // SwiftPM's own rpath (the build folder) stays for `swift run`
+                // and the tests.
+                .unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])
             ]
         ),
         .executableTarget(
