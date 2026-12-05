@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!--
+    Entitlements for the app bundle itself, applied only when the staged app is
+    signed with the Hardened Runtime (a Developer ID identity, or
+    RAFU_HARDENED_RUNTIME=1). Ad-hoc and Apple Development builds keep today's
+    signature and ignore this file.
+
+    Each key has one source that needs it. Add no key without such a source.
+    - device.audio-input: AVCaptureDevice.requestAccess(for: .audio) in
+      Sources/RafuApp/Voice/VoiceAudioIO.swift and
+      Sources/RafuApp/Meetings/Capture/MeetingMicrophoneSource.swift. The
+      Hardened Runtime blocks microphone capture without it.
+    - automation.apple-events: NSAppleScript in
+      Sources/RafuApp/Notch/NotchNowPlaying.swift (Music and Spotify).
+      The Hardened Runtime blocks Apple events without it.
+    The system-audio tap (CATapDescription in MeetingSystemAudioSource.swift)
+    needs only NSAudioCaptureUsageDescription in the Info.plist, no entitlement.
+    Not added on purpose: com.apple.security.cs.disable-library-validation.
+    Sparkle and every helper in the bundle are signed with the same team.
+  -->
+  <key>com.apple.security.device.audio-input</key>
+  <true/>
+  <key>com.apple.security.automation.apple-events</key>
+  <true/>
+</dict>
+</plist>

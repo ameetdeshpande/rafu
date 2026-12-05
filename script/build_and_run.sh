@@ -17,6 +17,14 @@ MIN_SYSTEM_VERSION="15.0"
 # Overridable so the release workflow can stamp the branch-derived version
 # into the bundle without editing this script.
 VERSION="${RAFU_VERSION:-0.1.0}"
+# CFBundleVersion: a whole number that rises with each release (Sparkle compares
+# it with `sparkle:version` in the update feed). CI passes the workflow run
+# number; a local build uses 1.
+BUILD_NUMBER="${RAFU_BUILD_NUMBER:-1}"
+if [[ ! "$BUILD_NUMBER" =~ ^[0-9]+$ ]]; then
+  echo "RAFU_BUILD_NUMBER must be a whole number." >&2
+  exit 2
+fi
 # Code-signing identity for the staged bundle. Default is ad-hoc ("-"), which
 # needs no certificate and is what CI uses. Set RAFU_SIGN_IDENTITY (for
 # example "Apple Development: Name (TEAMID)") to sign the widget extension
@@ -27,6 +35,27 @@ SIGN_IDENTITY="${RAFU_SIGN_IDENTITY:--}"
 CODESIGN_KEYCHAIN_ARGS=()
 if [[ -n "${RAFU_SIGN_KEYCHAIN:-}" ]]; then
   CODESIGN_KEYCHAIN_ARGS=(--keychain "$RAFU_SIGN_KEYCHAIN")
+fi
+# Hardened Runtime, a secure timestamp and the app entitlements. Notarization
+# needs all three on every Mach-O in the bundle. They apply to a Developer ID
+# identity only: an ad-hoc or Apple Development build keeps today's flags.
+# RAFU_HARDENED_RUNTIME=1 forces them on (to test the signing order with an
+# ad-hoc identity); RAFU_HARDENED_RUNTIME=0 forces them off.
+HARDENED_RUNTIME=false
+case "$SIGN_IDENTITY" in
+  "Developer ID Application"*) HARDENED_RUNTIME=true ;;
+esac
+case "${RAFU_HARDENED_RUNTIME:-}" in
+  1) HARDENED_RUNTIME=true ;;
+  0) HARDENED_RUNTIME=false ;;
+esac
+# Sparkle update feed (release variant only). The public EdDSA key is public:
+# CI passes it from a repository variable, never from a secret.
+SPARKLE_FEED_URL="https://github.com/vatsalsaglani/rafu/releases/download/updates/appcast.xml"
+SPARKLE_PUBLIC_ED_KEY="${SPARKLE_PUBLIC_ED_KEY:-}"
+if [[ -n "$SPARKLE_PUBLIC_ED_KEY" && ! "$SPARKLE_PUBLIC_ED_KEY" =~ ^[A-Za-z0-9+/]+=*$ ]]; then
+  echo "SPARKLE_PUBLIC_ED_KEY is not a base64 string." >&2
+  exit 2
 fi
 
 case "$APP_NAME" in
@@ -84,6 +113,8 @@ APP_MACOS="$APP_CONTENTS/MacOS"
 APP_RESOURCES="$APP_CONTENTS/Resources"
 APP_SHARED_BIN="$APP_CONTENTS/SharedSupport/bin"
 APP_HELPERS="$APP_CONTENTS/Helpers"
+APP_FRAMEWORKS="$APP_CONTENTS/Frameworks"
+APP_ENTITLEMENTS="$ROOT_DIR/script/Rafu.entitlements"
 APP_BINARY="$APP_MACOS/$APP_EXECUTABLE"
 CLI_BINARY="$APP_SHARED_BIN/$CLI_PRODUCT"
 HOOK_HELPER_BINARY="$APP_HELPERS/$HOOK_HELPER_PRODUCT"
@@ -225,6 +256,45 @@ else
   echo "Now Playing will use the Music and Spotify fallback in this build." >&2
 fi
 
+# Sparkle (the updater framework, added through SwiftPM). SwiftPM copies the
+# framework next to the built executables; the app finds it through the
+# `@executable_path/../Frameworks` rpath. `ditto` keeps the symlinks of the
+# versioned layout (`cp -R` would break the framework). Staged for every
+# variant, because the app binary links it. A build without Sparkle (the
+# dependency not added yet) skips this with a message.
+# RAFU_SPARKLE_FRAMEWORK points at another copy (used to test this script).
+SPARKLE_FRAMEWORK_SOURCE=""
+for candidate in \
+  "${RAFU_SPARKLE_FRAMEWORK:-}" \
+  "$BUILD_BIN_DIR/Sparkle.framework" \
+  "$(swift build -c release --show-bin-path)/Sparkle.framework" \
+  "$ROOT_DIR"/.build/artifacts/*/Sparkle/Sparkle.xcframework/macos-*/Sparkle.framework; do
+  if [[ -n "$candidate" && -d "$candidate" ]]; then
+    SPARKLE_FRAMEWORK_SOURCE="$candidate"
+    break
+  fi
+done
+SPARKLE_FRAMEWORK=""
+if [[ -n "$SPARKLE_FRAMEWORK_SOURCE" ]]; then
+  SPARKLE_FRAMEWORK="$APP_FRAMEWORKS/Sparkle.framework"
+  mkdir -p "$APP_FRAMEWORKS"
+  ditto "$SPARKLE_FRAMEWORK_SOURCE" "$SPARKLE_FRAMEWORK"
+else
+  echo "Sparkle.framework not found; this build has no updater framework." >&2
+  # An app that links Sparkle cannot start without it (dyld fails at launch).
+  if otool -L "$APP_BINARY" | grep -F "Sparkle.framework" >/dev/null; then
+    echo "error: $APP_BINARY links Sparkle.framework but the framework was not found." >&2
+    exit 1
+  fi
+fi
+if [[ -n "$SPARKLE_FRAMEWORK" ]] && otool -L "$APP_BINARY" | grep -F "Sparkle.framework" >/dev/null; then
+  # The app finds Sparkle through this rpath (set in Package.swift).
+  if ! otool -l "$APP_BINARY" | grep -F "@executable_path/../Frameworks" >/dev/null; then
+    echo "error: $APP_BINARY lacks the @executable_path/../Frameworks rpath." >&2
+    exit 1
+  fi
+fi
+
 if [[ -d "$ROOT_DIR/Resources" ]]; then
   cp -R "$ROOT_DIR/Resources/." "$APP_RESOURCES/"
 fi
@@ -256,6 +326,32 @@ fi
 
 "$ROOT_DIR/script/generate_app_icon.sh" "$APP_ICON" "$SEAM_COLOR"
 
+# Sparkle keys. Release variant only: Rafu Lightning never updates itself.
+# Sparkle compares the feed item's `sparkle:version` with CFBundleVersion, so
+# CFBundleVersion is a number that rises with each release (release.yml passes
+# the workflow run number as RAFU_BUILD_NUMBER). The feed item carries the same
+# number, and the SemVer string in `sparkle:shortVersionString`.
+UPDATE_PLIST_KEYS=""
+if [[ "$APP_NAME" == "Rafu" ]]; then
+  UPDATE_PLIST_KEYS="  <key>SUFeedURL</key>
+  <string>$SPARKLE_FEED_URL</string>
+  <key>SUEnableAutomaticChecks</key>
+  <true/>
+  <key>SUScheduledCheckInterval</key>
+  <integer>86400</integer>
+  <key>SUAutomaticallyUpdate</key>
+  <false/>
+  <key>SUAllowsAutomaticUpdates</key>
+  <false/>
+  <key>SUEnableSystemProfiling</key>
+  <false/>"
+  if [[ -n "$SPARKLE_PUBLIC_ED_KEY" ]]; then
+    UPDATE_PLIST_KEYS="$UPDATE_PLIST_KEYS
+  <key>SUPublicEDKey</key>
+  <string>$SPARKLE_PUBLIC_ED_KEY</string>"
+  fi
+fi
+
 cat >"$INFO_PLIST" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -276,17 +372,19 @@ cat >"$INFO_PLIST" <<PLIST
   <key>CFBundleShortVersionString</key>
   <string>$VERSION</string>
   <key>CFBundleVersion</key>
-  <string>1</string>
+  <string>$BUILD_NUMBER</string>
   <key>NSMicrophoneUsageDescription</key>
   <string>Rafu listens to your microphone only while you use Voice or record a meeting that you started.</string>
   <key>NSAudioCaptureUsageDescription</key>
   <string>Rafu records the sound that this Mac plays only while you record a meeting that you started.</string>
+  <!-- TODO(coordinator): replace this text with the new Apple events text from the permissions work package at merge. -->
   <key>NSAppleEventsUsageDescription</key>
   <string>Rafu asks Music and Spotify what is playing, and sends them play, pause, next, and previous, only when you use Now Playing in the notch.</string>
   <key>LSMinimumSystemVersion</key>
   <string>$MIN_SYSTEM_VERSION</string>
   <key>NSPrincipalClass</key>
   <string>NSApplication</string>
+$UPDATE_PLIST_KEYS
   <key>CFBundleURLTypes</key>
   <array>
     <dict>
@@ -411,18 +509,66 @@ PLIST
 # now sit in Contents/Resources (see above), so signing seals the whole
 # bundle, and a failure here stops the script with a clear message.
 # Nested code is signed first so the bundle signature can seal it.
+#
+# With a Developer ID identity (HARDENED_RUNTIME), every Mach-O is signed with
+# `--options runtime` and a secure timestamp, from the inside out: the helpers
+# and the CLI, the widget extension (keeps its sandbox entitlements), Sparkle's
+# nested code and then the framework, MediaRemoteAdapter, and last the app with
+# the entitlements in script/Rafu.entitlements. Notarization rejects any
+# unsigned or untimestamped Mach-O, so none is skipped.
+if [[ "$HARDENED_RUNTIME" == true ]]; then
+  SIGN_FLAGS=(--options runtime)
+  if [[ "$SIGN_IDENTITY" == "-" ]]; then
+    SIGN_FLAGS+=(--timestamp=none)
+  else
+    SIGN_FLAGS+=(--timestamp)
+  fi
+else
+  SIGN_FLAGS=(--timestamp=none)
+fi
 sign_item() {
   # `${arr[@]+...}` keeps an empty array safe under `set -u` on bash 3.2.
   codesign --force --sign "$SIGN_IDENTITY" \
-    ${CODESIGN_KEYCHAIN_ARGS[@]+"${CODESIGN_KEYCHAIN_ARGS[@]}"} --timestamp=none "$@"
+    ${CODESIGN_KEYCHAIN_ARGS[@]+"${CODESIGN_KEYCHAIN_ARGS[@]}"} "${SIGN_FLAGS[@]}" "$@"
+}
+# Sparkle's documented order for a non-sandboxed app: the XPC services, the
+# Autoupdate tool, Updater.app, then the framework. Each version folder is
+# handled (the `Current` link is skipped). `--preserve-metadata=entitlements`
+# keeps the sandbox entitlements Sparkle ships on its Downloader service.
+sign_sparkle() {
+  local version_dir item
+  shopt -s nullglob
+  for version_dir in "$SPARKLE_FRAMEWORK"/Versions/*; do
+    [[ -L "$version_dir" ]] && continue
+    for item in "$version_dir"/XPCServices/*.xpc; do
+      sign_item --preserve-metadata=entitlements "$item"
+    done
+    for item in "$version_dir/Autoupdate" "$version_dir/Updater.app"; do
+      if [[ -e "$item" ]]; then
+        sign_item "$item"
+      fi
+    done
+  done
+  shopt -u nullglob
+  sign_item "$SPARKLE_FRAMEWORK"
 }
 sign_item "$HOOK_HELPER_BINARY"
 sign_item "$MEETINGS_WORKER_BINARY"
+if [[ "$HARDENED_RUNTIME" == true ]]; then
+  sign_item "$CLI_BINARY"
+fi
 sign_item --entitlements "$WIDGET_ENTITLEMENTS" "$WIDGET_APPEX"
+if [[ -n "$SPARKLE_FRAMEWORK" ]]; then
+  sign_sparkle
+fi
 if [[ -d "$APP_HELPERS/MediaRemoteAdapter.framework" ]]; then
   sign_item "$APP_HELPERS/MediaRemoteAdapter.framework"
 fi
-sign_item "$APP_BUNDLE"
+if [[ "$HARDENED_RUNTIME" == true ]]; then
+  sign_item --entitlements "$APP_ENTITLEMENTS" "$APP_BUNDLE"
+else
+  sign_item "$APP_BUNDLE"
+fi
 if ! codesign --verify --deep --strict "$APP_BUNDLE"; then
   echo "error: $APP_BUNDLE does not pass 'codesign --verify --deep --strict'." >&2
   echo "Look for loose files at the .app root (resource bundles belong in Contents/Resources)." >&2
@@ -433,8 +579,45 @@ if [[ "$SIGN_IDENTITY" != "-" ]]; then
   codesign --verify --strict "$WIDGET_APPEX"
   echo "Signed $APP_BUNDLE and its widget extension with: $SIGN_IDENTITY" >&2
 fi
+if [[ "$HARDENED_RUNTIME" == true ]]; then
+  # Every signed item must carry the runtime flag, and the app its entitlements.
+  runtime_items=("$APP_BUNDLE" "$HOOK_HELPER_BINARY" "$MEETINGS_WORKER_BINARY" "$CLI_BINARY" "$WIDGET_APPEX")
+  if [[ -n "$SPARKLE_FRAMEWORK" ]]; then
+    runtime_items+=("$SPARKLE_FRAMEWORK")
+  fi
+  if [[ -d "$APP_HELPERS/MediaRemoteAdapter.framework" ]]; then
+    runtime_items+=("$APP_HELPERS/MediaRemoteAdapter.framework")
+  fi
+  for runtime_item in "${runtime_items[@]}"; do
+    if ! codesign -d --verbose=2 "$runtime_item" 2>&1 | grep -E "flags=0x[0-9a-f]+\(.*runtime" >/dev/null; then
+      echo "error: $runtime_item is not signed with the Hardened Runtime." >&2
+      exit 1
+    fi
+  done
+  app_entitlements_xml="$(codesign -d --entitlements - --xml "$APP_BUNDLE" 2>/dev/null)"
+  for entitlement in com.apple.security.device.audio-input com.apple.security.automation.apple-events; do
+    if ! grep -F "$entitlement" <<<"$app_entitlements_xml" >/dev/null; then
+      echo "error: the signed app lacks the $entitlement entitlement." >&2
+      exit 1
+    fi
+  done
+fi
 
-plutil -lint "$INFO_PLIST" >/dev/null
+plutil -lint "$INFO_PLIST" "$APP_ENTITLEMENTS" >/dev/null
+# The update feed belongs to the release variant only. Rafu Lightning never updates.
+if [[ "$APP_NAME" == "Rafu" ]]; then
+  test "$(plutil -extract SUFeedURL raw "$INFO_PLIST")" = "$SPARKLE_FEED_URL"
+  test "$(plutil -extract CFBundleVersion raw "$INFO_PLIST")" = "$BUILD_NUMBER"
+  test "$(plutil -extract SUScheduledCheckInterval raw "$INFO_PLIST")" = "86400"
+  test "$(plutil -extract SUAutomaticallyUpdate raw "$INFO_PLIST")" = "false"
+  test "$(plutil -extract SUAllowsAutomaticUpdates raw "$INFO_PLIST")" = "false"
+  if [[ -n "$SPARKLE_PUBLIC_ED_KEY" ]]; then
+    test "$(plutil -extract SUPublicEDKey raw "$INFO_PLIST")" = "$SPARKLE_PUBLIC_ED_KEY"
+  fi
+elif plutil -extract SUFeedURL raw "$INFO_PLIST" >/dev/null 2>&1; then
+  echo "error: $APP_NAME must not carry an update feed." >&2
+  exit 1
+fi
 test -x "$APP_BINARY"
 test -x "$CLI_BINARY"
 test -x "$HOOK_HELPER_BINARY"

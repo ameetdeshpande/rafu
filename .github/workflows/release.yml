@@ -4,6 +4,10 @@ name: Release
 # release for that version. A hyphenated version (release/v0.1.0-beta) is
 # published as a pre-release. The release tag (v<semver>) is created
 # automatically by the release itself — no manual tag management.
+#
+# Signing, notarization and the Sparkle update feed are optional. Each step
+# runs only when its secrets exist (see "Detect signing configuration"); with
+# none of them the job makes the same ad-hoc build as before and publishes it.
 on:
   push:
     branches:
@@ -22,8 +26,10 @@ jobs:
     name: Build and publish
     runs-on: macos-26
     # Must cover a cold SwiftPM build plus the serial test suite plus
-    # packaging — same reasoning as ci.yml's timeout.
-    timeout-minutes: 45
+    # packaging — same reasoning as ci.yml's timeout — plus, when the signing
+    # secrets exist, notarization (`notarytool --wait` is capped at 30
+    # minutes below).
+    timeout-minutes: 75
 
     steps:
       - name: Check out repository
@@ -59,6 +65,76 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
           echo "Version: $VERSION (prerelease: $PRERELEASE)"
+
+      # This is the one step that reads the signing secrets only to test that
+      # they exist. It prints names, never a value. A half-set group is a
+      # configuration mistake: it fails the release instead of shipping a
+      # build that looks signed but is not. Later steps read their own secrets
+      # one by one, so no secret sits in the environment of the build steps.
+      - name: Detect signing configuration
+        id: signing
+        env:
+          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          MACOS_KEYCHAIN_PASSWORD: ${{ secrets.MACOS_KEYCHAIN_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          NOTARY_KEY_P8_BASE64: ${{ secrets.NOTARY_KEY_P8_BASE64 }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+          SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
+          SPARKLE_PUBLIC_ED_KEY: ${{ vars.SPARKLE_PUBLIC_ED_KEY }}
+        run: |
+          # Prints "all", "none", or "partial:" and the names that are missing.
+          group_state() {
+            local name count=0 total=0 missing=""
+            for name in "$@"; do
+              total=$((total + 1))
+              if [[ -n "${!name:-}" ]]; then
+                count=$((count + 1))
+              else
+                missing="$missing $name"
+              fi
+            done
+            if [[ $count -eq $total ]]; then
+              echo all
+            elif [[ $count -eq 0 ]]; then
+              echo none
+            else
+              echo "partial:$missing"
+            fi
+          }
+          SIGN="$(group_state MACOS_CERT_P12_BASE64 MACOS_CERT_PASSWORD MACOS_KEYCHAIN_PASSWORD APPLE_TEAM_ID)"
+          NOTARY="$(group_state NOTARY_KEY_P8_BASE64 NOTARY_KEY_ID NOTARY_ISSUER_ID)"
+          FAILED=false
+          if [[ "$SIGN" == partial:* ]]; then
+            echo "Signing secrets are only partly set. Missing:${SIGN#partial:}" >&2
+            FAILED=true
+          fi
+          if [[ "$NOTARY" == partial:* ]]; then
+            echo "Notarization secrets are only partly set. Missing:${NOTARY#partial:}" >&2
+            FAILED=true
+          fi
+          if [[ "$NOTARY" == all && "$SIGN" != all ]]; then
+            echo "Notarization secrets are set but the Developer ID signing secrets are not." >&2
+            FAILED=true
+          fi
+          APPCAST=false
+          if [[ -n "$SPARKLE_ED_PRIVATE_KEY" ]]; then
+            if [[ -z "$SPARKLE_PUBLIC_ED_KEY" ]]; then
+              echo "The secret SPARKLE_ED_PRIVATE_KEY is set but the repository variable SPARKLE_PUBLIC_ED_KEY is not." >&2
+              FAILED=true
+            fi
+            APPCAST=true
+          elif [[ -n "$SPARKLE_PUBLIC_ED_KEY" ]]; then
+            echo "::warning::The variable SPARKLE_PUBLIC_ED_KEY is set but the secret SPARKLE_ED_PRIVATE_KEY is not. The app carries the key; no appcast is published."
+          fi
+          if [[ "$FAILED" == true ]]; then
+            exit 1
+          fi
+          echo "sign=$([[ "$SIGN" == all ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "notarize=$([[ "$NOTARY" == all ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "appcast=$APPCAST" >> "$GITHUB_OUTPUT"
+          echo "Developer ID signing: $SIGN. Notarization: $NOTARY. Appcast: $APPCAST."
 
       - name: Require green CI on main
         env:
@@ -97,26 +173,137 @@ jobs:
           RAFU_TEST_FLAGS: --no-parallel
         run: ./script/verify.sh
 
+      # Imported after "Verify": the verify script stages Rafu Lightning, which
+      # must keep its own signature. The keychain belongs to this job only and
+      # the always() step at the end deletes it.
+      - name: Import Developer ID certificate
+        if: steps.signing.outputs.sign == 'true'
+        env:
+          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          MACOS_KEYCHAIN_PASSWORD: ${{ secrets.MACOS_KEYCHAIN_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [[ ! "$APPLE_TEAM_ID" =~ ^[A-Z0-9]{10}$ ]]; then
+            echo "APPLE_TEAM_ID is not a ten character team id." >&2
+            exit 1
+          fi
+          KEYCHAIN="$RUNNER_TEMP/rafu-signing.keychain-db"
+          CERT="$RUNNER_TEMP/rafu-developer-id.p12"
+          (umask 077; printf '%s' "$MACOS_CERT_P12_BASE64" | base64 --decode > "$CERT")
+          security create-keychain -p "$MACOS_KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$MACOS_KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$CERT" -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign -f pkcs12 -k "$KEYCHAIN"
+          rm -f "$CERT"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$MACOS_KEYCHAIN_PASSWORD" "$KEYCHAIN" >/dev/null
+          # codesign builds the certificate chain from the search list. The
+          # existing keychains stay on it.
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | sed 's/[" ]//g')
+          IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN" \
+            | awk -F'"' -v team="($APPLE_TEAM_ID)" \
+              'index($0, "Developer ID Application:") && index($0, team) { print $2; exit }' || true)"
+          if [[ -z "$IDENTITY" ]]; then
+            echo "The imported certificate has no Developer ID Application identity for team $APPLE_TEAM_ID." >&2
+            exit 1
+          fi
+          echo "RAFU_SIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+          echo "RAFU_SIGN_KEYCHAIN=$KEYCHAIN" >> "$GITHUB_ENV"
+          echo "Signing identity: $IDENTITY"
+
       - name: Package app bundle
         env:
           RAFU_APP_NAME: Rafu
           RAFU_VERSION: ${{ steps.version.outputs.version }}
+          # CFBundleVersion: rises with each workflow run. Sparkle compares it.
+          RAFU_BUILD_NUMBER: ${{ github.run_number }}
+          # A public key, not a secret. Empty means the app has no update key.
+          SPARKLE_PUBLIC_ED_KEY: ${{ vars.SPARKLE_PUBLIC_ED_KEY }}
         run: |
           ./script/build_and_run.sh --package
           test "$(plutil -extract CFBundleShortVersionString raw dist/Rafu.app/Contents/Info.plist)" = "$RAFU_VERSION"
+
+      - name: Show signature details
+        if: steps.signing.outputs.sign == 'true'
+        run: |
+          codesign --verify --deep --strict --verbose=2 dist/Rafu.app
+          codesign -dvv dist/Rafu.app 2>&1 | grep -E '^(Identifier|Authority|TeamIdentifier|Timestamp|CodeDirectory)'
 
       - name: Zip app bundle
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           ditto -c -k --keepParent dist/Rafu.app "Rafu-v${VERSION}-macos-arm64.zip"
+
+      # Runs only when the three notarization secrets exist. A rejected or
+      # timed-out submission fails the release. The ticket is stapled to the
+      # app and the zip is made again, so the downloaded app verifies offline.
+      - name: Notarize and staple
+        id: notarize
+        if: steps.signing.outputs.notarize == 'true'
+        env:
+          NOTARY_KEY_P8_BASE64: ${{ secrets.NOTARY_KEY_P8_BASE64 }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          ZIP="Rafu-v${VERSION}-macos-arm64.zip"
+          KEY="$RUNNER_TEMP/notary-key.p8"
+          (umask 077; printf '%s' "$NOTARY_KEY_P8_BASE64" | base64 --decode > "$KEY")
+          trap 'rm -f "$KEY"' EXIT
+          NOTARY_AUTH=(--key "$KEY" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID")
+          set +e
+          xcrun notarytool submit "$ZIP" "${NOTARY_AUTH[@]}" --wait --timeout 30m --output-format json > notary-submit.json
+          SUBMIT_STATUS=$?
+          set -e
+          STATUS="$(jq -r '.status // empty' notary-submit.json 2>/dev/null || true)"
+          SUBMISSION_ID="$(jq -r '.id // empty' notary-submit.json 2>/dev/null || true)"
+          if [[ "$STATUS" != "Accepted" ]]; then
+            echo "Notarization failed: status '${STATUS:-none}', notarytool exit code ${SUBMIT_STATUS}." >&2
+            if [[ -n "$SUBMISSION_ID" ]]; then
+              xcrun notarytool log "$SUBMISSION_ID" "${NOTARY_AUTH[@]}" >&2 || true
+            fi
+            exit 1
+          fi
+          echo "Notarization accepted (submission $SUBMISSION_ID)."
+          xcrun stapler staple dist/Rafu.app
+          xcrun stapler validate dist/Rafu.app
+          SPCTL="$(spctl -a -vv -t exec dist/Rafu.app 2>&1)"
+          echo "$SPCTL"
+          grep -F "Notarized Developer ID" <<<"$SPCTL" >/dev/null
+          rm -f "$ZIP"
+          ditto -c -k --keepParent dist/Rafu.app "$ZIP"
+          echo "notarized=true" >> "$GITHUB_OUTPUT"
+
+      - name: Checksum
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
           shasum -a 256 "Rafu-v${VERSION}-macos-arm64.zip" | tee checksum.txt
 
       - name: Write release notes
         env:
           VERSION: ${{ steps.version.outputs.version }}
+          NOTARIZED: ${{ steps.notarize.outputs.notarized }}
         run: |
           CHECKSUM="$(cut -d' ' -f1 checksum.txt)"
+          if [[ "$NOTARIZED" == "true" ]]; then
+          cat > release-notes.md <<NOTES
+          ## Rafu v${VERSION}
+
+          Native macOS repository companion. Apple Silicon build.
+
+          ### Install
+
+          1. Download and unzip \`Rafu-v${VERSION}-macos-arm64.zip\`.
+          2. Move \`Rafu.app\` wherever you like (e.g. \`/Applications\`).
+          3. Launch Rafu. It is signed with a Developer ID and notarized by Apple.
+
+          SHA-256: \`${CHECKSUM}\`
+
+          Built from \`${GITHUB_REF_NAME}\` @ ${GITHUB_SHA}.
+          NOTES
+          else
           cat > release-notes.md <<NOTES
           ## Rafu v${VERSION}
 
@@ -139,6 +326,75 @@ jobs:
 
           Built from \`${GITHUB_REF_NAME}\` @ ${GITHUB_SHA}.
           NOTES
+          fi
+
+      # The feed is prepared before the release is published, so a bad key or
+      # a broken feed stops the release first. It runs only when the secret
+      # SPARKLE_ED_PRIVATE_KEY exists. The key goes to a temporary file with
+      # mode 600, and the file is removed when the step ends.
+      - name: Prepare Sparkle appcast
+        if: steps.signing.outputs.appcast == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
+          VERSION: ${{ steps.version.outputs.version }}
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: |
+          ZIP="Rafu-v${VERSION}-macos-arm64.zip"
+          # The feed item and the app must carry the same build number.
+          test "$(plutil -extract CFBundleVersion raw dist/Rafu.app/Contents/Info.plist)" = "$BUILD_NUMBER"
+
+          # sign_update comes from the Sparkle SwiftPM artifact, which
+          # Package.swift pins by checksum. If it is missing, use the Sparkle
+          # release archive of the exact version in Package.resolved.
+          SIGN_UPDATE=""
+          for candidate in .build/artifacts/*/Sparkle/bin/sign_update; do
+            if [[ -x "$candidate" ]]; then
+              SIGN_UPDATE="$candidate"
+              break
+            fi
+          done
+          if [[ -z "$SIGN_UPDATE" ]]; then
+            SPARKLE_VERSION="$(jq -r '.pins[] | select(.identity == "sparkle") | .state.version // empty' Package.resolved)"
+            if [[ ! "$SPARKLE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "Cannot find sign_update, and Package.resolved has no Sparkle version." >&2
+              exit 1
+            fi
+            TOOLS="$RUNNER_TEMP/sparkle-tools"
+            mkdir -p "$TOOLS"
+            curl -fsSL --proto '=https' -o "$TOOLS/Sparkle.tar.xz" \
+              "https://github.com/sparkle-project/Sparkle/releases/download/${SPARKLE_VERSION}/Sparkle-${SPARKLE_VERSION}.tar.xz"
+            tar -xJf "$TOOLS/Sparkle.tar.xz" -C "$TOOLS"
+            SIGN_UPDATE="$TOOLS/bin/sign_update"
+            test -x "$SIGN_UPDATE"
+          fi
+
+          KEY_FILE="$RUNNER_TEMP/sparkle-ed-key"
+          (umask 077; printf '%s' "$SPARKLE_ED_PRIVATE_KEY" > "$KEY_FILE")
+          trap 'rm -f "$KEY_FILE"' EXIT
+          SIGN_OUTPUT="$("$SIGN_UPDATE" --ed-key-file "$KEY_FILE" "$ZIP")"
+
+          # Keep the older items: start from the feed that is published now.
+          EXISTING_ARGS=()
+          if gh release view updates >/dev/null 2>&1 \
+            && gh release view updates --json assets --jq '.assets[].name' | grep -Fx appcast.xml >/dev/null; then
+            mkdir -p appcast-current
+            gh release download updates --pattern appcast.xml --dir appcast-current --clobber
+            EXISTING_ARGS=(--existing appcast-current/appcast.xml)
+          else
+            echo "No published appcast yet; starting a new feed."
+          fi
+          python3 -I script/update_appcast.py \
+            --output appcast.xml \
+            "${EXISTING_ARGS[@]+"${EXISTING_ARGS[@]}"}" \
+            --version "$VERSION" \
+            --build-number "$BUILD_NUMBER" \
+            --archive "$ZIP" \
+            --url "https://github.com/${GITHUB_REPOSITORY}/releases/download/v${VERSION}/${ZIP}" \
+            --notes-url "https://github.com/${GITHUB_REPOSITORY}/releases/tag/v${VERSION}" \
+            --minimum-system-version 15.0 \
+            --sign-output "$SIGN_OUTPUT"
+          xmllint --noout appcast.xml
 
       - name: Create or update GitHub release
         env:
@@ -174,3 +430,26 @@ jobs:
               --target "$GITHUB_SHA" \
               "${FLAGS[@]}"
           fi
+
+      # The feed is one asset on a pre-release named "Update feed" with the
+      # tag "updates". Sparkle reads it from the stable address
+      # .../releases/download/updates/appcast.xml (SUFeedURL in the Info.plist).
+      - name: Publish Sparkle appcast
+        if: steps.signing.outputs.appcast == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view updates >/dev/null 2>&1; then
+            gh release create updates \
+              --prerelease \
+              --title "Update feed" \
+              --notes "Update feed for the Rafu app. This release holds only appcast.xml. Do not download it by hand." \
+              --target "$GITHUB_SHA"
+          fi
+          gh release upload updates appcast.xml --clobber
+
+      - name: Remove signing keychain
+        if: always() && steps.signing.outputs.sign == 'true'
+        run: |
+          security delete-keychain "$RUNNER_TEMP/rafu-signing.keychain-db" || true
+          rm -f "$RUNNER_TEMP/rafu-developer-id.p12" "$RUNNER_TEMP/notary-key.p8" "$RUNNER_TEMP/sparkle-ed-key"
