@@ -357,7 +357,7 @@ impl Carets {
                         );
                     }
                     if r.end <= end {
-                        painter.vline(x2, rect.y_range(), Stroke::new(1.5, accent_color()));
+                        painter.vline(x2, rect.y_range(), Stroke::new(1.5_f32, accent_color()));
                     }
                 }
             }
@@ -1035,11 +1035,11 @@ impl Markdown {
                             style.font_id.size += 1.;
                         }
                         Tag::Strikethrough => {
-                            style.strikethrough = Stroke::new(1., secondary_color())
+                            style.strikethrough = Stroke::new(1_f32, secondary_color())
                         }
                         Tag::Link { .. } | Tag::Image { .. } => {
                             style.color = info_color();
-                            style.underline = Stroke::new(1., info_color());
+                            style.underline = Stroke::new(1_f32, info_color());
                         }
                         Tag::TableHead => style.color = accent_color(),
                         Tag::List(number) => {
@@ -1446,7 +1446,7 @@ impl Editing {
                     painter.vline(
                         start.x + gutter - 4.,
                         clip.y_range(),
-                        Stroke::new(1., border_color()),
+                        Stroke::new(1_f32, border_color()),
                     );
                 });
             });
@@ -1490,13 +1490,13 @@ impl App {
                 panes[0].max.y = y - 5.;
                 panes[1].min.y = y + 5.;
                 ui.painter()
-                    .hline(area.x_range(), y, Stroke::new(1., border_color()));
+                    .hline(area.x_range(), y, Stroke::new(1_f32, border_color()));
             } else {
                 let x = area.center().x;
                 panes[0].max.x = x - 5.;
                 panes[1].min.x = x + 5.;
                 ui.painter()
-                    .vline(x, area.y_range(), Stroke::new(1., border_color()));
+                    .vline(x, area.y_range(), Stroke::new(1_f32, border_color()));
             }
             if let Some(pos) = ui.input(|i| {
                 i.pointer
@@ -1539,7 +1539,7 @@ impl App {
                 child.painter().hline(
                     panes[pane].x_range(),
                     panes[pane].top(),
-                    Stroke::new(2., accent_color()),
+                    Stroke::new(2_f32, accent_color()),
                 );
             }
             self.editor_pane(&mut child, index, pane, pane == active);

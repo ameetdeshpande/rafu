@@ -458,11 +458,16 @@ impl Terminal {
                 ) * cell;
             painter.line_segment(
                 [pos, pos + vec2(0., cell.y)],
-                Stroke::new(2., accent_color()),
+                Stroke::new(2_f32, accent_color()),
             );
         }
         if focused {
-            painter.rect_stroke(rect, 2, Stroke::new(1., accent_color()), StrokeKind::Inside);
+            painter.rect_stroke(
+                rect,
+                2,
+                Stroke::new(1_f32, accent_color()),
+                StrokeKind::Inside,
+            );
         }
         if self.overflow {
             painter.text(

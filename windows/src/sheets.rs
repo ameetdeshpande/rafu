@@ -194,3 +194,90 @@ mod tests {
         assert!(matches!(&reloaded.cards[0].content,Content::Note(n) if n=="one"));
     }
 }
+
+// History identifies a conversation by CLI and account. Those fields alone
+// do not establish a role, especially with two sessions on the same account.
+fn matches_stopped_role(card: &board::Card, target: &agents::Identity) -> bool {
+    matches!(card.content, Content::Terminal(_))
+        && card.terminal.as_ref().is_none_or(|t| t.end.is_some())
+        && card.identity.as_ref().is_some_and(|id| {
+            !id.role.trim().is_empty()
+                && id.role.chars().count() <= 40
+                && !id.role.contains(char::is_control)
+                && id.agent() == target.agent()
+                && id.profile == target.profile
+        })
+}
+
+impl App {
+    pub(super) fn resume_ui(&mut self, ctx: &Context) {
+        let Some(mut launch) = self.resume.take() else {
+            return;
+        };
+        let mut selected = None;
+        let mut new_card = false;
+        let mut cancel = false;
+        Modal::new("resume-agent".into()).show(ctx,|ui|{
+            ui.set_width(400.);
+            ui.heading("Resume conversation");
+            ui.label(launch.identity.label());
+            ui.label("Choose a new card or confirm the stopped role for this conversation. Rafu cannot infer a role from an account.");
+            ui.label("Live links stay disconnected. To reconnect, prepare links and connect the new sessions in Terminals. Previous approvals and messages do not transfer.");
+            crate::view::checkbox(ui,&mut self.prepare_links,"Prepare new Codex and Claude Code sessions for links");
+            ui.separator();
+            new_card=ui.button("Resume in a new card").clicked();
+            ScrollArea::vertical().max_height(200.).show(ui,|ui|{
+                for (i,c) in self.board.cards.iter().enumerate(){
+                    if matches_stopped_role(c,&launch.identity) && ui.button(format!("Resume as {} · Terminal {}",c.identity.as_ref().unwrap().role,i+1)).clicked(){
+                        selected=Some(i);
+                    }
+                }
+            });
+            cancel=ui.button("Cancel").clicked()||ui.input(|i|i.key_pressed(Key::Escape));
+        });
+        if cancel {
+            return;
+        }
+        if new_card {
+            self.new_agent_card(ctx, launch);
+        } else if let Some(i) = selected
+            && let Some(root) = self.root.clone()
+        {
+            let c = &self.board.cards[i];
+            if !matches_stopped_role(c, &launch.identity) {
+                self.status = "Role no longer available.".into();
+                return;
+            }
+            launch.set_role(&c.identity.as_ref().unwrap().role);
+            self.active = None;
+            self.page = Page::Workbench;
+            self.expanded_terminal = Some(i);
+            self.start_agent(i, launch, &root, ctx);
+        } else {
+            self.resume = Some(launch);
+        }
+    }
+}
+
+#[test]
+fn stopped_role_resume_requires_matching_agent_and_profile() {
+    let mut b = Board::default();
+    b.add(
+        Content::Terminal(Shell::Command),
+        String::new(),
+        vec2(800., 500.),
+    )
+    .unwrap();
+    let mut wanted = agents::Identity::default();
+    assert!(!matches_stopped_role(&b.cards[0], &wanted));
+    let mut id = wanted.clone();
+    id.role = "Builder".into();
+    b.cards[0].identity = Some(id);
+    assert!(matches_stopped_role(&b.cards[0], &wanted));
+    wanted.profile = "Other".into();
+    assert!(!matches_stopped_role(&b.cards[0], &wanted));
+    let claude =
+        serde_json::from_value(serde_json::json!({"tool":"Claude","role":"","profile":""}))
+            .unwrap();
+    assert!(!matches_stopped_role(&b.cards[0], &claude));
+}

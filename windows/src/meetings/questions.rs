@@ -508,7 +508,7 @@ impl Panel {
 // can make the unchecked box invisible against an unfilled surface.
 fn selection(ui: &mut Ui, selected: &mut bool, name: &str, available: bool) -> egui::Response {
     ui.scope(|ui| {
-        let stroke = egui::Stroke::new(1.5, ui.visuals().text_color());
+        let stroke = egui::Stroke::new(1.5_f32, ui.visuals().text_color());
         let widgets = &mut ui.visuals_mut().widgets;
         widgets.inactive.bg_stroke = stroke;
         widgets.hovered.bg_stroke = stroke;

@@ -157,6 +157,7 @@ impl Identity {
 pub(super) struct Launch {
     pub identity: Identity,
     pub interactive: bool,
+    pub resume: bool,
     pub program: PathBuf,
     pub args: Vec<String>,
     pub name: String,
@@ -166,7 +167,7 @@ pub(super) struct Launch {
 }
 
 impl Launch {
-    fn set_role(&mut self, role: &str) {
+    pub(super) fn set_role(&mut self, role: &str) {
         self.identity.role = role.trim().to_owned();
         self.name = self.identity.label();
     }
@@ -648,7 +649,8 @@ fn prepare(
             profile: choice.profile.clone(),
             role: String::new(),
         },
-        interactive: matches!(action, Action::Start),
+        interactive: matches!(action, Action::Start | Action::Resume(_)),
+        resume: matches!(action, Action::Resume(_)),
         program: installed.program,
         args,
         name: choice.label(),
@@ -1311,6 +1313,7 @@ struct Transcript {
     tokens: Option<u64>,
     limits: Vec<Quota>,
     partial: bool,
+    usage_partial: bool,
 }
 
 struct Quota {
@@ -1416,9 +1419,10 @@ fn injected(text: &str) -> bool {
 fn parse_history(tool: Tool, bytes: &[u8]) -> Option<Transcript> {
     let mut transcript = Transcript::default();
     let mut fallback = Vec::new();
-    let mut counted = HashSet::new();
+    let mut counted = usage::ClaudeCounts::default();
     for line in bytes.split(|b| *b == b'\n') {
         let Ok(entry) = serde_json::from_slice::<Value>(line) else {
+            transcript.usage_partial |= !line.iter().all(u8::is_ascii_whitespace);
             continue;
         };
         let Some(kind) = entry["type"].as_str() else {
@@ -1428,11 +1432,7 @@ fn parse_history(tool: Tool, bytes: &[u8]) -> Option<Transcript> {
             continue;
         }
         if let Some(timestamp) = entry["timestamp"].as_str() {
-            transcript.time = timestamp
-                .chars()
-                .take(19)
-                .collect::<String>()
-                .replace('T', " ");
+            transcript.time = timestamp.chars().take(48).collect();
         }
         if tool == Tool::Codex {
             let payload = &entry["payload"];
@@ -1503,35 +1503,25 @@ fn parse_history(tool: Tool, bytes: &[u8]) -> Option<Transcript> {
                         if let Some(model) = msg["model"].as_str() {
                             transcript.model = model.into();
                         }
-                        if let Some(id) = msg["id"].as_str()
-                            && !counted.insert(id.to_string())
-                        {
-                            continue;
-                        }
-                        let usage = &msg["usage"];
-                        for key in [
-                            "input_tokens",
-                            "output_tokens",
-                            "cache_read_input_tokens",
-                            "cache_creation_input_tokens",
-                        ] {
-                            if let Some(tokens) = usage[key].as_u64() {
-                                transcript.tokens = Some(
-                                    transcript.tokens.unwrap_or_default().saturating_add(tokens),
-                                );
-                            }
-                        }
+                        counted.record(msg);
                     }
                 }
                 _ => {}
             }
         }
     }
+    if tool == Tool::Claude {
+        counted.finish(&mut transcript);
+    }
     if transcript.turns.is_empty() {
         transcript.turns = fallback;
     }
     if !valid_id(&transcript.id) || transcript.cwd.is_empty() {
         return None;
+    }
+    transcript.time = usage::timestamp(&transcript.time);
+    for limit in &mut transcript.limits {
+        limit.recorded = usage::timestamp(&limit.recorded);
     }
     if transcript.name.is_empty() {
         transcript.name = transcript
@@ -1702,7 +1692,7 @@ fn scan_antigravity(folder: &Path, root: &Path, detail: Option<&str>) -> Result<
     .map_err(|_| ())?;
     let mut query=connection.prepare(
         "SELECT substr(conversation_id,1,129), substr(coalesce(nullif(title,''),preview,''),1,140),
-                substr(last_modified_time,1,19), substr(workspace_uris,1,8192)
+                substr(last_modified_time,1,48), substr(workspace_uris,1,8192)
          FROM conversation_summaries
          WHERE nesting_depth=0 AND parent_conversation_id='' AND step_count>0
          AND app_data_dir='antigravity-cli' AND (?1 IS NULL OR conversation_id=?1)
@@ -1753,10 +1743,7 @@ fn scan_antigravity(folder: &Path, root: &Path, detail: Option<&str>) -> Result<
                 .ok()
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| id.clone()),
-            time: row
-                .get::<_, String>(2)
-                .unwrap_or_default()
-                .replace('T', " "),
+            time: usage::timestamp(&row.get::<_, String>(2).unwrap_or_default()),
             id,
             cwd: cwd.display().to_string(),
             partial,
@@ -1768,6 +1755,7 @@ fn scan_antigravity(folder: &Path, root: &Path, detail: Option<&str>) -> Result<
         }
         index.results.push(Session { path, transcript });
     }
+    usage::sort(&mut index.results);
     Ok(index)
 }
 
@@ -1860,6 +1848,9 @@ fn scan(folder: &Path, tool: Tool, root: &Path) -> Index {
     }
     paths.sort_unstable_by(|a, b| b.0.cmp(&a.0));
     let mut budget = MAX_SCAN;
+    // First match workspace and session from a small sample. Spend a separate
+    // bounded read budget only on matching Claude logs, one file at a time.
+    let mut usage_budget = MAX_SCAN;
     let mut ids = HashSet::new();
     for (_, bytes, path) in paths {
         if index.results.len() >= 200 || bytes.min(SAMPLE) > budget {
@@ -1870,6 +1861,17 @@ fn scan(folder: &Path, tool: Tool, root: &Path) -> Index {
         if let Some(mut transcript) = session_file(&path, tool, root, SAMPLE)
             && ids.insert(transcript.id.clone())
         {
+            if tool == Tool::Claude && transcript.partial {
+                let limit = MAX_DETAIL.min(usage_budget);
+                if limit > SAMPLE {
+                    usage_budget -= bytes.min(limit);
+                    if let Some(full) = session_file(&path, tool, root, limit)
+                        && full.id == transcript.id
+                    {
+                        transcript = full;
+                    }
+                }
+            }
             transcript.turns = Vec::new();
             index.results.push(Session { path, transcript });
         }
@@ -1877,6 +1879,7 @@ fn scan(folder: &Path, tool: Tool, root: &Path) -> Index {
     if tool == Tool::Codex && !index.results.is_empty() {
         codex_names(folder, &mut index);
     }
+    usage::sort(&mut index.results);
     index
 }
 
@@ -2088,7 +2091,7 @@ impl History {
                     }
                     ui.ctx().copy_text(summary);
                 }
-                if primary(ui, "Resume in terminal").clicked() {
+                if primary(ui, "Resume in terminal…").clicked() {
                     let folder = settings
                         .folder(&self.choice, root)
                         .ok()
@@ -2184,7 +2187,9 @@ impl History {
                 ui.add_space(8.);
             }
         }
-        ui.add(TextEdit::singleline(&mut self.filter).hint_text("Filter by title, date or model"));
+        ui.add(
+            TextEdit::singleline(&mut self.filter).hint_text("Filter by title, UTC date or model"),
+        );
         let query = self.filter.trim().to_lowercase();
         if usage {
             usage::summary(ui, &index.results, &query);
@@ -2196,10 +2201,12 @@ impl History {
             if usage {
                 ui.label(&data.name);
                 ui.colored_label(
-                    success_color(),
-                    data.tokens
-                        .map(|n| format!("{n} tokens"))
-                        .unwrap_or_else(|| "No recorded count".into()),
+                    if data.partial || data.usage_partial {
+                        accent_color()
+                    } else {
+                        success_color()
+                    },
+                    usage::description(data),
                 );
             } else if ui
                 .add(egui::Button::new(&data.name).wrap().frame(false))
@@ -2368,6 +2375,7 @@ mod tests {
         let launch = Launch {
             identity: Identity::default(),
             interactive: false,
+            resume: false,
             program: temp.0.join("cli"),
             name: "Test".into(),
             profile: Some(profile.clone()),

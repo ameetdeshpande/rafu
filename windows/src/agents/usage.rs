@@ -169,27 +169,135 @@ pub(super) fn matches(session: &Session, query: &str) -> bool {
             .any(|s| s.to_lowercase().contains(query))
 }
 
-pub(super) fn summary(ui: &mut Ui, rows: &[Session], query: &str) {
-    let (mut count, mut measured, mut sampled, mut total) = (0, 0, 0, 0u64);
-    let mut models = BTreeMap::<&str, u64>::new();
+// The bundled SQLite date parser understands ISO 8601 timezone offsets. Reuse
+// a worker-local in-memory connection. Never guess the zone for bare dates.
+pub(super) fn timestamp(raw: &str) -> String {
+    if raw.len() < 10 || raw.len() > 48 || !raw.is_ascii() || raw.as_bytes()[4] != b'-' {
+        return String::new();
+    }
+    let zoned = raw.ends_with(['Z', 'z']) || raw.get(10..).is_some_and(|s| s.contains(['+', '-']));
+    thread_local! {
+        static CLOCK: Option<Connection> = Connection::open_in_memory().ok();
+    }
+    let stamp = CLOCK.with(|clock| {
+        clock
+            .as_ref()?
+            .query_row("SELECT datetime(?1)", [raw], |row| row.get::<_, String>(0))
+            .ok()
+    });
+    match stamp {
+        Some(value) if zoned => format!("{value} UTC"),
+        Some(value) => format!("{value} (zone unknown)"),
+        None => String::new(),
+    }
+}
+
+pub(super) fn sort(rows: &mut [Session]) {
+    rows.sort_by(|a, b| b.transcript.time.cmp(&a.transcript.time));
+}
+
+/// Claude can write the same assistant message once per content part. Keep
+/// only one set of counters per ID. A later complete part can fill a gap.
+#[derive(Default)]
+pub(super) struct ClaudeCounts {
+    messages: BTreeMap<String, [Option<u64>; 4]>,
+    incomplete: bool,
+}
+
+impl ClaudeCounts {
+    pub(super) fn record(&mut self, msg: &Value) {
+        let Some(id) = msg["id"]
+            .as_str()
+            .filter(|s| !s.is_empty() && s.len() <= 256)
+        else {
+            self.incomplete = true;
+            return;
+        };
+        let fields = self.messages.entry(id.into()).or_default();
+        for (slot, key) in fields.iter_mut().zip([
+            "input_tokens",
+            "output_tokens",
+            "cache_read_input_tokens",
+            "cache_creation_input_tokens",
+        ]) {
+            if let Some(value) = msg["usage"][key].as_u64() {
+                *slot = Some(value);
+            } else if !msg["usage"][key].is_null() {
+                self.incomplete = true;
+            }
+        }
+    }
+
+    pub(super) fn finish(self, data: &mut Transcript) {
+        data.usage_partial |= self.incomplete;
+        for fields in self.messages.into_values() {
+            data.usage_partial |= fields[0].is_none() || fields[1].is_none();
+            for value in fields.into_iter().flatten() {
+                let Some(next) = data.tokens.unwrap_or_default().checked_add(value) else {
+                    data.usage_partial = true;
+                    data.tokens = None;
+                    return;
+                };
+                data.tokens = Some(next);
+            }
+        }
+    }
+}
+
+pub(super) fn description(data: &Transcript) -> String {
+    let count = data
+        .tokens
+        .map_or_else(|| "Count unknown".into(), |n| format!("{n} tokens"));
+    if data.partial {
+        format!("{count} · partial scan")
+    } else if data.usage_partial {
+        format!("{count} · incomplete records")
+    } else {
+        count
+    }
+}
+
+#[derive(Default)]
+struct Totals<'a> {
+    count: usize,
+    measured: usize,
+    sampled: usize,
+    total: u128,
+    models: BTreeMap<&'a str, u128>,
+}
+
+fn totals<'a>(rows: &'a [Session], query: &str) -> Totals<'a> {
+    let mut sums = Totals::default();
     for row in rows.iter().filter(|row| matches(row, query)) {
-        count += 1;
+        sums.count += 1;
         let d = &row.transcript;
-        sampled += usize::from(d.partial);
+        sums.sampled += usize::from(d.partial || d.usage_partial);
         if let Some(tokens) = d.tokens {
-            measured += 1;
-            total = total.saturating_add(tokens);
+            sums.measured += 1;
+            sums.total += u128::from(tokens);
             let model = if d.model.is_empty() {
                 "Unknown"
             } else {
-                d.model.as_str()
+                &d.model
             };
-            let group = models.entry(model).or_default();
-            *group = group.saturating_add(tokens);
+            *sums.models.entry(model).or_default() += u128::from(tokens);
         }
     }
+    sums
+}
+
+pub(super) fn summary(ui: &mut Ui, rows: &[Session], query: &str) {
+    let Totals {
+        count,
+        measured,
+        sampled,
+        total,
+        models,
+    } = totals(rows, query);
     if measured == 0 {
         ui.heading("No recorded token counts");
+    } else if sampled > 0 || measured < count {
+        ui.heading(format!("{total} recorded tokens · partial total"));
     } else {
         ui.heading(format!("{total} recorded tokens"));
     }
@@ -199,7 +307,7 @@ pub(super) fn summary(ui: &mut Ui, rows: &[Session], query: &str) {
     if sampled > 0 {
         ui.colored_label(
             accent_color(),
-            format!("{sampled} large sessions sampled. Totals may be incomplete."),
+            format!("{sampled} sessions have partial scans or incomplete records."),
         );
     }
     if !models.is_empty() {
@@ -252,5 +360,93 @@ mod tests {
         assert_eq!(result.go.dollars, [0., 1.25, 1.25]);
         assert!(cost_report(&db, db.parent().unwrap(), now).is_err());
         assert_eq!(fs::read_dir(db.parent().unwrap()).unwrap().count(), 1);
+    }
+    #[test]
+    fn claude_middle_records_refresh_and_resume_are_counted_once() {
+        use serde_json::json;
+        let fixture = super::super::tests::Fixture::new("middle");
+        let root = fixture.dir("Local QA Ω");
+        let folder = fixture.dir("History");
+        let turn = |id: &str, n: u64| {
+            json!({"type":"assistant","message":{"id":id,"usage":{"input_tokens":100,"cache_creation_input_tokens":n-300,"cache_read_input_tokens":150,"output_tokens":50}}}).to_string()
+        };
+        for (name, n) in [("Builder", 38_996), ("Reviewer", 38_954)] {
+            let mut text =
+                json!({"type":"user","cwd":root,"sessionId":name,"message":{"content":name}})
+                    .to_string();
+            text.push('\n');
+            text.push_str(&" ".repeat(207_000 - text.len() - 1));
+            text.push('\n');
+            for _ in 0..2 {
+                text.push_str(&turn("same-id-in-each-session", n));
+                text.push('\n');
+            }
+            text.push_str(&" ".repeat(323_000 - text.len() - 1));
+            text.push('\n');
+            assert_eq!(text.len(), 323_000);
+            fs::write(folder.join(format!("{name}.jsonl")), text).unwrap();
+        }
+        let first = scan(&folder, Tool::Claude, &root);
+        assert_eq!(totals(&first.results, "").total, 77_950);
+        let resumed = folder.join("Reviewer.jsonl");
+        use std::io::Write;
+        let mut append = fs::OpenOptions::new().append(true).open(resumed).unwrap();
+        writeln!(append, "{}", turn("next", 39_005)).unwrap();
+        drop(append);
+        for _ in 0..2 {
+            let index = scan(&folder, Tool::Claude, &root);
+            let sums = totals(&index.results, "");
+            assert_eq!(
+                (sums.total, sums.count, sums.measured, sums.sampled),
+                (116_955, 2, 2, 0)
+            );
+            assert_eq!(totals(&index.results, "builder").total, 38_996);
+            assert_eq!(totals(&index.results, "reviewer").total, 77_959);
+        }
+    }
+
+    #[test]
+    fn unknown_partial_and_zero_are_distinct() {
+        let mut data = Transcript::default();
+        assert_eq!(description(&data), "Count unknown");
+        let mut records = ClaudeCounts::default();
+        records.record(&serde_json::json!({"id":"first"}));
+        records.record(
+            &serde_json::json!({"id":"first","usage":{"input_tokens":0,"output_tokens":0}}),
+        );
+        records.finish(&mut data);
+        assert_eq!(description(&data), "0 tokens");
+        data.partial = true;
+        assert_eq!(description(&data), "0 tokens · partial scan");
+        let mut missing = ClaudeCounts::default();
+        missing.record(&serde_json::json!({"id":"missing"}));
+        let mut unknown = Transcript::default();
+        missing.finish(&mut unknown);
+        assert_eq!(description(&unknown), "Count unknown · incomplete records");
+        let rows = [data, unknown].map(|transcript| Session {
+            path: PathBuf::new(),
+            transcript,
+        });
+        let sums = totals(&rows, "");
+        assert_eq!(
+            (sums.total, sums.count, sums.measured, sums.sampled),
+            (0, 2, 1, 2)
+        );
+    }
+
+    #[test]
+    fn utc_dates_sort_and_filter_across_offsets_and_midnight() {
+        let mut sessions=["2026-12-31T00:04:00+05:30","2026-12-30T23:59:00-05:00","2026-12-30T23:58:00.001Z"].map(|time| {
+            let entry=serde_json::json!({"type":"user","sessionId":"test","cwd":"synthetic","timestamp":time});
+            Session { path:PathBuf::new(), transcript:parse_history(Tool::Claude,entry.to_string().as_bytes()).unwrap() }
+        });
+        sort(&mut sessions);
+        assert_eq!(sessions[0].transcript.time, "2026-12-31 04:59:00 UTC");
+        assert_eq!(sessions[1].transcript.time, "2026-12-30 23:58:00 UTC");
+        assert_eq!(sessions[2].transcript.time, "2026-12-30 18:34:00 UTC");
+        assert_eq!(totals(&sessions, "2026-12-31").count, 1);
+        assert_eq!(totals(&sessions, "2026-12-30").count, 2);
+        assert!(timestamp("2026-12-30T00:02:00").ends_with("(zone unknown)"));
+        assert!(timestamp("broken").is_empty());
     }
 }

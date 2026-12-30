@@ -251,8 +251,7 @@ impl App {
                     )
                     .clicked()
                 {
-                    c.identity = None;
-                    self.board_dirty = true;
+                    self.board_dirty |= c.identity.take().is_some();
                     c.terminal = Some(Terminal::start(
                         self.root.as_ref().unwrap(),
                         shell,

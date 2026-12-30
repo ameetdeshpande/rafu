@@ -302,7 +302,7 @@ impl Hub {
                     )
                 };
                 ui.strong(format!(
-                    "Message {} · {} → {} · {:?}{}",
+                    "Message {} · {} to {} · {:?}{}",
                     m.id,
                     who(m.from),
                     who(m.to),

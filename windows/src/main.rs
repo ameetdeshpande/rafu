@@ -138,6 +138,7 @@ struct App {
     board_generation: u64,
     rename: Option<(String, bool)>,
     prepare_links: bool,
+    resume: Option<agents::Launch>,
     revealed_tab: Option<(u64, Option<usize>, Option<usize>)>,
     docs: Vec<Document>,
     active: Option<usize>,
@@ -475,6 +476,14 @@ impl App {
     }
 
     fn run_agent(&mut self, ctx: &Context, launch: agents::Launch) {
+        if launch.resume {
+            self.resume = Some(launch);
+            return;
+        }
+        self.new_agent_card(ctx, launch);
+    }
+
+    fn new_agent_card(&mut self, ctx: &Context, launch: agents::Launch) {
         let Some(root) = self.root.clone() else {
             return;
         };

@@ -138,8 +138,7 @@ impl App {
                                 fresh = Some(i);
                             }
                             if ui.button("Start shell").clicked() {
-                                card.identity = None;
-                                self.board_dirty = true;
+                                self.board_dirty |= card.identity.take().is_some();
                                 card.terminal = Some(Terminal::start(
                                     self.root.as_ref().unwrap(),
                                     shell,
@@ -247,7 +246,7 @@ impl App {
         self.viewport = r.size();
         let p = ui.painter_at(r);
         p.rect_filled(r, 9, background_color().lerp_to_gamma(panel_color(), 0.42));
-        p.rect_stroke(r, 9, Stroke::new(1., border_color()), StrokeKind::Inside);
+        p.rect_stroke(r, 9, Stroke::new(1_f32, border_color()), StrokeKind::Inside);
         if bg.dragged() {
             self.board.offset = (Vec2::from(self.board.offset) + bg.drag_delta()).into();
             self.board_dirty = true;
@@ -282,7 +281,7 @@ impl App {
             p.rect_stroke(
                 well,
                 16,
-                Stroke::new(1., border_color()),
+                Stroke::new(1_f32, border_color()),
                 StrokeKind::Inside,
             );
             mark(&p, c - vec2(0., 65.), 37.);
@@ -343,7 +342,7 @@ impl App {
                 [s, s + dx, t - dx, t],
                 false,
                 Color32::TRANSPARENT,
-                Stroke::new(2., accent_color()),
+                Stroke::new(2_f32, accent_color()),
             ));
             if live {
                 p.text(
@@ -398,7 +397,7 @@ impl App {
                     4,
                     Stroke::new(
                         if response.has_focus() || response.hovered() {
-                            3.
+                            3_f32
                         } else {
                             1.
                         },
@@ -468,7 +467,7 @@ impl App {
                 rect,
                 10,
                 Stroke::new(
-                    if selected { 1.7 } else { 1. },
+                    if selected { 1.7_f32 } else { 1. },
                     if selected { accent } else { border_color() },
                 ),
                 StrokeKind::Inside,
@@ -492,7 +491,7 @@ impl App {
                 )
             });
             if drag.has_focus() {
-                painter.rect_stroke(header, 2, Stroke::new(2., accent), StrokeKind::Inside);
+                painter.rect_stroke(header, 2, Stroke::new(2_f32, accent), StrokeKind::Inside);
             }
             let title_pos = header.left_center() + vec2(15., 0.) * z;
             painter.circle_filled(title_pos, 3.5 * z, accent);
@@ -526,7 +525,7 @@ impl App {
                     painter.rect_stroke(
                         response.rect,
                         2,
-                        Stroke::new(2., accent),
+                        Stroke::new(2_f32, accent),
                         StrokeKind::Inside,
                     );
                 }
@@ -581,8 +580,7 @@ impl App {
                         if r.contains_rect(start)
                             && ui.put(start, Button::new("Start shell")).clicked()
                         {
-                            card.identity = None;
-                            self.board_dirty = true;
+                            self.board_dirty |= card.identity.take().is_some();
                             card.terminal = Some(Terminal::start(
                                 self.root.as_ref().unwrap(),
                                 *shell,
@@ -732,7 +730,7 @@ impl App {
             for shift in [0., 5.] {
                 painter.line_segment(
                     [grip + vec2(-4. + shift, 5.), grip + vec2(5., -4. + shift)],
-                    Stroke::new(1.4, secondary_color()),
+                    Stroke::new(1.4_f32, secondary_color()),
                 );
             }
             let res = ui

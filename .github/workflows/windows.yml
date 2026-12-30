@@ -58,13 +58,18 @@ jobs:
           # when the full runner log is inaccessible. Exclude request bodies.
           $log = Join-Path $env:RUNNER_TEMP 'rafu-tests.log'
           $env:CARGO_TERM_COLOR = 'never'
-          cargo test --locked --release -- --include-ignored --test-threads=2 2>&1 |
+          cargo test --locked --release --message-format=short -- --include-ignored --test-threads=2 2>&1 |
             Tee-Object -FilePath $log
           $result = $LASTEXITCODE
           if ($result -ne 0) {
-            Get-Content -LiteralPath $log | Where-Object {
-              $_ -match '^test [a-zA-Z0-9_:]+ \.\.\. FAILED$|^thread .*panicked at |^error(\[E[0-9]+\])?:|^test result:|^  +-->'
-            } | Select-Object -Last 25 | ForEach-Object { Write-Output "::error::$_" }
+            $issues = Get-Content -LiteralPath $log | Where-Object {
+              $_ -match '^test [a-zA-Z0-9_:]+ \.\.\. FAILED$|^thread .*panicked at |^error(\[E[0-9]+\])?:|^test result:|^src.*error\[|^src.*error:|^  left:|^ right:'
+            } | ForEach-Object {
+              if ($_ -match '^ ( left|right):' -and $_ -notmatch '^ ( left|right): (true|false|[0-9]+)$') { return }
+              $_.Substring(0,[Math]::Min(200,$_.Length))
+            }
+            $detail = ($issues | Select-Object -First 20) -join ' | '
+            Write-Output "::error::Windows tests exited $result. $detail"
             exit $result
           }
           Get-Content -LiteralPath $log | Where-Object { $_ -match '^test result:' } |

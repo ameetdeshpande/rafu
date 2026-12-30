@@ -1312,7 +1312,7 @@ fn draw_preview(ui: &mut Ui, source: &Source, preview: &Preview, unified: bool) 
                     });
                     ui.painter().line_segment(
                         [pos2(center, rect.top()), pos2(center, rect.bottom())],
-                        Stroke::new(1., border_color()),
+                        Stroke::new(1_f32, border_color()),
                     );
                 }
             }

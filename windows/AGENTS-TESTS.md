@@ -41,3 +41,9 @@ cargo test --release --locked windows_synthetic_roster_launch -- --ignored --noc
 The opt-in test copies only the probe to isolated program paths. It uses the terminal launcher and ConPTY to run version and start arguments in local paths with spaces and Unicode. The probe and its child each create a relative marker. The test checks both files and the argument vector.
 
 An isolated Windows-target test harness passed with Rust 1.94.0, x86_64-pc-windows-gnu and Wine 10.0 on Debian 13. It exercised 18 launches using six native fixtures and three Node fixtures for Codex, Claude Code and Gemini. Cursor stayed disabled. The Node fixtures check arguments without running JavaScript. Real CLI installation, trust prompts, native Windows 11 on Arm, authentication, live quotas, hooks, notification delivery and voice control still need separate checks. No provider received a request.
+
+## Claude usage, dates and resume
+
+The local Claude count includes input, cache creation, cache reads and output once per distinct assistant message ID. The additional scan reads up to 8 MiB per matching file and 64 MiB per scan on a worker. Treat partial counts as incomplete. Unknown means Rafu did not find enough data. A recorded zero is displayed separately. Local token counts do not measure an account balance or an invoice.
+
+Zoned timestamps use UTC for display, ordering and date filters. Times without an offset have an unknown zone. In History, select **Resume in terminal**. Confirm a new card or choose the exact stopped role for the same CLI and profile. This is a user choice. The account cannot establish a unique role. Reconnect links manually in Terminals. No pending requests follow a resumed role.

@@ -898,7 +898,11 @@ impl Visual {
                 }
             }
             Self::Rule => {
-                p.hline(r.x_range(), r.center().y, Stroke::new(1., border_color()));
+                p.hline(
+                    r.x_range(),
+                    r.center().y,
+                    Stroke::new(1_f32, border_color()),
+                );
             }
         }
     }
@@ -924,7 +928,7 @@ impl Chart {
         for i in 0..=4 {
             let value = low + (high - low) * (i as f32 / 4.);
             let at = y(value);
-            p.hline(area.x_range(), at, Stroke::new(1., border_color()));
+            p.hline(area.x_range(), at, Stroke::new(1_f32, border_color()));
             let number = format!("{value:.2}")
                 .trim_end_matches('0')
                 .trim_end_matches('.')

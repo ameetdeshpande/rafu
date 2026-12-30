@@ -41,7 +41,7 @@ pub fn apply_colors(ctx: &Context) {
     v.override_text_color = Some(text_color());
     v.widgets.inactive.bg_fill = tile_color();
     v.widgets.hovered.bg_fill = border_color();
-    v.widgets.noninteractive.bg_stroke = Stroke::new(1., border_color());
+    v.widgets.noninteractive.bg_stroke = Stroke::new(1_f32, border_color());
     v.selection.bg_fill = selection_color();
     ctx.set_theme(mode);
     ctx.set_visuals_of(mode, v);
@@ -67,17 +67,17 @@ pub fn button(ui: &mut Ui, label: &str, on: bool) -> Response {
 
 pub fn checkbox(ui: &mut Ui, selected: &mut bool, label: impl Into<WidgetText>) -> Response {
     ui.scope(|ui| {
-        let stroke = Stroke::new(1.5, secondary_color());
+        let stroke = Stroke::new(1.5_f32, secondary_color());
         let w = &mut ui.visuals_mut().widgets;
         w.inactive.bg_stroke = stroke;
-        w.hovered.bg_stroke = Stroke::new(1.5, text_color());
+        w.hovered.bg_stroke = Stroke::new(1.5_f32, text_color());
         w.active.bg_stroke = w.hovered.bg_stroke;
         let response = ui.checkbox(selected, label);
         if response.has_focus() {
             ui.painter().rect_stroke(
                 response.rect.expand(2.),
                 3,
-                Stroke::new(1.5, accent_color()),
+                Stroke::new(1.5_f32, accent_color()),
                 StrokeKind::Outside,
             );
         }
@@ -129,7 +129,7 @@ fn folder_icon(p: &Painter, c: Pos2, open: bool) {
     } else {
         secondary_color()
     };
-    let stroke = Stroke::new(1.3, color);
+    let stroke = Stroke::new(1.3_f32, color);
     p.line(
         vec![
             c + vec2(-7., 5.),
@@ -757,6 +757,7 @@ impl eframe::App for App {
             self.confirm = Some(Close::Window);
         }
         if ctx.memory(|m| m.top_modal_layer().is_none())
+            && self.resume.is_none()
             && self.rename.is_none()
             && self.providers.is_none()
             && self.source.is_none()
@@ -775,6 +776,7 @@ impl eframe::App for App {
             .frame(Frame::new().fill(background_color()).inner_margin(12))
             .show(ctx, |ui| {
                 if self.providers.is_some()
+                    || self.resume.is_some()
                     || self.rename.is_some()
                     || self.source.is_some()
                     || self.media.viewer.is_some()
@@ -837,6 +839,7 @@ impl eframe::App for App {
                 self.providers = None;
             }
             self.rename_ui(ctx);
+            self.resume_ui(ctx);
             self.explorer_ui(ctx);
             self.palette_ui(ctx);
             self.source_ui(ctx);
