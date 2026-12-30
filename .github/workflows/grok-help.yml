@@ -6,7 +6,7 @@ on:
 permissions: {}
 jobs:
   help:
-    if: github.repository == 'ameetdeshpande/rafu' && github.event.before == '087975c1e8ed66794a783f6c4a9d0de728ea6308'
+    if: github.repository == 'ameetdeshpande/rafu' && github.event.before == '16eb169330cb862f77c50b0c472eb7b5c5785001'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -34,9 +34,27 @@ jobs:
           role.write_text('---\n'+json.dumps(data)+'\n---\n')
           os.environ['RAFU_MCP_SESSION']='dummy'
           (d/'Workspace').mkdir()
-          for args in [['--agent',str(role),'inspect'],['--agent',str(role),'mcp','list'],['--agent',str(role),'mcp','doctor','rafu'],['--agent',str(role),'--no-leader','--model','gpt-6.2-sol','--version']]:
-              r=sp.run([str(d/'grok')]+args,cwd=d/'Workspace',capture_output=True,text=True,timeout=18)
-              text=(r.stdout+r.stderr).lower()
-              print('::notice::Grok '+str(args[2:])+' result '+str(r.returncode)+' found '+str([k for k in ['rafu','unknown','unexpected','error','required','invalid','logged','sign in','login','trust','agent','available','2.0.31'] if k in text]))
-          print('::notice::Synthetic marker started '+str((d/'started').exists())+' expanded '+str((d/'expanded').exists()))
+          import threading,time
+          def acp(args,meta):
+              proc=sp.Popen([str(d/'grok'),'agent','--no-leader']+args+['stdio'],cwd=d/'Workspace',stdin=sp.PIPE,stdout=sp.PIPE,stderr=sp.DEVNULL,text=True)
+              def request(n,method,params):
+                  print(json.dumps(dict(jsonrpc='2.0',id=n,method=method,params=params)),file=proc.stdin,flush=True)
+                  for line in proc.stdout:
+                      response=json.loads(line)
+                      if response.get('id')==n and 'method' not in response:
+                          keys=[k for k in ['login','auth','trust','not found','agent','missing','parse','invalid','sessionId','permission','configuration'] if k in line]
+                          print('::notice::'+method+' result '+str('result' in response)+' '+str(keys))
+                          return 'result' in response
+              timer=threading.Timer(24,proc.kill)
+              timer.start()
+              try:
+                  if request(1,'initialize',{'protocolVersion':1,'clientCapabilities':{}}):
+                      request(2,'session/new',{'cwd':str(d/'Workspace'),'mcpServers':[], '_meta':meta})
+                      time.sleep(4)
+              finally:
+                  timer.cancel()
+                  proc.kill()
+                  proc.wait()
+              print('::notice::Synthetic marker started '+str((d/'started').exists())+' expanded '+str((d/'expanded').exists()))
+          acp(['--agent-profile',str(role)],{})
           PYCODE
