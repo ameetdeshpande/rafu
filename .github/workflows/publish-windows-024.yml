@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   publish:
-    if: github.repository == 'ameetdeshpande/rafu' && github.event.before == 'ef1d604215d0adbf5d736f53457f788e95fb1724'
+    if: github.repository == 'ameetdeshpande/rafu' && github.event.before == 'edd8f5d0782359f01a1ab90096e9b443504ae130'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
@@ -41,30 +41,14 @@ jobs:
           unzip -p "$ZIP" licenses/RafuCJK-OFL.txt > RafuCJK-OFL.txt
           test -s LICENSE.txt && test -s RafuCJK-OFL.txt
 
-      - name: Publish the Windows assets on GitHub Releases
+      - name: Attach the verified files to the Windows prerelease draft
         shell: bash
         run: |
           set -euo pipefail
-          cat > notes.md <<'NOTES'
-          **Windows x64 prerelease.** This is a portable, unsigned build. Windows 11 on Arm uses x64 emulation.
-
-          Download **Rafu.exe** for the app alone. For the complete package with license notices, guides and test scripts, download **Rafu-0.2.4-Windows-x64.zip**. Extract it into a new folder and open Rafu.exe. To check the extracted package, run `powershell.exe -NoProfile -File .\CheckPackage.ps1` in that folder. Back up existing Rafu data before testing.
-
-          Use Ctrl+T for a terminal. Select a label in Ensemble to name a link. The sender dot and filled arrow show who sent the last message, including replies. The link distinguishes idle, approval, receipt, delivery and visual relationships. Role cards show the selected model.
-
-          Ctrl+5 opens Agents. Select Cursor CLI again to use it for an old Cursor role. The real CLI passed standalone version and help checks, but the automated Rafu terminal capture was blank. Grok Build now accepts a separate model for each role. In Windows 11 both Grok roles started, but the unified CLI did not register Rafu MCP. Use visual links for Grok. A transient rendering glitch after Fit remains open. Windows has five Rafu messaging tools. See the [Mac comparison](https://github.com/ameetdeshpande/rafu/blob/windows/docs/issues/windows-mcp-tools.md).
-
-          Claude wake is off by default. Review provider approvals. A wake can start paid turns. The package tests use controlled clients. See the report for signed-in tests, Windows 11 checks and rollback instructions.
-
-          [Test report and remaining Windows 11 checks](https://github.com/ameetdeshpande/rafu/blob/windows/docs/issues/windows-0.2.4-qa.md) · [Original build](https://github.com/ameetdeshpande/rafu/actions/runs/52819058274)
-          NOTES
           test "$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq '.object.sha')" = "$SOURCE"
-          gh release create "$TAG" --verify-tag --target "$SOURCE" --title 'Rafu 0.2.4 for Windows x64' \
-            --notes-file notes.md --prerelease --latest=false \
-            Rafu.exe "$ZIP" SHA256SUMS.txt LICENSE.txt RafuCJK-OFL.txt 2>publish.log || {
-              grep -Eo 'HTTP [0-9]{3}|Resource not accessible by integration|already exists|Validation Failed' publish.log | head -3 | sed 's/^/::error::Release failed /' || true
-              exit 1
-            }
-          gh api "repos/$GH_REPO/releases/tags/$TAG" |
+          gh api "repos/$GH_REPO/releases/504399582" |
+            jq -e --arg sha "$SOURCE" --arg tag "$TAG" '.draft and .prerelease and .target_commitish==$sha and .tag_name==$tag and (.assets|length)==0'
+          gh release upload "$TAG" Rafu.exe "$ZIP" SHA256SUMS.txt LICENSE.txt RafuCJK-OFL.txt
+          gh api "repos/$GH_REPO/releases/504399582" |
             jq -e --arg exe "sha256:$EXE_HASH" --arg zip "sha256:$ZIP_HASH" --arg name "$ZIP" \
-              '.prerelease and (.draft|not) and any(.assets[]; .name=="Rafu.exe" and .digest==$exe) and any(.assets[]; .name==$name and .digest==$zip)'
+              '.prerelease and .draft and any(.assets[]; .name=="Rafu.exe" and .digest==$exe) and any(.assets[]; .name==$name and .digest==$zip)'
