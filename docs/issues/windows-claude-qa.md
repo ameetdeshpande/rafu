@@ -32,3 +32,11 @@ After exiting Reviewer, select the conversation in History and choose Resume in 
 History showed 15:34 and 15:35 for prompts at 21:04 and 21:05 on the Windows clock (UTC+05:30). The offset matches UTC, but the UI gives no zone.
 
 **Acceptance** — Display local times consistently or label the timezone. Verify sorting and date filters across midnight and different UTC offsets.
+
+## Repeat run with shared files
+
+A fresh pair opened with zero links. The tester prompted each step separately. Builder wrote a synthetic draft with an ID and a boundary error. Reviewer received only the filename and review task, read the ID, caught the error and added a new review code. Builder read the review, reproduced both identifiers and wrote the corrected rule to a third file. The tester checked all three files independently in Windows. The new threshold rejected 17 and accepted 18 and 19. The original rejected 18. Refresh made the new files visible in Explorer and the corrected file opened in the editor.
+
+This demonstrates a manual handoff through a shared folder. WIN-01 remains open for a live transport test.
+
+**WIN-16 repeat evidence** — After the file exercise, Usage displayed 276,738 for three of four conversations. All four contained local usage. The additional Builder conversation held 198,206 tokens across five distinct assistant messages and the additional Reviewer conversation held 117,737 across three. Across the four sessions the local sum was 432,898. The deficit of 156,160 equals the four first-message counts (38,996 + 38,954 + 39,234 + 38,976). The comparison uses synthetic test sessions only.
