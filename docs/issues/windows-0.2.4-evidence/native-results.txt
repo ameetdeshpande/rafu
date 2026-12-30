@@ -1,0 +1,6 @@
+Four downloaded EXE helpers exchanged a synthetic challenge and reply across two isolated pairs. Retry and loop checks passed.
+Three packaged helpers delivered a synthetic Builder to Tester to Reviewer to Builder exchange. Pausing one link left two active.
+Downloaded package verified. ZIP SHA-256 e8f4a90f543e5466d1a918c4db2d8a5d761b185ff2f1a35450a1dc092c72d8ae
+Rafu 0.2.4 EXE SHA-256 ebdcb53280a49fb4fe5c2685b2f13c90d099974238cbb7c995a811546ce9162c
+Rafu imports bcryptprimitives.dll, kernel32.dll, shlwapi.dll, ole32.dll, user32.dll, oleaut32.dll, gdi32.dll, uiautomationcore.dll, api-ms-win-core-winrt-l1-1-0.dll, api-ms-win-core-synch-l1-2-0.dll, shell32.dll, advapi32.dll, bcrypt.dll, ADVAPI32.dll, ws2_32.dll, opengl32.dll, imm32.dll, dwmapi.dll, uxtheme.dll, ntdll.dll, userenv.dll
+test result: ok. 156 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.68s

@@ -1,0 +1,3 @@
+Process completed with exit code 1.
+Cursor check failed Cursor check Shell exited (0), display length 0 | Cursor check Shell exited (0), display length 0 | thread 'agents::discovery::tests::cursor_terminal_package' (6044) panicked at src\agents\discovery.rs:898:13: | Expected the pinned Cursor help in ConPTY | test agents::discovery::tests::cursor_terminal_package ... FAILED |     agents::discovery::tests::cursor_terminal_package | test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 154 filtered out; finished in 1.93s | error: test failed, to rerun pass `--bin rafu`
+Verified Cursor 2026.12.29-c9d2c23 x64, SHA-256 6d4736d951af8862bb473a6cc1301a845c7b3f73a48a7f4dc284088cba429989. Help includes model option True.

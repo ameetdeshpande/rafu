@@ -1,0 +1,10 @@
+Help lists models True
+Help lists status False
+Help lists login True
+Verified Cursor 2026.12.29-c9d2c23 x64, SHA-256 6d4736d951af8862bb473a6cc1301a845c7b3f73a48a7f4dc284088cba429989. Direct bundled --version passed.
+cursor-agent.exe present False
+agent.cmd present False
+index.js present True
+node.exe present True
+cursor-agent.ps1 present True
+cursor-agent.cmd present True

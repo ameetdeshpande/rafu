@@ -1,0 +1,4 @@
+Grok plain exit -9 bytes 79 []
+Grok env-model exit -9 bytes 79 []
+Grok env exit -9 bytes 79 []
+Grok flag exit 1 bytes 106 ['agent', 'background service', 'error', 'does not support']

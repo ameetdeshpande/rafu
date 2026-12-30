@@ -1,0 +1,19 @@
+Builder list_connections {"control":"Allow","peers":[{"id":2,"label":"Tester · Grok Build · CLI default"},{"id":3,"label":"Review and docs · Grok Build · gpt-6.2-sol"}],"self":1}
+Tester list_connections {"control":"Allow","peers":[{"id":1,"label":"Builder · Claude Code · CLI default"},{"id":3,"label":"Review and docs · Grok Build · gpt-6.2-sol"}],"self":2}
+Review list_connections {"control":"Allow","peers":[{"id":1,"label":"Builder · Claude Code · CLI default"},{"id":2,"label":"Tester · Grok Build · CLI default"}],"self":3}
+Builder send_message {"failure":null,"from":1,"id":4,"reply_to":null,"state":"Approved","to":2}
+Tester send_message {"failure":null,"from":2,"id":5,"reply_to":null,"state":"Approved","to":3}
+Review send_message {"failure":null,"from":3,"id":6,"reply_to":null,"state":"Approved","to":1}
+Tester receive_message {"failure":null,"from":1,"id":4,"reply_to":null,"state":"Approved","text":"Synthetic BuilderTester","to":2}
+Tester ack_message {"failure":null,"from":1,"id":4,"reply_to":null,"state":"Delivered","to":2}
+Builder message_status {"failure":null,"from":1,"id":4,"reply_to":null,"state":"Delivered","to":2}
+Review receive_message {"failure":null,"from":2,"id":5,"reply_to":null,"state":"Approved","text":"Synthetic TesterReview","to":3}
+Review ack_message {"failure":null,"from":2,"id":5,"reply_to":null,"state":"Delivered","to":3}
+Tester message_status {"failure":null,"from":2,"id":5,"reply_to":null,"state":"Delivered","to":3}
+Builder receive_message {"failure":null,"from":3,"id":6,"reply_to":null,"state":"Approved","text":"Synthetic ReviewBuilder","to":1}
+Builder ack_message {"failure":null,"from":3,"id":6,"reply_to":null,"state":"Delivered","to":1}
+Review message_status {"failure":null,"from":3,"id":6,"reply_to":null,"state":"Delivered","to":1}
+Tester send_message {"failure":null,"from":2,"id":7,"reply_to":4,"state":"Approved","to":1}
+Builder receive_message {"failure":null,"from":2,"id":7,"reply_to":4,"state":"Approved","text":"Synthetic TesterBuilder","to":1}
+Builder ack_message {"failure":null,"from":2,"id":7,"reply_to":4,"state":"Delivered","to":1}
+Tester message_status {"failure":null,"from":2,"id":7,"reply_to":4,"state":"Delivered","to":1}
