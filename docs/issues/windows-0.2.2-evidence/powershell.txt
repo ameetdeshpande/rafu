@@ -1,0 +1,4 @@
+PowerShell 7.7.1 syntax and window selection PASS
+Delayed foreground, focus loss and missing DLL diagnostics PASS
+Two synthetic marker checks PASS. No desktop input sent.
+Synthetic UI Automation control states and redaction PASS

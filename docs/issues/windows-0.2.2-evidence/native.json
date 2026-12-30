@@ -1,0 +1,62 @@
+{
+  "completed_at": "2026-12-30T17:11:52Z",
+  "conclusion": "success",
+  "head_sha": "e1d916a85eafb5a88dc44436adb088f126d843a7",
+  "html_url": "https://github.com/ameetdeshpande/rafu/actions/runs/52798720752/job/163430368919",
+  "labels": [
+    "windows-2022"
+  ],
+  "name": "Test and package Rafu for Windows x64",
+  "run_id": 52798720752,
+  "started_at": "2026-12-30T17:06:50Z",
+  "steps": [
+    {
+      "conclusion": "success",
+      "name": "Set up job"
+    },
+    {
+      "conclusion": "success",
+      "name": "Check out repository"
+    },
+    {
+      "conclusion": "success",
+      "name": "Set up Rust and the Windows resource compiler"
+    },
+    {
+      "conclusion": "success",
+      "name": "Test on Windows with synthetic terminal agents"
+    },
+    {
+      "conclusion": "success",
+      "name": "Build the desktop executable"
+    },
+    {
+      "conclusion": "success",
+      "name": "Check portable runtime and guard tests"
+    },
+    {
+      "conclusion": "success",
+      "name": "Prepare the portable package"
+    },
+    {
+      "conclusion": "success",
+      "name": "Upload the portable ZIP"
+    },
+    {
+      "conclusion": "success",
+      "name": "Download the published archive for verification"
+    },
+    {
+      "conclusion": "success",
+      "name": "Verify downloaded package and loader in both shells"
+    },
+    {
+      "conclusion": "success",
+      "name": "Post Check out repository"
+    },
+    {
+      "conclusion": "success",
+      "name": "Complete job"
+    }
+  ]
+}

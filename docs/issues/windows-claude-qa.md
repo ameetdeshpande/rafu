@@ -1,5 +1,7 @@
 # Windows QA follow-up · Two signed-in Claude sessions
 
+See the [0.2.2 fixes and test evidence](windows-0.2.2-qa.md) for the next build. The results below apply to the earlier version.
+
 30 December 2026 · Rafu 0.2.0 x64 · Windows 11 ARM64 · Claude Code 2.1.356 · disposable local workspace with spaces. This extends the [Windows QA register](windows-0.2.0-qa.md). All prompts were synthetic. Only the local QA conversations were checked. Live model replies and local token counts do not establish account quota or cost.
 
 ## What worked

@@ -1,0 +1,4 @@
+Downloaded package verified. ZIP SHA-256 40fd91c05c92293922c0e6175e29c7e9d28185206158a9e4886879f1f2857e75
+Rafu 0.2.2 EXE SHA-256 cb976ba200016f637ee562a192e931fed4e13372725d6da701c4c934a6c42d29
+Rafu imports bcryptprimitives.dll, kernel32.dll, shlwapi.dll, ole32.dll, user32.dll, oleaut32.dll, gdi32.dll, uiautomationcore.dll, api-ms-win-core-winrt-l1-1-0.dll, api-ms-win-core-synch-l1-2-0.dll, shell32.dll, advapi32.dll, bcrypt.dll, ADVAPI32.dll, ws2_32.dll, opengl32.dll, imm32.dll, dwmapi.dll, uxtheme.dll, ntdll.dll, userenv.dll
+test result: ok. 121 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.12s

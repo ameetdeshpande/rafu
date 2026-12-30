@@ -1,5 +1,7 @@
 # Windows 0.2.0 QA register
 
+See the [0.2.2 fixes and test evidence](windows-0.2.2-qa.md) for the next build. The results below apply to the earlier version.
+
 **Decision** — Local workspace testing can continue. Live multi-agent work needs further validation before a parity release.
 
 Tested on 30 December 2026. The target branch is `windows`. The cloud build came from [the Windows 0.2.0 source](https://github.com/ameetdeshpande/rafu/commit/73bc4bb63be88337baefda03002634a8c58075dd). The installed x64 executable matched the versioned download. Its SHA-256 was `3c3eb4224f2a5fde728bfdcbdcf0ccf707499079529be8e900fcb3930df2b169`.

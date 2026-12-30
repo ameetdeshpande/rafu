@@ -1,5 +1,7 @@
 # Rafu 0.2.1 Windows verification
 
+See the [0.2.2 fixes and test evidence](windows-0.2.2-qa.md) for the next build. The results below apply to the earlier version.
+
 30 December 2026 · Test build for Windows x64 · Branch `windows`
 
 **Decision** — Keep the build in testing. The [Windows 11 register](windows-0.2.0-qa.md) and [signed-in Claude observations](windows-claude-qa.md) describe 0.2.0. The tests below cover the repairs. The Windows 11 ARM64 guest still needs to run the new package. Cursor Agent is blocked. No item has a complete guest retest in this report.

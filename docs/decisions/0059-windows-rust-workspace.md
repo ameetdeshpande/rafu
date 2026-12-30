@@ -31,3 +31,11 @@ Use named role, agent and profile references for restored terminals. Never seria
 Use a private Windows job for interactive agents with owned process trees. Assign the suspended process before it can start children. Ordinary shells, authentication actions and shared OpenCode launches retain direct-child ownership. Closing these terminals targets only the owned frontend. OpenCode 2.7.0 has a [shared service](https://github.com/anomalyco/opencode/blob/v2.7.0/packages/client/src/effect/service.ts) and a [standalone mode](https://github.com/anomalyco/opencode/blob/v2.7.0/packages/cli-rs/crates/service/src/standalone.rs). Use the latter only on explicit selection. Do not stop a server by image name or parent PID.
 
 Use AccessKit with egui for Windows UI Automation, and a bounded overview instead of rendering interactive terminals below readable scale. Support streaming only for a user-reviewed provider draft. No change to the one-request key policy. See [the Windows QA register](../issues/windows-0.2.0-qa.md) for evidence and outstanding native checks.
+
+## Windows 0.2.2 portable build
+
+The [guest rerun](../issues/windows-0.2.1-vm-retest.md) identified a missing runtime DLL, input going to an internal window, collapsed terminal panes and ambiguous names. Use the static MSVC runtime for the x64 portable package. Inspect the imports and verify the downloaded archive and loader in CI. The user can run the same loader check without opening a workspace. The interactive smoke script must verify the visible foreground window on each input.
+
+Keep split ratios in the saved layout. When the tree cannot fit, show the selected pane at full width and keep the other sessions alive. Use one embedded, licensed CJK fallback for both font families. Expose only visible terminal output to accessibility clients. The test report omits terminal contents.
+
+Reject mapped network drives at the terminal boundary. An ordinary OpenCode launch owns the client. A private interactive launch owns its job. The inbox indicator reports pending receipt without injecting input or changing approval defaults. See [the verification report](../issues/windows-0.2.2-qa.md) for the distinction between automated tests and guest acceptance.

@@ -1,5 +1,7 @@
 # Rafu 0.2.1 · Windows 11 regression rerun
 
+See the [0.2.2 fixes and test evidence](windows-0.2.2-qa.md) for the next build. The results below apply to the earlier version.
+
 **Keep 0.2.1 in testing. The live Claude round trip passed. Three failures reproduced and the clean-install dependency remains open. Of 21 findings, 13 passed, 3 were partial and Cursor remained blocked.**
 
 30 December 2026 · VMPal Windows 11 Pro ARM64 build 26100 · Windows x64 portable app · 200% scaling · isolated app data and synthetic projects.
