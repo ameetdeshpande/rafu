@@ -1,60 +1,26 @@
-name: Inspect Grok Build 2.0.31 launch options
+name: Summarize the Cursor terminal test failure
 on:
   push:
     branches: [windows]
     paths: [.github/workflows/grok-help.yml]
-permissions: {}
+permissions:
+  actions: read
 jobs:
-  help:
-    if: github.repository == 'ameetdeshpande/rafu' && github.event.before == '16eb169330cb862f77c50b0c472eb7b5c5785001'
+  diagnostic:
+    if: github.repository == 'ameetdeshpande/rafu' && github.event.before == '28b6a2bfbe020ce2820c132075f96c4bbf005f93'
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 3
     steps:
-      - name: Check vendor hash and supported options without logging in
+      - name: Show test status and assertion locations only
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          cd "$RUNNER_TEMP"
-          curl -fsSL --max-time 90 https://x.ai/cli/unified/agent-host-2.0.31-linux-x86_64 -o grok
-          echo '096dcc26c625c745dc045761b5ca3025c2c95b954f049af1de4b4af6ec6287fc  grok' | sha256sum --check
-          chmod 700 grok
-          mkdir empty
-          export HOME="$PWD/empty"
-          ./grok --version
-          ./grok --no-leader --agent "$PWD/role.md" --model gpt-6.2-sol --help >/dev/null
-          echo "::notice::Grok Build 2.0.31 accepted the CLI option combination in help mode."
-          python3 - <<'PYCODE'
-          import os,json,pathlib,subprocess as sp
-          d=pathlib.Path.cwd()
-          cmd=str(d/'probe')
-          (d/'probe').write_text('#!/bin/sh\ntest "$RAFU_MCP_SESSION" = "dummy" && touch '+str(d/'expanded')+'\ntouch '+str(d/'started')+'\n')
-          os.chmod(cmd,0o700)
-          server={'type':'stdio','command':cmd,'args':['--ensemble-mcp'],'env':{'RAFU_MCP_SESSION':'$'+'{RAFU_MCP_SESSION}'}}
-          data={'name':'rafu-ensemble','description':'Rafu Ensemble','mcpServers':[{'rafu':server}]}
-          role=d/'role.md'
-          role.write_text('---\n'+json.dumps(data)+'\n---\n')
-          os.environ['RAFU_MCP_SESSION']='dummy'
-          (d/'Workspace').mkdir()
-          import threading,time
-          def acp(args,meta):
-              proc=sp.Popen([str(d/'grok'),'agent','--no-leader']+args+['stdio'],cwd=d/'Workspace',stdin=sp.PIPE,stdout=sp.PIPE,stderr=sp.DEVNULL,text=True)
-              def request(n,method,params):
-                  print(json.dumps(dict(jsonrpc='2.0',id=n,method=method,params=params)),file=proc.stdin,flush=True)
-                  for line in proc.stdout:
-                      response=json.loads(line)
-                      if response.get('id')==n and 'method' not in response:
-                          keys=[k for k in ['login','auth','trust','not found','agent','missing','parse','invalid','sessionId','permission','configuration'] if k in line]
-                          print('::notice::'+method+' result '+str('result' in response)+' '+str(keys))
-                          return 'result' in response
-              timer=threading.Timer(24,proc.kill)
-              timer.start()
-              try:
-                  if request(1,'initialize',{'protocolVersion':1,'clientCapabilities':{}}):
-                      request(2,'session/new',{'cwd':str(d/'Workspace'),'mcpServers':[], '_meta':meta})
-                      time.sleep(4)
-              finally:
-                  timer.cancel()
-                  proc.kill()
-                  proc.wait()
-              print('::notice::Synthetic marker started '+str((d/'started').exists())+' expanded '+str((d/'expanded').exists()))
-          acp(['--agent-profile',str(role)],{})
-          PYCODE
+          gh api repos/ameetdeshpande/rafu/actions/jobs/163486294819/logs > "$RUNNER_TEMP/job.txt"
+          python3 - <<'PY'
+          import re,os
+          text=open(os.environ['RUNNER_TEMP']+'/job.txt').read()
+          for pattern in ['error\\[E[0-9]+\\]',r'panicked at [a-zA-Z0-9/_.:-]+',r'Expected the pinned Cursor version in ConPTY',r'Terminal fixture timed out',r'Shell exited \([0-9]+\)',r'Terminal error: [ a-zA-Z0-9()]+',r'test result: [a-zA-Z0-9.; ]+',r'error: [ a-zA-Z0-9_-]+',r'linking with',r'could not compile',r'No such file',r'No space left',r'cannot find',r'not found',r'FAILED']:
+              hits=re.findall(pattern,text)
+              if hits: print('::notice::'+str(hits[-3:])[:300])
+          PY
