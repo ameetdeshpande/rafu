@@ -9,8 +9,11 @@ fn main() {
         "Unsafe working folder"
     );
     let args: Vec<_> = env::args().skip(1).collect();
-    if args.first().is_some_and(|s|std::path::Path::new(s).ends_with("index.js")) {
-        assert_eq!(env::var("CURSOR_INVOKED_AS").as_deref(),Ok("cursor-agent"));
+    if args
+        .first()
+        .is_some_and(|s| std::path::Path::new(s).ends_with("index.js"))
+    {
+        assert_eq!(env::var("CURSOR_INVOKED_AS").as_deref(), Ok("cursor-agent"));
         assert!(env::var_os("CURSOR_API_KEY").is_none());
     }
     if args == ["whoami", "--format", "json"] {

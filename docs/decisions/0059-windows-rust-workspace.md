@@ -47,3 +47,11 @@ Keep the old storage directory for compatibility. Mark automatic terminal grids 
 Extend the pull inbox with a separate, default-off Claude development channel for new interactive launches. Use a named Rafu server, require the CLI's own consent and never relay permissions. The bidirectional helper can send a fixed notification with an approved message ID. No peer text travels in the notice. Fetch by ID and require an explicit acknowledgement. Keep one outstanding signal per recipient. Allow one direct reply, then require review for further sends after a wake. Off, disconnect and timeout cancel pickup. Do not synthesize input. Client consent, scheduling and model completion are outside the broker's control.
 
 See the [Grok sign-in decision](0060-windows-grok-sign-in.md) for the separate account check and the [Windows 11 regression](../issues/windows-0.2.2-vm-regression.md) for the previous release observations.
+
+## Windows 0.2.4 connections and rendering
+
+Save each link's name, endpoints and kind. Keep at most one link per pair. Old index pairs become visual arrows in their stored order. A message route requires a user action and two connected MCP clients. Reopening the workspace never restores that authority. Save an explicit model ID or the CLI default on lineup cards so two roles can use different models of the same CLI. Validate again at launch.
+
+With Rafu MCP enabled, Grok Build receives a separate agent definition for that visible session. Use a temporary file outside the workspace with the Rafu command only. The child inherits the transient capability through its process environment. No user or project CLI configuration is edited. Do not approve trust, log in or claim automatic pickup. Preserve all provider policy checks. See the [Grok agent configuration](https://github.com/xai-org/grok-build/blob/2bdd1d6a63/crates/codegen/xai-grok-shell/src/session/agent_mcp.rs) and [Windows profile](../../windows/src/links/grok.rs).
+
+The Windows 11 Arm VM showed persistent drawing corruption under high terminal output. Bound redraw requests, split large terminal drawing batches and synchronize graphics work on Arm. Keep a process environment override for comparison. This workaround needs a guest retest.

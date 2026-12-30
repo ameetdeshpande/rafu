@@ -511,7 +511,7 @@ impl App {
 
     fn link_options(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
-            crate::view::checkbox(ui, &mut self.prepare_links, "Prepare Codex and Claude Code for live links (MCP)")
+            crate::view::checkbox(ui, &mut self.prepare_links, "Prepare Claude Code, Codex and Grok Build for Rafu MCP")
                 .on_hover_text("Applies to new interactive sessions. Connect peers in Terminals.");
             if self.prepare_links {
                 crate::view::checkbox(ui, &mut self.claude_wake, "Wake Claude on receipt")
@@ -520,6 +520,9 @@ impl App {
                 self.claude_wake = false;
             }
         });
+        if self.prepare_links {
+            ui.small("Grok uses a temporary agent definition. Grok and Codex check the inbox manually. Connect sessions in Terminals after their tools load.");
+        }
         if self.claude_wake {
             ui.small("New Claude sessions use a local development channel. Approved messages may start paid turns. Review Claude’s channel and tool prompts yourself.");
         }
@@ -663,7 +666,7 @@ mod tests {
         let (loaded, _) = Board::load(&path, root).unwrap();
         assert!(matches!(&loaded.cards[0].content,Content::Note(n) if n=="Review"));
         assert!(Board::load(&path, Path::new("another folder")).is_err());
-        board.edges.push([0, 1]);
+        board.edges.push([0, 1].into());
         workspace::replace(&path, Some(&encoded), &board.encode().unwrap()).unwrap();
         assert!(Board::load(&path, root).is_err());
         std::fs::remove_file(path).unwrap();
@@ -680,7 +683,7 @@ mod tests {
         };
         app.add(Content::Note("Plan".into()), String::new());
         app.add(Content::File("intro.md".into()), "# Introduction".into());
-        app.board.link(0, 1);
+        app.board.edges.push([0, 1].into());
         app.docs
             .push(Document::new("intro.md".into(), "# Introduction".into()).unwrap());
         for active in [None, Some(0)] {

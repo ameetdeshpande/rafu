@@ -41,6 +41,65 @@ pub struct Board {
     #[serde(flatten)]
     pub sheet: Sheet,
 }
+// Before 0.2.4 links were sorted index pairs without names or saved types.
+// They had no direction metadata. Preserve the stored order as a visual link.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Edge {
+    pub from: usize,
+    pub to: usize,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub message: bool,
+}
+impl From<[usize; 2]> for Edge {
+    fn from([from, to]: [usize; 2]) -> Self {
+        Self {
+            from,
+            to,
+            label: String::new(),
+            message: false,
+        }
+    }
+}
+impl Edge {
+    pub fn joins(&self, a: usize, b: usize) -> bool {
+        (self.from == a && self.to == b) || (self.from == b && self.to == a)
+    }
+    pub fn valid(&self, cards: &[Card]) -> bool {
+        self.from != self.to
+            && self.label.chars().count() <= 120
+            && !self.label.contains(char::is_control)
+            && [self.from, self.to].into_iter().all(|i| {
+                cards
+                    .get(i)
+                    .is_some_and(|c| !self.message || matches!(c.content, Content::Terminal(_)))
+            })
+    }
+}
+
+fn read_edges<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Edge>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Stored {
+        Legacy([usize; 2]),
+        Named(Edge),
+    }
+    Ok(Vec::<Stored>::deserialize(d)?
+        .into_iter()
+        .map(|v| match v {
+            Stored::Legacy(pair) => pair.into(),
+            Stored::Named(edge) => edge,
+        })
+        .collect())
+}
+
+pub struct LinkEditor {
+    pub index: Option<usize>,
+    pub draft: Edge,
+    pub focus: bool,
+}
+
 #[derive(Serialize, Deserialize)]
 pub struct Sheet {
     #[serde(default = "default_name")]
@@ -48,7 +107,10 @@ pub struct Sheet {
     pub cards: Vec<Card>,
     #[serde(default)]
     pub groups: Vec<crate::groups::Pane>,
-    pub edges: Vec<[usize; 2]>,
+    #[serde(deserialize_with = "read_edges")]
+    pub edges: Vec<Edge>,
+    #[serde(skip)]
+    pub link_editor: Option<LinkEditor>,
     pub offset: [f32; 2],
     pub zoom: f32,
     // Only layouts created by this app can be reflowed. Old saves and
@@ -82,7 +144,7 @@ impl Sheet {
             && self.name.len() <= 160
             && self.groups_valid()
             && (0.0000001..=2.).contains(&self.zoom)
-            && self.edges.iter().flatten().all(|&i| i < self.cards.len())
+            && self.edges.iter().all(|e| e.valid(&self.cards))
             && self.cards.iter().all(|c| {
                 c.pos
                     .iter()
@@ -182,6 +244,7 @@ impl Board {
                 cards: vec![],
                 groups: vec![],
                 edges: vec![],
+                link_editor: None,
                 offset: [0., 0.],
                 zoom: 1.,
                 links: Default::default(),
@@ -232,7 +295,11 @@ impl Board {
             bounds = bounds.union(Rect::from_min_size(c.pos.into(), c.size.into()));
         }
         if bounds.is_positive() {
-            let scale = fit_area(size) / bounds.size();
+            let mut area = fit_area(size);
+            if !self.edges.is_empty() {
+                area.y = (area.y - 32.).max(4.);
+            }
+            let scale = area / bounds.size();
             self.zoom = scale.x.min(scale.y).clamp(0.0000001, 1.25);
             self.offset =
                 (size * 0.5 - vec2(0., 16.) - bounds.center().to_vec2() * self.zoom).into();
@@ -340,24 +407,27 @@ impl Board {
             .unwrap_or(pos2(40., 42.))
     }
 
-    pub fn link(&mut self, a: usize, b: usize) {
-        let edge = [a.min(b), a.max(b)];
-        if let Some(i) = self.edges.iter().position(|e| e == &edge) {
-            self.edges.remove(i);
-        } else if a != b && self.edges.len() < 200 {
-            self.edges.push(edge);
-        }
+    pub fn edge_index(&self, a: usize, b: usize) -> Option<usize> {
+        self.edges.iter().position(|e| e.joins(a, b))
+    }
+    pub fn edit_link(&mut self, index: Option<usize>, a: usize, b: usize) {
+        let draft = index.map_or_else(|| [a, b].into(), |i| self.edges[i].clone());
+        self.link_editor = Some(LinkEditor {
+            index,
+            draft,
+            focus: true,
+        });
     }
     pub fn remove(&mut self, i: usize) {
         self.undo.clear();
         self.remove_from_groups(i);
         self.cards.remove(i);
         self.grid = None;
-        self.edges.retain(|e| !e.contains(&i));
-        for end in self.edges.iter_mut().flatten() {
-            if *end > i {
-                *end -= 1;
-            }
+        self.link_editor = None;
+        self.edges.retain(|e| e.from != i && e.to != i);
+        for edge in &mut self.edges {
+            edge.from -= usize::from(edge.from > i);
+            edge.to -= usize::from(edge.to > i);
         }
     }
 }
@@ -510,12 +580,11 @@ mod tests {
             )
             .unwrap();
         }
-        b.link(2, 0);
-        b.link(1, 2);
+        b.edges.push([2, 0].into());
+        b.edges.push([1, 2].into());
         b.remove(1);
-        assert_eq!(b.edges, vec![[0, 1]]);
-        b.link(1, 0);
-        assert!(b.edges.is_empty());
+        assert_eq!(b.edges, vec![Edge::from([1, 0])]);
+        assert_eq!(b.edge_index(1, 0), Some(0));
         assert!(!b.encode().unwrap().contains("sensitive"));
     }
 }

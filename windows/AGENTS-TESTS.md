@@ -21,13 +21,13 @@ Rafu checks the Windows PE header and machine type. It queries the host with `Is
 
 **Grok Build** remains available. Rafu looks for a trusted native `grok.exe`, including `%USERPROFILE%\.grok\bin\grok.exe` when PATH is stale. **Show first** remembers the selected agent without starting a process.
 
-**CLI detected** only confirms a local installation. Select **Check sign-in** to run `grok whoami --format json`. The CLI may contact xAI. The result uses only the `isAuthenticated` boolean. Exit code zero can mean signed out. Missing or malformed output, a timeout or a nonzero exit leaves the state unknown. Use **Start terminal** for interactive login and model selection. Check again after login.
+**CLI detected** only confirms a local installation. Select **Check sign-in** to run `grok whoami --format json`. The CLI may contact xAI. The result uses only the `isAuthenticated` boolean. Exit code zero can mean signed out. Missing or malformed output, a timeout or a nonzero exit leaves the state unknown. Use **Start terminal** for interactive login. **List models** can contact the provider. Check again after login.
 
 ## Account and data boundaries
 
-- Codex and Claude Code support named account folders. A saved terminal card keeps its role, CLI and profile name. A fresh start looks up that name and uses current defaults. Missing profiles block startup.
+- Codex and Claude Code support named account folders. A saved terminal card keeps its role, CLI and profile name. A fresh start looks up the profile by name. Saved lineup cards keep their per-role model, including an explicitly blank CLI default. Missing profiles block startup.
 - Each CLI handles sign-in. The launcher clears inherited API keys and shell initialization variables. Sign-in, model lists and interactive sessions can contact the provider when the user starts them.
-- Model IDs are available for the supported tools except Kimi, which uses its own selector. Codex can read a local model cache. OpenCode and Antigravity have explicit model-list commands.
+- Model IDs are available for the supported tools except Kimi, which uses its own selector. Grok uses --model and the visible models command. Codex can read a local model cache. OpenCode and Antigravity have explicit model-list commands.
 - History imports local, workspace-matched Codex, Claude Code and Antigravity sessions. Usage reads those records and can show local OpenCode costs across projects. A saved Codex limit snapshot may be stale. The app makes no live quota check. Other tools need their own history and usage views.
 
 ## Synthetic process check
@@ -46,7 +46,7 @@ The opt-in test copies only the probe to isolated program paths. It uses the ter
 
 With the same probe, run `cargo test --release --locked opencode_close_distinguishes_shared_and_private_helpers -- --ignored`. A synthetic frontend and detached helper report readiness through loopback sockets. Closing a normal terminal must leave its helper responsive. Closing a private terminal must stop both processes in its private job. The test then asks its surviving synthetic helper to exit. It does not query or stop a real service. The test checks both files and the argument vector.
 
-The synthetic roster covers seven native fixtures and three Node fixtures. It exercises 21 visible launches including Grok help, plus a separate signed-out Grok account check. Run `cargo test --release --locked cursor_terminal_package -- --ignored` with the same probe for five additional synthetic Cursor CLI actions. To explicitly test the pinned Cursor archive on a disposable Windows runner, set RAFU_TEST_CURSOR_CMD to its extracted cursor-agent.cmd path. This selects only version and help. The Node fixtures check arguments without running JavaScript. Real accounts, model access, quotas, hooks and live channel delivery require separate checks.
+The synthetic roster covers seven native fixtures and three Node fixtures. It exercises 22 visible launches including Grok help and model listing, plus a separate signed-out Grok account check. Run `cargo test --release --locked cursor_terminal_package -- --ignored` with the same probe for five additional synthetic Cursor CLI actions. To explicitly test the pinned Cursor archive on a disposable Windows runner, set RAFU_TEST_CURSOR_CMD to its extracted cursor-agent.cmd path. This selects only version and help. The Node fixtures check arguments without running JavaScript. Real accounts, model access, quotas, hooks and live channel delivery require separate checks.
 
 For the bidirectional bridge, set `$env:RAFU_TEST_MCP_BRIDGE_EXE` to the full path of a trusted extracted Rafu.exe. Run `cargo test --locked --release automatic_channels_wake_an_idle_pair_and_return_a_fresh_reply -- --nocapture`. The test runs four local helpers, two independent pairs and a fresh synthetic challenge and reply. No provider receives a request. This tests the Rafu transport only.
 

@@ -1,6 +1,8 @@
 use super::*;
 pub use crate::appearance::*;
 mod fonts;
+mod gl_sync;
+pub(crate) use gl_sync::sync_gl;
 mod tabs;
 
 /// Name an existing control without changing its role, value or selection.
@@ -739,6 +741,7 @@ impl eframe::App for App {
         if ctx.memory(|m| m.top_modal_layer().is_none())
             && self.resume.is_none()
             && self.rename.is_none()
+            && self.board.link_editor.is_none()
             && self.providers.is_none()
             && self.source.is_none()
             && self.media.viewer.is_none()
@@ -758,6 +761,7 @@ impl eframe::App for App {
                 if self.providers.is_some()
                     || self.resume.is_some()
                     || self.rename.is_some()
+                    || self.board.link_editor.is_some()
                     || self.source.is_some()
                     || self.media.viewer.is_some()
                     || self.explorer.visible()
@@ -819,6 +823,7 @@ impl eframe::App for App {
                 self.providers = None;
             }
             self.rename_ui(ctx);
+            self.edit_link_ui(ctx);
             self.resume_ui(ctx);
             self.explorer_ui(ctx);
             self.palette_ui(ctx);
@@ -883,6 +888,7 @@ impl eframe::App for App {
                 });
             });
         }
+        sync_gl(&ctx.debug_painter());
     }
 }
 

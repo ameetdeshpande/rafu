@@ -7,6 +7,7 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
+mod grok;
 mod transport;
 pub use transport::{Endpoint, stdio};
 
@@ -357,6 +358,9 @@ impl Hub {
             "MCP · inbox only"
         }
     }
+    pub fn messaging_enabled(&self) -> bool {
+        self.0.lock().unwrap().control != Control::Off
+    }
     pub fn connected(&self, a: u64, b: u64) -> bool {
         self.0.lock().unwrap().edges.contains(&pair(a, b))
     }
@@ -374,7 +378,7 @@ impl Hub {
             }
         });
         b.expire(Instant::now());
-        ui.label("Rafu MCP · Prepare links in Agents before starting Claude Code or Codex. Connect two ready terminals here. Allow permits a request and a direct reply. After a wake, further sends need review.");
+        ui.label("Rafu MCP · Prepare links in Agents before starting Claude Code, Codex or Grok Build. Connect two ready terminals here. Allow permits a request and a direct reply. After a wake, further sends need review.");
         if !b.channels.is_empty() {
             ui.label("Wake requested means Claude listed Rafu’s tools. It does not confirm channel consent. If Claude reports no server named rafu, check /mcp and ask it to call list_connections. Delivered confirms receipt.");
         }

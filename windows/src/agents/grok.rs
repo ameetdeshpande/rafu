@@ -57,7 +57,7 @@ impl Account {
                 Self::Checked(Some(false)) => "Last check · Signed out",
             });
         });
-        ui.small("Start terminal to sign in or choose a model in Grok Build. Check sign-in again afterward.");
+        ui.small("Start terminal to sign in to Grok Build, then check sign-in again.");
     }
 }
 
@@ -69,7 +69,11 @@ pub(super) fn check(
     expected: &Path,
     timeout: Duration,
 ) -> Option<bool> {
-    let choice = settings.choice(Tool::Grok);
+    // Account checks must never inherit per-session model or effort flags.
+    let choice = Choice {
+        tool: Tool::Grok,
+        ..Default::default()
+    };
     let launch = launcher(settings, &choice, root, Action::Start).ok()?;
     let folder = launch.program.parent()?;
     if launch.program != expected || !launch.args.is_empty() || !outside(folder, root) {
@@ -142,6 +146,7 @@ mod tests {
         let program = temp.dir("Programs Ω").join("grok");
         let mut settings = Settings::default();
         settings.binaries.insert(Tool::Grok, program.clone());
+        settings.models.insert(Tool::Grok, "gpt-6.2-sol".into());
         let run = |body: &str, timeout| {
             let fixture = format!(
                 r#"#!/bin/sh

@@ -174,4 +174,10 @@ jobs:
           if ($LASTEXITCODE -or -not ($bridge -match '^test result: ok\. 1 passed')) {
             throw 'Extracted helper test did not pass.'
           }
+          cargo test --locked --release links::transport::tests::builder_tester_and_reviewer_exchange_on_all_three_links -- --exact |
+            Tee-Object -Variable trio
+          if ($LASTEXITCODE -or -not ($trio -match '^test result: ok\. 1 passed')) {
+            throw 'Three-way extracted helper test did not pass.'
+          }
+          Write-Output '::notice::Three packaged helpers delivered a synthetic Builder to Tester to Reviewer to Builder exchange. Pausing one link left two active.'
           Write-Output '::notice::Four downloaded EXE helpers exchanged a synthetic challenge and reply across two isolated pairs. Retry and loop checks passed.'

@@ -1,4 +1,5 @@
 use super::*;
+mod connections;
 use view::*;
 
 fn bounds(c: &board::Card, origin: Pos2, z: f32) -> Rect {
@@ -87,39 +88,6 @@ impl board::Card {
     }
 }
 impl App {
-    fn toggle_link(&mut self, a: usize, b: usize, live_menu: bool) {
-        if a == b {
-            return;
-        }
-        let edge = [a.min(b), a.max(b)];
-        let visual = self.board.edges.contains(&edge);
-        let mut change = true;
-        if let (Some(x), Some(y)) = (self.board.cards[a].peer(), self.board.cards[b].peer()) {
-            let live = self.board.links.connected(x, y);
-            if live_menu || live || !visual {
-                if !visual && self.board.edges.len() >= 200 {
-                    self.status = "Remove a link first.".into();
-                    return;
-                }
-                self.board.links.toggle(x, y);
-                change = live || !visual;
-                self.status = if live {
-                    "Live link disconnected."
-                } else {
-                    "Live link connected. Review messages in Terminals."
-                }
-                .into();
-            }
-        } else if !visual {
-            self.status =
-                "Visual link only. For messages, prepare both agents before launch.".into();
-        }
-        if change {
-            self.board.link(a, b);
-            self.board_dirty = true;
-        }
-    }
-
     pub fn terminal_list(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
             ui.heading("Terminals");
@@ -144,7 +112,7 @@ impl App {
                     .filter_map(|(i, c)| Some((i, c.peer()?)))
                     .collect();
                 if let Some((a, b)) = self.board.links.show(ui, &peers) {
-                    self.toggle_link(a, b, true);
+                    self.toggle_message_link(a, b);
                 }
                 ui.separator();
                 let sheet = &mut self.board.sheet;
@@ -279,7 +247,7 @@ impl App {
             self.terminal_tab(ui, index);
             return;
         }
-        let compact = ui.available_width() < 730.;
+        let compact = ui.available_width() < 822.;
         let selectors = |ui: &mut Ui, app: &mut Self| {
             let width = ((ui.available_width() - ui.spacing().item_spacing.x) * 0.5).min(160.);
             let size = vec2(width, 34.);
@@ -340,6 +308,7 @@ impl App {
                         {
                             self.add(Content::Note(String::new()), String::new());
                         }
+                        self.link_menu(ui);
                         if button(ui, "Fit all", false).clicked() && !self.board.cards.is_empty() {
                             self.board.fit(self.viewport);
                             self.board_dirty = true;
@@ -476,42 +445,7 @@ impl App {
             return;
         }
 
-        for &[a, b] in &self.board.edges {
-            let live = self.board.cards[a]
-                .peer()
-                .zip(self.board.cards[b].peer())
-                .is_some_and(|(x, y)| self.board.links.connected(x, y));
-            let a = bounds(&self.board.cards[a], origin, z);
-            let b = bounds(&self.board.cards[b], origin, z);
-            if !r.intersects(a.union(b).expand(34.)) {
-                continue;
-            }
-            let (left, right) = if a.center().x < b.center().x {
-                (a, b)
-            } else {
-                (b, a)
-            };
-            let (s, t) = (left.right_center(), right.left_center());
-            let dx = vec2(((t.x - s.x) * 0.45).max(30.), 0.);
-            p.add(epaint::CubicBezierShape::from_points_stroke(
-                [s, s + dx, t - dx, t],
-                false,
-                Color32::TRANSPARENT,
-                Stroke::new(2_f32, accent_color()),
-            ));
-            if live {
-                p.text(
-                    s.lerp(t, 0.5),
-                    Align2::CENTER_BOTTOM,
-                    "Live",
-                    FontId::proportional(13.),
-                    success_color(),
-                );
-            }
-            for point in [s, t] {
-                p.circle_filled(point, 4., accent_color());
-            }
-        }
+        self.draw_links(ui, &p, r, origin, z);
         let mut fresh = None;
         let mut focus_card = None;
         let mut highlighted = None;
@@ -620,7 +554,11 @@ impl App {
                     highlighted = Some(label);
                 }
                 if response.clicked() {
-                    focus_card = Some(i);
+                    if self.link.is_some() {
+                        connect = Some(i);
+                    } else {
+                        focus_card = Some(i);
+                    }
                 }
                 continue;
             }
@@ -751,7 +689,7 @@ impl App {
                 );
                 response.clicked()
             };
-            if action(57., "Link", "Choose another card to add or remove a link") {
+            if action(57., "Link", "Choose another card to create or edit a link") {
                 connect = Some(i);
             }
             if action(19., "×", "Remove from Ensemble") {
@@ -1014,7 +952,9 @@ impl App {
         }
         if let Some(i) = connect {
             if let Some(a) = self.link.take() {
-                self.toggle_link(a, i, false);
+                if a != i {
+                    self.board.edit_link(self.board.edge_index(a, i), a, i);
+                }
             } else {
                 self.link = Some(i);
             }
@@ -1043,7 +983,7 @@ impl App {
         let hint = if z < 0.45 {
             "Overview   ·   Select a card to zoom in"
         } else if self.link.is_some() {
-            "Select a second card header to toggle a link   •   Esc cancels"
+            "Select another card header to create or edit a link   •   Esc cancels"
         } else {
             "Drag background to pan    /    Scroll to zoom    /    Drag header to move"
         };

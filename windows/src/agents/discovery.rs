@@ -660,13 +660,136 @@ mod tests {
             assert_eq!(check.args, [flag]);
             assert!(!check.interactive);
         }
-        for action in [
-            Action::SignIn,
-            Action::Status,
-            Action::Models,
-            Action::Resume("id"),
-        ] {
+        assert_eq!(arguments(&role.choice, Action::Models).unwrap(), ["models"]);
+        for action in [Action::SignIn, Action::Status, Action::Resume("id")] {
             assert!(arguments(&role.choice, action).is_err());
+        }
+    }
+
+    #[test]
+    fn saved_lineup_preserves_two_grok_models_and_a_claude_builder() {
+        let temp = Fixture::new("role-models");
+        let root = temp.dir("Project Ω 工作");
+        let bin = temp.dir("Programs Ω");
+        let mut settings = Settings::default();
+        for tool in [Tool::Grok, Tool::Claude] {
+            let program = bin.join(format!("{}{}", tool.exe(), env::consts::EXE_SUFFIX));
+            #[cfg(windows)]
+            pe(&program, architectures()[0]);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::write(
+                    &program,
+                    r#"#!/bin/sh
+printf '%s\n' "$#" "$@" > arguments.txt
+"#,
+                )
+                .unwrap();
+                fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+            }
+            settings.binaries.insert(tool, program);
+        }
+        settings.profiles.push(Profile {
+            tool: Tool::Claude,
+            name: "Office".into(),
+            folder: temp.dir("Claude profile"),
+        });
+        settings.models.insert(Tool::Grok, "gpt-6.2-sol".into());
+        let reviewer = settings.choice(Tool::Grok);
+        let mut tester = reviewer.clone();
+        tester.model.clear();
+        let mut builder = settings.choice(Tool::Claude);
+        builder.model = "sonnet".into();
+        builder.profile = "Office".into();
+        settings.teams.push(Team {
+            name: "Review".into(),
+            roles: [
+                ("Reviewer", reviewer),
+                ("Tester", tester),
+                ("Builder", builder),
+            ]
+            .into_iter()
+            .map(|(title, choice)| Role {
+                title: title.into(),
+                choice,
+            })
+            .collect(),
+        });
+        settings.models.insert(Tool::Grok, "later-default".into());
+        let saved: Settings =
+            serde_json::from_slice(&serde_json::to_vec(&settings).unwrap()).unwrap();
+        let launches = saved.teams[0].launches(&saved, &root).unwrap();
+        assert_eq!(launches.len(), 3);
+        assert!(launches.iter().all(|launch| launch.interactive));
+        assert_eq!(launches[0].name, "Reviewer · Grok Build");
+        assert_eq!(launches[0].args, ["--model", "gpt-6.2-sol"]);
+        assert_eq!(launches[1].name, "Tester · Grok Build");
+        assert!(launches[1].args.is_empty());
+        assert_eq!(launches[2].name, "Builder · Claude Code · Office");
+        assert_eq!(launches[2].args, ["--model", "sonnet"]);
+        assert_eq!(launches[2].program, saved.binaries[&Tool::Claude]);
+        assert_eq!(saved.choice(Tool::Grok).model, "later-default");
+
+        // Reopen an actual board, with no terminal processes. Fresh agent
+        // keeps the selected models and role names, including the blank one.
+        use crate::{
+            Shell,
+            board::{Board, Content},
+        };
+        let mut board = Board::empty(root.clone());
+        for launch in &launches {
+            board
+                .add(
+                    Content::Terminal(Shell::Command),
+                    String::new(),
+                    egui::vec2(1150., 720.),
+                )
+                .unwrap();
+            board.cards.last_mut().unwrap().identity = Some(launch.identity.clone());
+        }
+        let path = root.join("roles.json");
+        let data = board.encode().unwrap();
+        assert!(!data.contains("--model"));
+        fs::write(&path, data).unwrap();
+        let (board, _) = Board::load(&path, &root).unwrap();
+        assert_eq!(board.cards.len(), launches.len());
+        for (card, original) in board.cards.iter().zip(&launches) {
+            assert!(card.terminal.is_none());
+            assert_eq!(card.terminal_title(Shell::Command), original.name);
+            let fresh = card
+                .identity
+                .as_ref()
+                .unwrap()
+                .restart(&saved, &root)
+                .unwrap();
+            assert_eq!(fresh.name, original.name);
+            assert_eq!(fresh.identity, original.identity);
+            assert_eq!(fresh.args, original.args);
+            #[cfg(unix)]
+            {
+                let expected = match original.identity.role.as_str() {
+                    "Reviewer" => "2\n--model\ngpt-6.2-sol\n",
+                    "Tester" => "0\n",
+                    "Builder" => "2\n--model\nsonnet\n",
+                    _ => unreachable!(),
+                };
+                let terminal =
+                    crate::terminal::Terminal::agent(&root, fresh, &egui::Context::default(), None)
+                        .unwrap();
+                assert_eq!(terminal.name, original.name);
+                assert_eq!(terminal.wait_for_exit(), "Shell exited (0)");
+                assert_eq!(
+                    fs::read_to_string(root.join("arguments.txt")).unwrap(),
+                    expected
+                );
+                fs::remove_file(root.join("arguments.txt")).unwrap();
+            }
+        }
+        let mut invalid = launches[0].identity.clone();
+        for id in ["--help", "other --flag", "trailing "] {
+            invalid.role_model = Some(id.into());
+            assert!(invalid.restart(&saved, &root).is_err());
         }
     }
 
@@ -752,7 +875,14 @@ mod tests {
             assert_eq!(Path::new(&launch.args[0]).file_name().unwrap(), "index.js");
             let expected = launch.args.join("\n");
             let terminal = Terminal::agent(&project, launch, &ctx, None).unwrap();
-            assert_eq!(terminal.wait_for_exit(), "Shell exited (0)");
+            let result = terminal.wait_for_exit();
+            if real {
+                println!(
+                    "Cursor check {result}, display length {}",
+                    terminal.text().len()
+                );
+            }
+            assert_eq!(result, "Shell exited (0)");
             if !real {
                 let text = fs::read_to_string(project.join("probe-parent.txt")).unwrap();
                 assert_eq!(text.split_once('\n').unwrap().1, expected);
@@ -831,6 +961,7 @@ mod tests {
             ];
             if tool == Tool::Grok {
                 cases.push((project.clone(), Action::Help, "Synthetic help"));
+                cases.push((project.clone(), Action::Models, "Synthetic launch"));
                 let expected = prefix.join(".grok").join("bin").join("grok.exe");
                 let mut custom = settings.clone();
                 custom.binaries.insert(tool, expected.clone());
@@ -848,8 +979,14 @@ mod tests {
             for (root, action, reply) in cases {
                 let exe = find_executable(tool, &settings, &dirs, &root, Some(&prefix)).unwrap();
                 assert_eq!(exe.entry, entry);
-                let choice = settings.choice(tool);
+                let mut choice = settings.choice(tool);
+                if tool == Tool::Grok {
+                    choice.model = "gpt-6.2-sol".into();
+                }
                 let launch = prepare(&settings, &choice, &root, action, exe, &dirs).unwrap();
+                if tool == Tool::Grok && matches!(action, Action::Start) {
+                    assert_eq!(launch.args, ["--model", "gpt-6.2-sol"]);
+                }
                 let expected = format!("{reply}\n{}", launch.args.join("\n"));
                 let terminal = Terminal::agent(&root, launch, &ctx, None).unwrap();
                 assert_eq!(

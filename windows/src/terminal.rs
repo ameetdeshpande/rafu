@@ -8,7 +8,11 @@ use serde::{Deserialize, Serialize};
 use std::{
     io::{Read, Write},
     path::Path,
-    sync::{Arc, Mutex, mpsc},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     thread,
     time::Duration,
 };
@@ -107,6 +111,7 @@ pub struct Terminal {
     process: CloseHandle,
     pub endpoint: Option<crate::links::Endpoint>,
     display: Display,
+    repaint_pending: Arc<AtomicBool>,
     send: mpsc::SyncSender<Input>,
     done: mpsc::Receiver<String>,
     pub end: Option<String>,
@@ -117,11 +122,21 @@ pub struct Terminal {
     overflow: bool,
 }
 
+// Coalesce output until the UI polls this terminal. A nonzero delay asks
+// egui for a single frame, allowing time for the next ConPTY read. Keyboard
+// input and process exit still cause immediate repaint.
+fn request_output_frame(ctx: &Context, pending: &AtomicBool) {
+    if !pending.swap(true, Ordering::Relaxed) {
+        ctx.request_repaint_after(Duration::from_secs_f32(1. / 30.));
+    }
+}
+
 fn run(
     command: CommandBuilder,
     owned_tree: bool,
     ctx: &Context,
     display: Display,
+    repaint_pending: Arc<AtomicBool>,
     messages: mpsc::Receiver<Input>,
     #[cfg(windows)] process: CloseHandle,
 ) -> Result<String, String> {
@@ -158,7 +173,7 @@ fn run(
                 let _ = reply_tx.try_send(std::mem::take(&mut parser.callbacks_mut().0));
             }
             drop(parser);
-            draw.request_repaint();
+            request_output_frame(&draw, &repaint_pending);
         }
     });
     #[cfg(windows)]
@@ -288,6 +303,8 @@ impl Terminal {
         let (send, rx) = mpsc::sync_channel(128);
         let (tx, done) = mpsc::channel();
         let (screen, ctx) = (display.clone(), ctx.clone());
+        let repaint_pending = Arc::new(AtomicBool::new(false));
+        let dirty = repaint_pending.clone();
         #[cfg(windows)]
         let process = CloseHandle::default();
         #[cfg(windows)]
@@ -298,6 +315,7 @@ impl Terminal {
                 owned_tree,
                 &ctx,
                 screen,
+                dirty,
                 rx,
                 #[cfg(windows)]
                 handle,
@@ -311,6 +329,7 @@ impl Terminal {
             process,
             endpoint: None,
             display,
+            repaint_pending,
             send,
             done,
             end: None,
@@ -326,6 +345,7 @@ impl Terminal {
         self.focus = true;
     }
     pub fn poll(&mut self) {
+        self.repaint_pending.store(false, Ordering::Relaxed);
         if self.end.is_none() {
             match self.done.try_recv() {
                 Ok(msg) => self.end = Some(msg),
@@ -435,47 +455,80 @@ impl Terminal {
             node.set_read_only();
             node.set_value(visible_output(screen, top, left, rows, cols));
         });
-        for row in 0..rows.min(height - top) {
-            let mut line = String::new();
-            let mut last = text_color();
-            let mut start = 0;
-            for col in 0..cols.min(width - left) {
-                let ch = screen.cell(row + top, col + left).unwrap();
-                let mut fg = color(ch.fgcolor(), text_color());
-                let mut bg = color(ch.bgcolor(), background_color());
-                if ch.inverse() {
-                    std::mem::swap(&mut fg, &mut bg);
-                }
-                let origin = rect.min + vec2(col as f32, row as f32) * cell;
-                if bg != background_color() {
-                    painter.rect_filled(Rect::from_min_size(origin, cell), 0, bg);
-                }
-                if fg != last || ch.is_wide_continuation() {
-                    painter.text(
-                        rect.min + vec2(start as f32, row as f32) * cell,
-                        Align2::LEFT_TOP,
-                        line.trim_end(),
-                        font.clone(),
-                        last,
-                    );
-                    line.clear();
-                    start = col;
-                    last = fg;
-                }
-                if ch.contents().is_empty() {
-                    line.push(' ');
-                } else {
-                    line.push_str(ch.contents());
-                }
+        let rows = rows.min(height - top);
+        let cols = cols.min(width - left);
+        let foreground = text_color();
+        let background = background_color();
+        let mut line = String::with_capacity(cols as usize);
+        // A different scissor for each band keeps egui from coalescing the
+        // entire terminal into one very large streaming draw. Skip bands
+        // hidden by zoom/pan. Leave room for glyphs extending past a row.
+        const BAND: u16 = 8;
+        for first in (0..rows).step_by(BAND as usize) {
+            let end = (first + BAND).min(rows);
+            let band = rect
+                .with_min_y(rect.top() + first as f32 * cell.y - 1.)
+                .with_max_y(rect.top() + end as f32 * cell.y + 1.);
+            let batch = painter.with_clip_rect(band);
+            if !batch.clip_rect().is_positive() {
+                continue;
             }
-            if !line.trim_end().is_empty() {
-                painter.text(
-                    rect.min + vec2(start as f32, row as f32) * cell,
-                    Align2::LEFT_TOP,
-                    line.trim_end(),
-                    font.clone(),
-                    last,
-                );
+            // Reserve a single layer behind the glyphs for the entire band.
+            // Each run of equal background uses one quad, with no seams.
+            let underlay = batch.add(Shape::Noop);
+            let mut fills = Mesh::default();
+            for row in first..end {
+                line.clear();
+                let mut fg = foreground;
+                let mut bg = background;
+                let mut text_start = 0;
+                let mut fill_start = 0;
+                let pos = |col: u16| rect.min + vec2(col as f32, row as f32) * cell;
+                let paint_text = |start, text: &str, color| {
+                    let text = text.trim_end();
+                    if !text.is_empty() {
+                        batch.text(pos(start), Align2::LEFT_TOP, text, font.clone(), color);
+                    }
+                };
+                for col in 0..cols {
+                    let ch = screen.cell(row + top, col + left).unwrap();
+                    let mut next_fg = color(ch.fgcolor(), foreground);
+                    let mut next_bg = color(ch.bgcolor(), background);
+                    if ch.inverse() {
+                        std::mem::swap(&mut next_fg, &mut next_bg);
+                    }
+                    if next_bg != bg {
+                        if bg != background {
+                            fills.add_colored_rect(
+                                Rect::from_min_max(pos(fill_start), pos(col) + vec2(0., cell.y)),
+                                bg,
+                            );
+                        }
+                        fill_start = col;
+                        bg = next_bg;
+                    }
+                    if next_fg != fg || ch.is_wide_continuation() {
+                        paint_text(text_start, &line, fg);
+                        line.clear();
+                        text_start = col;
+                        fg = next_fg;
+                    }
+                    if ch.contents().is_empty() {
+                        line.push(' ');
+                    } else {
+                        line.push_str(ch.contents());
+                    }
+                }
+                if bg != background {
+                    fills.add_colored_rect(
+                        Rect::from_min_max(pos(fill_start), pos(cols) + vec2(0., cell.y)),
+                        bg,
+                    );
+                }
+                paint_text(text_start, &line, fg);
+            }
+            if !fills.is_empty() {
+                batch.set(underlay, fills);
             }
         }
         if focused && self.end.is_none() && !screen.hide_cursor() && screen.scrollback() == 0 {
@@ -628,6 +681,9 @@ fn color(c: vt100::Color, default: Color32) -> Color32 {
         vt100::Color::Idx(i) => Color32::from_gray(8 + (i - 232) * 10),
     }
 }
+
+#[cfg(test)]
+mod render_tests;
 
 #[cfg(test)]
 mod tests {

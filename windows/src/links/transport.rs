@@ -85,6 +85,7 @@ struct Client {
     stream: Mutex<Option<TcpStream>>,
 }
 pub struct Endpoint {
+    grok_profile: Option<grok::Profile>,
     client: Arc<Client>,
     port: u16,
     hub: Arc<Mutex<Broker>>,
@@ -102,6 +103,7 @@ impl Endpoint {
         let auth = format!("{port}-{token}");
         let client = Arc::new(Client::default());
         let endpoint = Self {
+            grok_profile: None,
             client: client.clone(),
             port,
             hub: hub.0.clone(),
@@ -209,7 +211,12 @@ impl Endpoint {
         ctx: &Context,
         wake: bool,
     ) -> Result<Option<Self>, String> {
-        if !launch.interactive || !matches!(launch.identity.agent(), "Codex" | "Claude Code") {
+        if !launch.interactive
+            || !matches!(
+                launch.identity.agent(),
+                "Codex" | "Claude Code" | "Grok Build"
+            )
+        {
             return Ok(None);
         }
         let exe = std::env::current_exe()
@@ -218,10 +225,15 @@ impl Endpoint {
             .into_string()
             .map_err(|_| "Use a Unicode application path.")?;
         let wake = wake && launch.identity.agent() == "Claude Code";
-        let (endpoint, auth) = Self::listen(hub, launch.identity.label(), ctx.clone(), wake)
+        let (mut endpoint, auth) = Self::listen(hub, launch.identity.label(), ctx.clone(), wake)
             .map_err(|e| e.to_string())?;
         cmd.env(AUTH, auth);
-        if launch.identity.agent() == "Codex" {
+        if launch.identity.agent() == "Grok Build" {
+            endpoint.grok_profile = Some(
+                grok::Profile::prepare(&exe, cmd)
+                    .map_err(|e| format!("Grok MCP setup failed. {e}"))?,
+            );
+        } else if launch.identity.agent() == "Codex" {
             cmd.arg("-c");
             cmd.arg(format!(r#"mcp_servers.rafu={{command={},args=["--ensemble-mcp"],env_vars=["RAFU_MCP_SESSION"]}}"#,json!(exe)));
         } else {
@@ -454,8 +466,11 @@ mod tests {
         // Exercise the actual bidirectional stdio adapter with a blocking
         // input stream. The client cannot see the session capability.
         fn channel(hub: &Hub, label: &str) -> Self {
+            Self::prepared(hub, label, true)
+        }
+        fn prepared(hub: &Hub, label: &str, wake: bool) -> Self {
             let (endpoint, auth) =
-                Endpoint::listen(hub, label.into(), Context::default(), true).unwrap();
+                Endpoint::listen(hub, label.into(), Context::default(), wake).unwrap();
             let handle = TcpListener::bind(("127.0.0.1", 0)).unwrap();
             let socket = TcpStream::connect(handle.local_addr().unwrap()).unwrap();
             socket
@@ -505,7 +520,10 @@ mod tests {
                 .unwrap();
                 let res = line(&mut peer.reader).unwrap();
                 assert_eq!(res["id"], n);
-                if n == 0 {
+                if n == 0 && !wake {
+                    assert!(res["result"]["capabilities"].get("experimental").is_none());
+                }
+                if n == 0 && wake {
                     assert_eq!(
                         res["result"]["capabilities"]["experimental"],
                         json!({"claude/channel":{}})
@@ -515,7 +533,14 @@ mod tests {
             peer.id = peer.tool("list_connections", json!({}))["self"]
                 .as_u64()
                 .unwrap();
-            assert_eq!(hub.readiness(peer.id), "MCP · wake requested");
+            assert_eq!(
+                hub.readiness(peer.id),
+                if wake {
+                    "MCP · wake requested"
+                } else {
+                    "MCP · inbox only"
+                }
+            );
             peer
         }
         fn awakened(&mut self) -> Value {
@@ -655,5 +680,67 @@ mod tests {
         assert!(restarted.tool("receive_message", json!({})).is_null());
         assert_eq!(a.tool("send_message", request("stale")), "error");
         assert!(Hub::default().0.lock().unwrap().control == Control::Ask);
+    }
+    #[test]
+    fn builder_tester_and_reviewer_exchange_on_all_three_links() {
+        let hub = Hub::default();
+        let mut builder = Peer::prepared(&hub, "Builder · Claude Code", true);
+        let mut tester = Peer::prepared(&hub, "Tester · Grok Build", false);
+        let mut reviewer = Peer::prepared(&hub, "Review and docs · Grok Build", false);
+        let (a, b, c) = (builder.id, tester.id, reviewer.id);
+        for (from, to) in [(a, b), (b, c), (c, a)] {
+            hub.toggle(from, to);
+        }
+        for peer in [&mut builder, &mut tester, &mut reviewer] {
+            assert_eq!(
+                peer.tool("list_connections", json!({}))["peers"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                2
+            );
+        }
+        hub.0.lock().unwrap().control = Control::Allow;
+        let exchange = |sender: &mut Peer, target: &mut Peer, key: &str| {
+            let challenge = format!("{}-{}", key, getrandom::u64().unwrap());
+            let args = json!({"to":target.id,"key":key,"text":challenge});
+            let sent = sender.tool("send_message", args.clone());
+            assert_eq!(sent["state"], "Approved");
+            assert_eq!(sent["id"], sender.tool("send_message", args)["id"]);
+            // Grok has no channel. Its client has to fetch and acknowledge.
+            let received = target.tool("receive_message", json!({}));
+            assert_eq!(received["text"], challenge);
+            assert_eq!(received["from"], sender.id);
+            assert_eq!(
+                target.tool("ack_message", json!({"id":received["id"]}))["state"],
+                "Delivered"
+            );
+            assert_eq!(
+                sender.tool("message_status", json!({"id":sent["id"]}))["state"],
+                "Delivered"
+            );
+        };
+        exchange(&mut builder, &mut tester, "test");
+        exchange(&mut tester, &mut reviewer, "results");
+        let summary = reviewer.tool(
+            "send_message",
+            json!({"to":a,"key":"report","text":"Review and documentation complete"}),
+        );
+        let got = builder.awakened();
+        assert_eq!(got["id"], summary["id"]);
+        assert_eq!(got["from"], c);
+        assert_eq!(hub.waiting(), (0, 0));
+        hub.toggle(b, c);
+        assert_eq!(
+            tester.tool(
+                "send_message",
+                json!({"to":c,"key":"paused","text":"blocked"})
+            ),
+            "error"
+        );
+        assert!(hub.connected(a, b) && hub.connected(a, c));
+        drop(reviewer);
+        assert!(!hub.connected(a, c));
+        assert!(hub.connected(a, b));
     }
 }

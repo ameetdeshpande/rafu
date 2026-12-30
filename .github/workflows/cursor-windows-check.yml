@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   cursor:
-    if: github.repository == 'ameetdeshpande/rafu' && github.event.before == '5145799441e7b3045f29b0f67c09115e1b4cec4a'
+    if: github.repository == 'ameetdeshpande/rafu' && github.event.before == '436a54f1cf30dc174e78aa41c2c33c75bd690f2a'
     runs-on: windows-2022
     timeout-minutes: 30
     env:
@@ -20,6 +20,8 @@ jobs:
       - name: Select the Windows SDK
         shell: pwsh
         run: |
+          rustup toolchain install stable-x86_64-pc-windows-msvc --profile minimal --no-self-update
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $kits = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
           $rc = Get-ChildItem -Path "$kits\*\x64\rc.exe" -File | Sort-Object FullName -Descending | Select-Object -First 1
           if (-not $rc) { throw 'Missing Windows SDK' }
@@ -45,9 +47,15 @@ jobs:
         shell: pwsh
         working-directory: windows
         run: |
-          cargo test --locked --release agents::discovery::tests::cursor_terminal_package -- --ignored --exact |
+          $env:CARGO_TERM_COLOR = 'never'
+          if (-not (Test-Path -LiteralPath $env:RAFU_TEST_CURSOR_CMD)) { throw 'Missing CLI location' }
+          cargo test --locked --release --message-format=short cursor_terminal_package -- --ignored --nocapture 2>&1 |
             Tee-Object -Variable result
           if ($LASTEXITCODE -or -not ($result -match '^test result: ok\. 1 passed')) {
-            throw 'Real Cursor CLI smoke check failed'
+            $detail = ($result | ForEach-Object { "$_" } | Where-Object {
+              $_ -match 'panicked at|^test result|Expected the pinned|^error|error\[|^  left:|^ right:|Terminal fixture timed out|cursor_terminal_package|^Cursor check'
+            } | Select-Object -First 16) -join ' | '
+            Write-Output "::error::Cursor check failed $detail"
+            exit 1
           }
           Write-Output '::notice::Real Windows Cursor CLI printed the pinned version and exited successfully for version and help in Rafu ConPTY. Unicode project. No login or model request.'

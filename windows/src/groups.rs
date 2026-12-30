@@ -276,6 +276,11 @@ impl App {
             areas.push((i, rect));
         }
         let mut fresh = None;
+        // Finish the toolbar and explorer before recycling draw buffers for
+        // the much denser terminal rows on affected Windows GL drivers.
+        if areas.len() > 1 {
+            sync_gl(ui.painter());
+        }
         for (n, rect) in areas {
             if rect.width() < 35. || rect.height() < 40. {
                 continue;

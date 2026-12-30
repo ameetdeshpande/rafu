@@ -39,7 +39,7 @@ enum Tool {
     Kimi,
     Gemini,
     // Retain the old identifier for saved roles and executable overrides.
-    // A user must explicitly choose Grok before Rafu can run a different CLI.
+    // The user must reselect the current CLI before launching a legacy role.
     Cursor,
     CursorCli,
     Grok,
@@ -89,7 +89,7 @@ impl Tool {
     }
 
     fn model_option(self) -> bool {
-        !matches!(self, Self::Kimi | Self::Grok | Self::Cursor)
+        !matches!(self, Self::Kimi | Self::Cursor)
     }
 
     fn config(self) -> Option<&'static str> {
@@ -136,6 +136,10 @@ pub(super) struct Identity {
     tool: Tool,
     pub role: String,
     pub profile: String,
+    // Absent on older or standalone cards. An empty string explicitly
+    // requests the CLI's own default, even if Rafu's default later changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    role_model: Option<String>,
 }
 
 impl Identity {
@@ -162,8 +166,17 @@ impl Identity {
         }
         let mut choice = settings.choice(self.tool);
         choice.profile = self.profile.clone();
+        if let Some(model) = &self.role_model {
+            if !self.tool.model_option() || model.trim() != model {
+                return Err("Check the saved role’s model ID in Ensembles.".into());
+            }
+            // The ordinary launch path revalidates this ID and creates the
+            // argument vector from scratch. No command is read from the board.
+            choice.model = model.clone();
+        }
         let mut launch = launcher(settings, &choice, root, Action::Start)?;
         launch.set_role(&self.role);
+        launch.identity.role_model = self.role_model.clone();
         Ok(launch)
     }
 }
@@ -281,6 +294,32 @@ struct Role {
 struct Team {
     name: String,
     roles: Vec<Role>,
+}
+
+impl Team {
+    // Each saved role has its own choices, including an explicitly empty model
+    // for the CLI default. Reapplying the current agent defaults would lose it.
+    fn launches(&self, settings: &Settings, root: &Path) -> Result<Vec<Launch>, String> {
+        self.roles
+            .iter()
+            .enumerate()
+            .map(|(index, role)| {
+                let mut launch =
+                    launcher(settings, &role.choice, root, Action::Start).map_err(|error| {
+                        format!(
+                            "Terminal {} · {} · {error}",
+                            index + 1,
+                            role.choice.tool.title()
+                        )
+                    })?;
+                launch.set_role(&role.title);
+                if role.choice.tool.model_option() {
+                    launch.identity.role_model = Some(role.choice.model.trim().to_owned());
+                }
+                Ok(launch)
+            })
+            .collect()
+    }
 }
 
 #[derive(Default, Clone, Serialize, Deserialize)]
@@ -525,7 +564,9 @@ fn arguments(choice: &Choice, action: Action<'_>) -> Result<Vec<String>, String>
                 (Tool::Claude, Action::Status) => ["auth", "status"].as_slice(),
                 (Tool::Codex, Action::Status) => ["login", "status"].as_slice(),
                 (Tool::OpenCode, Action::Status) => ["auth", "list", "--pure"].as_slice(),
-                (Tool::Antigravity | Tool::CursorCli, Action::Models) => ["models"].as_slice(),
+                (Tool::Antigravity | Tool::CursorCli | Tool::Grok, Action::Models) => {
+                    ["models"].as_slice()
+                }
                 (Tool::OpenCode, Action::Models) => ["models", "--pure"].as_slice(),
                 (_, Action::Models) => return Err("Use the agent's own model selector.".into()),
                 _ => return Err("Use the agent's own sign-in prompt.".into()),
@@ -684,7 +725,7 @@ fn prepare(
         identity: Identity {
             tool: choice.tool,
             profile: choice.profile.clone(),
-            role: String::new(),
+            ..Default::default()
         },
         interactive: matches!(action, Action::Start | Action::Resume(_)),
         resume: matches!(action, Action::Resume(_)),
@@ -875,7 +916,9 @@ impl Agents {
                 } else {
                     tool.title().into()
                 };
-                if button(ui, &label, self.choice.tool == tool).clicked() {
+                if button(ui, &label, self.choice.tool == tool).clicked()
+                    && self.choice.tool != tool
+                {
                     self.select(tool);
                     self.notice.clear();
                 }
@@ -997,6 +1040,9 @@ impl Agents {
                             }
                         }
                     });
+                }
+                if tool == Tool::Grok {
+                    ui.small("Enter a model ID without signing in, or leave Model blank for the CLI default. Grok checks availability when you use the model.");
                 }
                 ui.add_space(5.);
                 ui.add_enabled_ui(available, |ui| {
@@ -1181,6 +1227,14 @@ impl Agents {
     fn ensemble(&mut self, ui: &mut Ui, root: &Path, launches: &mut Vec<Launch>) {
         ui.heading("Ensembles");
         ui.label("Open independent interactive sessions together in this Ensemble.");
+        if self
+            .team
+            .roles
+            .iter()
+            .any(|role| role.choice.tool == Tool::Grok)
+        {
+            ui.small("Name each Grok role to identify its terminal. Enter a model ID or leave Model blank for the CLI default. Find IDs in Agents → Grok Build → List models.");
+        }
         ui.add_space(8.);
         ui.horizontal_wrapped(|ui| {
             for team in &self.settings.teams {
@@ -1261,18 +1315,7 @@ impl Agents {
                     })
                     .inner
             {
-                let pending: Result<Vec<_>, _> = self
-                    .team
-                    .roles
-                    .iter()
-                    .map(|role| {
-                        let mut launch =
-                            launcher(&self.settings, &role.choice, root, Action::Start)?;
-                        launch.set_role(&role.title);
-                        Ok::<_, String>(launch)
-                    })
-                    .collect();
-                match pending {
+                match self.team.launches(&self.settings, root) {
                     Err(msg) => self.notice = msg,
                     Ok(list) => {
                         self.notice.clear();
@@ -1362,6 +1405,7 @@ fn tool_picker(ui: &mut Ui, settings: &Settings, choice: &mut Choice, name: &str
             if ui
                 .selectable_label(tool == choice.tool, tool.title())
                 .clicked()
+                && choice.tool != tool
             {
                 *choice = settings.choice(tool);
             }
@@ -2492,7 +2536,7 @@ mod tests {
             c.model = "vendor/model.test-2".into();
             let args = arguments(&c, Action::Start).unwrap();
             match tool {
-                Tool::Kimi | Tool::Grok => assert!(args.is_empty()),
+                Tool::Kimi => assert!(args.is_empty()),
                 Tool::Cline => assert_eq!(args, ["--tui", "--model", "vendor/model.test-2"]),
                 _ => assert_eq!(args, ["--model", "vendor/model.test-2"]),
             }
@@ -2863,6 +2907,9 @@ broken"#;
         for name in [
             "Start terminal",
             "Check version",
+            "Model",
+            "Save default",
+            "List models",
             "CLI help",
             "Check sign-in",
             "Show first",
@@ -2881,6 +2928,76 @@ broken"#;
                 .iter()
                 .any(|(_, node)| node.label().is_some_and(|s| s.contains("Cursor (legacy)")))
         );
+    }
+
+    #[test]
+    fn ensemble_model_fields_depend_on_cli_support_not_sign_in() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut app = Agents {
+            initialized: true,
+            page: Page::Ensembles,
+            ..Default::default()
+        };
+        app.team.roles = [
+            Tool::Grok,
+            Tool::Grok,
+            Tool::Claude,
+            Tool::Kimi,
+            Tool::Cursor,
+        ]
+        .into_iter()
+        .map(|tool| Role {
+            choice: options(tool),
+            ..Default::default()
+        })
+        .collect();
+        app.grok = grok::Account::Checked(Some(false));
+        let tree = ctx
+            .run(Default::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    assert!(app.show(ui, Path::new("project")).is_empty());
+                });
+            })
+            .platform_output
+            .accesskit_update
+            .unwrap();
+        for index in 1..=5 {
+            let name = format!("Terminal {index} Model");
+            let editable = tree
+                .nodes
+                .iter()
+                .any(|(_, node)| node.label() == Some(name.as_str()) && !node.is_disabled());
+            assert_eq!(editable, index <= 3, "{name}");
+        }
+    }
+
+    #[test]
+    fn grok_actions_take_model_only_on_interactive_starts() {
+        let mut choice = options(Tool::Grok);
+        assert!(arguments(&choice, Action::Start).unwrap().is_empty());
+        choice.model = "gpt-6.2-sol".into();
+        assert_eq!(
+            arguments(&choice, Action::Start).unwrap(),
+            ["--model", "gpt-6.2-sol"]
+        );
+        for (action, arg) in [
+            (Action::Models, "models"),
+            (Action::Version, "--version"),
+            (Action::Help, "--help"),
+        ] {
+            assert_eq!(arguments(&choice, action).unwrap(), [arg]);
+        }
+        for model in [
+            "--help",
+            "gpt-6.2-sol --flag",
+            "id;foobar",
+            "a\\b",
+            "gpt-6.2\nsol",
+        ] {
+            choice.model = model.into();
+            assert!(arguments(&choice, Action::Start).is_err());
+        }
     }
 
     #[test]
