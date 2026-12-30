@@ -1,0 +1,623 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
+mod agents;
+mod appearance;
+mod card_source;
+mod explorer;
+mod folders;
+mod media;
+mod meetings;
+mod palette;
+mod playing;
+mod search;
+mod session;
+mod sheets;
+mod visual;
+use palette::Action;
+mod board;
+mod git;
+mod groups;
+mod terminal;
+use terminal::{Shell, Terminal};
+mod canvas;
+mod editor;
+mod view;
+mod workspace;
+use board::{Board, Content};
+use eframe::egui::*;
+use std::{
+    collections::{HashMap, HashSet},
+    hash::{Hash, Hasher},
+    io,
+    path::{Path, PathBuf},
+    sync::{Arc, atomic::AtomicBool, mpsc},
+};
+use workspace::{Document, LIMIT};
+
+fn main() -> eframe::Result {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let root = std::env::args_os()
+        .nth(1)
+        .map(PathBuf::from)
+        .filter(|p| p.is_dir());
+    let session = session::Session::load();
+    let root = root.or_else(|| session.startup_root());
+    let icon =
+        eframe::icon_data::from_png_bytes(include_bytes!("../../site/public/apple-touch-icon.png"))
+            .unwrap();
+    let options = eframe::NativeOptions {
+        viewport: session
+            .viewport(ViewportBuilder::default().with_inner_size([1250., 820.]))
+            .with_title(concat!("Rafu  ", env!("CARGO_PKG_VERSION")))
+            .with_min_inner_size([860., 560.])
+            .with_icon(icon),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "Rafu",
+        options,
+        Box::new(move |cc| {
+            let appearance = appearance::Appearance::load();
+            view::theme(&cc.egui_ctx);
+            let mut app = App {
+                session,
+                appearance,
+                ..App::default()
+            };
+            if let Some(root) = root {
+                app.open_workspace(&cc.egui_ctx, root);
+            }
+            Ok(Box::new(app))
+        }),
+    )
+}
+
+#[derive(Default, PartialEq, Clone, Copy)]
+enum Mode {
+    #[default]
+    Files,
+    Search,
+    Changes,
+}
+
+type Rows = Vec<(PathBuf, bool)>;
+enum Event {
+    Folder(PathBuf, Rows),
+    Paths(Vec<PathBuf>),
+    Picture(PathBuf, bool, io::Result<ColorImage>),
+    Open(Document),
+    Pin(PathBuf, String),
+    Previews(Vec<(PathBuf, String)>),
+    Git(Vec<(PathBuf, String)>),
+    Results(String, Vec<(PathBuf, String)>),
+    Saved(PathBuf, io::Result<String>),
+    BoardSaved(io::Result<String>),
+}
+
+#[derive(Default, PartialEq, Clone, Copy)]
+enum Page {
+    #[default]
+    Workbench,
+    Meetings,
+    Git,
+    Agents,
+    Terminals,
+}
+#[derive(Default)]
+struct App {
+    root: Option<PathBuf>,
+    board: Board,
+    store: PathBuf,
+    previous: Option<String>,
+    board_dirty: bool,
+    saving_board: bool,
+    board_error: bool,
+    viewport: Vec2,
+    link: Option<usize>,
+    selected: Option<usize>,
+    shell: Shell,
+    expanded_terminal: Option<usize>,
+    board_generation: u64,
+    docs: Vec<Document>,
+    active: Option<usize>,
+    mode: Mode,
+    palette: palette::Palette,
+    session: session::Session,
+    appearance: appearance::Appearance,
+    search_panel: search::Search,
+    media: media::Media,
+    source: Option<card_source::CardSource>,
+    folders: folders::Folders,
+    explorer: explorer::Explorer,
+    playing: playing::NowPlaying,
+    page: Page,
+    meetings: meetings::Meetings,
+    git_panel: git::Git,
+    providers: Option<git::draft::Session>,
+    agents: agents::Agents,
+    side_hidden: bool,
+    tree: HashMap<PathBuf, Arc<Rows>>,
+    expanded: HashSet<PathBuf>,
+    changes: Arc<Vec<(PathBuf, String)>>,
+    query: String,
+    results: Arc<Vec<(PathBuf, String)>>,
+    cancel: Arc<AtomicBool>,
+    find: Option<String>,
+    find_offset: usize,
+    editing: editor::Editing,
+    focus_search: bool,
+    tasks: Vec<mpsc::Receiver<io::Result<Event>>>,
+    status: String,
+    confirm: Option<Close>,
+    exit: bool,
+}
+
+enum Close {
+    Tab(usize),
+    Note(usize),
+    Terminal(usize),
+    Window,
+}
+
+impl Default for Board {
+    fn default() -> Self {
+        Self::empty(PathBuf::new())
+    }
+}
+
+fn preview(s: &str) -> String {
+    s.lines()
+        .take(12)
+        .map(|line| line.chars().take(90).collect::<String>())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn board_path(root: &Path) -> io::Result<PathBuf> {
+    let mut key = std::hash::DefaultHasher::new();
+    root.hash(&mut key);
+    let base = std::env::var_os(if cfg!(windows) {
+        "LOCALAPPDATA"
+    } else {
+        "HOME"
+    })
+    .ok_or_else(|| workspace::invalid("No profile directory."))?;
+    let dir = PathBuf::from(base).join("Rafu").join("Canvas");
+    std::fs::create_dir_all(&dir)?;
+    Ok(dir.join(format!("{:016x}.json", key.finish())))
+}
+
+impl App {
+    fn job(&mut self, ctx: &Context, f: impl FnOnce() -> io::Result<Event> + Send + 'static) {
+        let (tx, rx) = mpsc::channel();
+        let ctx = ctx.clone();
+        self.tasks.push(rx);
+        std::thread::spawn(move || {
+            let _ = tx.send(f());
+            ctx.request_repaint();
+        });
+    }
+
+    fn process(&mut self, ctx: &Context) {
+        let mut events = vec![];
+        self.tasks.retain(|task| match task.try_recv() {
+            Ok(e) => {
+                events.push(e);
+                false
+            }
+            Err(mpsc::TryRecvError::Empty) => true,
+            Err(_) => false,
+        });
+        for result in events {
+            let event = match result {
+                Ok(e) => e,
+                Err(e) => {
+                    self.status = e.to_string();
+                    continue;
+                }
+            };
+            match event {
+                Event::Picture(path, full, data) => self.picture_ready(ctx, path, full, data),
+                Event::Paths(paths) => {
+                    self.palette.loading = false;
+                    self.palette.paths = paths;
+                }
+                Event::Folder(dir, rows) => {
+                    self.tree.insert(dir, Arc::new(rows));
+                }
+                Event::Open(doc) => {
+                    self.page = Page::Workbench;
+                    self.expanded_terminal = None;
+                    self.active = Some(
+                        self.docs
+                            .iter()
+                            .position(|d| d.path == doc.path)
+                            .unwrap_or_else(|| {
+                                // Bound the clean working set. Never evict an edited document.
+                                if self.docs.len() >= 8
+                                    && self.confirm.is_none()
+                                    && let Some(i) =
+                                        self.docs.iter().position(|d| !d.dirty && !d.saving)
+                                {
+                                    self.editing.forget(ctx, &self.docs[i].path);
+                                    self.docs.remove(i);
+                                }
+                                self.docs.push(doc);
+                                self.docs.len() - 1
+                            }),
+                    );
+                    self.find = None;
+                }
+                Event::Pin(path, text) => self.add(Content::File(path), text),
+                Event::Previews(list) => {
+                    for (path, text) in list {
+                        for c in self.board.all_cards_mut() {
+                            if matches!(&c.content,Content::File(p) if p==&path) {
+                                c.preview.clone_from(&text);
+                            }
+                        }
+                    }
+                }
+                Event::Git(rows) => {
+                    self.status = format!("{} changes", rows.len());
+                    self.changes = Arc::new(rows);
+                }
+                Event::Results(q, rows) => {
+                    if q == self.query {
+                        self.status = format!("{} files found (max 200)", rows.len());
+                        self.results = Arc::new(rows);
+                    }
+                }
+                Event::Saved(p, result) => {
+                    if let Some(doc) = self.docs.iter_mut().find(|d| d.path == p) {
+                        doc.saving = false;
+                        match result {
+                            Ok(text) => {
+                                doc.saved(text);
+                                self.status = "File saved".into();
+                                for c in self.board.all_cards_mut() {
+                                    if matches!(&c.content,Content::File(path) if path==&p) {
+                                        c.preview = preview(&doc.text);
+                                    }
+                                }
+                                if self.mode == Mode::Changes {
+                                    self.git(ctx);
+                                }
+                            }
+                            Err(e) => self.status = e.to_string(),
+                        }
+                    }
+                }
+                Event::BoardSaved(result) => {
+                    self.saving_board = false;
+                    match result {
+                        Ok(text) => {
+                            self.board_dirty = self.board.encode().as_ref().ok() != Some(&text);
+                            self.previous = Some(text);
+                            self.status = "Canvas saved locally".into();
+                        }
+                        Err(e) => self.status = e.to_string(),
+                    }
+                }
+            }
+        }
+    }
+
+    fn open_workspace(&mut self, ctx: &Context, path: PathBuf) {
+        if self.root.is_some() {
+            if let Err(e) = std::env::current_exe()
+                .and_then(|exe| std::process::Command::new(exe).arg(path).spawn())
+            {
+                self.status = e.to_string();
+            }
+            return;
+        }
+        let root = match path.canonicalize() {
+            Ok(r) => r,
+            Err(e) => {
+                self.status = e.to_string();
+                return;
+            }
+        };
+        self.root = Some(root.clone());
+        self.folders.load(&root);
+        self.viewport = vec2(900., 600.);
+        self.load_folder(ctx, PathBuf::new());
+        let loaded = board_path(&root).and_then(|p| {
+            self.store = p;
+            Board::load(&self.store, &root)
+        });
+        match loaded {
+            Ok((board, previous)) => {
+                self.previous = previous;
+                self.board = board;
+                let paths = self
+                    .board
+                    .all_cards()
+                    .filter_map(|c| match &c.content {
+                        Content::File(p) => Some(p.clone()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+                if !paths.is_empty() {
+                    self.job(ctx, move || {
+                        let previews = paths
+                            .into_iter()
+                            .map(|path| {
+                                let text = workspace::local(&root, &path)
+                                    .and_then(|p| workspace::read(&p, LIMIT))
+                                    .map(|s| preview(&s))
+                                    .unwrap_or_else(|_| "File unavailable".into());
+                                (path, text)
+                            })
+                            .collect();
+                        Ok(Event::Previews(previews))
+                    });
+                }
+            }
+            Err(e) => {
+                self.board_error = true;
+                self.status = format!("Canvas unavailable: {e}");
+            }
+        }
+        self.restore_session(ctx);
+    }
+
+    fn choose(&mut self, ctx: &Context) {
+        #[cfg(windows)]
+        if let Some(p) = rfd::FileDialog::new().pick_folder() {
+            self.open_workspace(ctx, p);
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = ctx;
+            self.status = "Drop a folder here or pass a path at launch.".into();
+        }
+    }
+
+    fn load_folder(&mut self, ctx: &Context, p: PathBuf) {
+        if let Some(root) = self.root.clone() {
+            self.job(ctx, move || {
+                Ok(Event::Folder(p.clone(), workspace::files(&root, &p)?))
+            });
+        }
+    }
+
+    fn open(&mut self, ctx: &Context, path: PathBuf, pin: bool) {
+        let Some(root) = self.root.clone() else {
+            return;
+        };
+        if media::supported(&path) {
+            if pin {
+                self.add(Content::Image(path), String::new());
+            } else {
+                self.load_picture(ctx, path, true);
+            }
+            return;
+        }
+        if !pin && let Some(i) = self.docs.iter().position(|d| d.path == path) {
+            self.expanded_terminal = None;
+            self.page = Page::Workbench;
+            self.active = Some(i);
+            self.find = None;
+            return;
+        }
+        self.job(ctx, move || {
+            let doc = Document::load(&root, path.clone())?;
+            Ok(if pin {
+                Event::Pin(path, preview(&doc.text))
+            } else {
+                Event::Open(doc)
+            })
+        });
+    }
+
+    fn add(&mut self, content: Content, text: String) {
+        if self.board_error {
+            self.status = "Cannot edit an unreadable board.".into();
+            return;
+        }
+        if matches!(content, Content::Terminal(_))
+            && self
+                .board
+                .all_cards()
+                .filter(|c| matches!(c.content, Content::Terminal(_)))
+                .count()
+                >= 200
+        {
+            self.status = "This window has reached the 200 terminal limit.".into();
+            return;
+        }
+        match self.board.add(content, text, self.viewport) {
+            Ok(()) => {
+                self.page = Page::Workbench;
+                self.active = None;
+                self.expanded_terminal = None;
+                self.selected = Some(self.board.cards.len() - 1);
+                self.board_dirty = true;
+                self.find = None;
+            }
+            Err(e) => self.status = e.to_string(),
+        }
+    }
+
+    fn new_terminal(&mut self, ctx: &Context) {
+        if self.root.is_none() {
+            self.choose(ctx);
+        }
+        let Some(root) = self.root.clone() else {
+            return;
+        };
+        let before = self.board.cards.len();
+        self.add(Content::Terminal(self.shell), String::new());
+        if self.board.cards.len() == before {
+            return;
+        }
+        self.expanded_terminal = None;
+        self.status.clear();
+        self.board.cards[before].terminal = Some(Terminal::start(&root, self.shell, ctx));
+    }
+
+    fn run_agent(&mut self, ctx: &Context, launch: agents::Launch) {
+        let Some(root) = self.root.clone() else {
+            return;
+        };
+        let count = self.board.cards.len();
+        self.add(Content::Terminal(self.shell), String::new());
+        if self.board.cards.len() > count {
+            self.board.cards[count].terminal = Some(Terminal::agent(&root, launch, ctx));
+        }
+    }
+
+    fn git(&mut self, ctx: &Context) {
+        if let Some(root) = self.root.clone() {
+            self.status = "Reading Git status…".into();
+            self.job(ctx, move || Ok(Event::Git(workspace::changes(&root)?)));
+        }
+    }
+
+    fn focused_doc(&self, i: usize) -> usize {
+        if self.editing.primary_path() == Some(self.docs[i].path.as_path()) {
+            self.editing
+                .focused_path()
+                .and_then(|p| self.docs.iter().position(|d| d.path == p))
+                .unwrap_or(i)
+        } else {
+            i
+        }
+    }
+    fn save(&mut self, ctx: &Context) {
+        let Some(root) = self.root.clone() else {
+            return;
+        };
+        if let Some(i) = self.active {
+            let i = self.focused_doc(i);
+            let d = &mut self.docs[i];
+            if d.saving || !d.dirty {
+                return;
+            }
+            d.saving = true;
+            let encoding = d.encoding;
+            let (path, old, text) = (d.path.clone(), d.baseline(), d.encoded());
+            self.job(ctx, move || {
+                let r = workspace::local(&root, &path)
+                    .and_then(|p| workspace::replace_text(&p, Some(&old), &text, encoding));
+                Ok(Event::Saved(path, r.map(|_| text)))
+            });
+        } else if self.board_dirty && !self.saving_board && !self.board_error {
+            let text = match self.board.encode() {
+                Ok(s) => s,
+                Err(e) => {
+                    self.status = e.to_string();
+                    return;
+                }
+            };
+            let (path, old) = (self.store.clone(), self.previous.clone());
+            self.saving_board = true;
+            self.job(ctx, move || {
+                Ok(Event::BoardSaved(
+                    workspace::replace(&path, old.as_deref(), &text).map(|_| text),
+                ))
+            });
+        }
+    }
+
+    fn close(&mut self, ctx: &Context, i: usize) {
+        if self.docs[i].saving {
+            self.status = "Wait for the save to finish.".into();
+            return;
+        }
+        if self.docs[i].dirty {
+            self.confirm = Some(Close::Tab(i));
+            return;
+        }
+        self.editing.forget(ctx, &self.docs[i].path);
+        self.docs.remove(i);
+        self.active = self.active.and_then(|a| {
+            if a == i {
+                None
+            } else {
+                Some(if a > i { a - 1 } else { a })
+            }
+        });
+        self.find = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dirty_file_stays_open_until_confirmed() {
+        let mut app = App::default();
+        let mut doc = Document::new("sample".into(), "original".into()).unwrap();
+        doc.dirty = true;
+        app.docs.push(doc);
+        app.active = Some(0);
+        app.close(&Context::default(), 0);
+        assert!(matches!(app.confirm, Some(Close::Tab(0))));
+        assert_eq!(app.docs.len(), 1);
+        assert_eq!(app.active, Some(0));
+    }
+
+    #[test]
+    fn restore_board_rejects_invalid_edge_and_wrong_workspace() {
+        let root = Path::new("project");
+        let path = std::env::temp_dir().join(format!("rafu-board-{}.json", std::process::id()));
+        let mut board = Board::empty(root.to_owned());
+        board
+            .add(
+                Content::Note("Review".to_owned()),
+                String::new(),
+                vec2(800., 600.),
+            )
+            .unwrap();
+        let encoded = board.encode().unwrap();
+        workspace::replace(&path, None, &encoded).unwrap();
+        let (loaded, _) = Board::load(&path, root).unwrap();
+        assert!(matches!(&loaded.cards[0].content,Content::Note(n) if n=="Review"));
+        assert!(Board::load(&path, Path::new("another folder")).is_err());
+        board.edges.push([0, 1]);
+        workspace::replace(&path, Some(&encoded), &board.encode().unwrap()).unwrap();
+        assert!(Board::load(&path, root).is_err());
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn layout_renders_both_editor_and_canvas_at_minimum_size() {
+        let ctx = Context::default();
+        view::theme(&ctx);
+        let mut app = App {
+            root: Some("repo".into()),
+            viewport: vec2(580., 400.),
+            ..App::default()
+        };
+        app.add(Content::Note("Plan".into()), String::new());
+        app.add(Content::File("intro.md".into()), "# Introduction".into());
+        app.board.link(0, 1);
+        app.docs
+            .push(Document::new("intro.md".into(), "# Introduction".into()).unwrap());
+        for active in [None, Some(0)] {
+            app.active = active;
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(860., 560.))),
+                ..Default::default()
+            };
+            let output = ctx.run(input, |ctx| {
+                app.top(ctx);
+                app.side(ctx);
+                CentralPanel::default().show(ctx, |ui| {
+                    app.tabs(ui);
+                    if let Some(i) = active {
+                        app.editor(ui, i);
+                    } else {
+                        app.canvas(ui);
+                    }
+                });
+            });
+            assert!(output.shapes.len() > 20);
+            assert!(app.viewport.x > 400. && app.viewport.y > 200.);
+        }
+    }
+}

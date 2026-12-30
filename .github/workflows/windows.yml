@@ -1,0 +1,78 @@
+name: Windows desktop
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Test and package Rafu for Windows x64
+    runs-on: windows-2022
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: windows
+    env:
+      RUSTUP_TOOLCHAIN: stable-x86_64-pc-windows-msvc
+      CARGO_BUILD_TARGET: x86_64-pc-windows-msvc
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Rust and the Windows resource compiler
+        run: |
+          rustup toolchain install stable-x86_64-pc-windows-msvc --profile minimal --no-self-update
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustc -Vv
+          git --version
+          $kits = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
+          $rc = Get-ChildItem -Path "$kits\*\x64\rc.exe" -File |
+            Sort-Object { [version]$_.Directory.Parent.Name } -Descending |
+            Select-Object -First 1
+          if (-not $rc) { throw 'The Windows SDK resource compiler is missing.' }
+          $rc.DirectoryName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Test on Windows
+        run: cargo test --locked --release
+
+      - name: Build the desktop executable
+        run: cargo build --locked --release --bin rafu
+
+      # The foreground keyboard test requires an interactive Windows desktop.
+      # Parse and ship the script so it can run beside the extracted executable.
+      - name: Prepare the portable package
+        run: |
+          $scriptPath = (Resolve-Path -LiteralPath 'tests\WindowsSmoke.ps1').Path
+          $parseErrors = $null
+          $null = [System.Management.Automation.Language.Parser]::ParseFile(
+            $scriptPath, [ref]$null, [ref]$parseErrors)
+          if ($parseErrors.Count) { throw ($parseErrors | Out-String) }
+          $dir = Join-Path $env:RUNNER_TEMP 'Rafu-Windows-x64'
+          New-Item -ItemType Directory -Path $dir | Out-Null
+          $exe = Join-Path $dir 'Rafu.exe'
+          Copy-Item -LiteralPath "target\$env:CARGO_BUILD_TARGET\release\rafu.exe" -Destination $exe
+          Copy-Item -LiteralPath 'README.md','PARITY.md','..\LICENSE',$scriptPath -Destination $dir
+          python ./tools/notices.py (Join-Path $dir 'licenses') $env:CARGO_BUILD_TARGET
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-FileHash -Algorithm SHA256 -LiteralPath $exe
+
+      # GitHub archives the directory contents directly at the ZIP root.
+      - name: Upload the portable ZIP
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: Rafu-Windows-x64
+          path: ${{ runner.temp }}/Rafu-Windows-x64/
+          if-no-files-found: error
+          retention-days: 14

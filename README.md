@@ -1,5 +1,7 @@
 # Rafu
 
+The [Windows desktop version](windows/README.md) is a separate Rust app with a spatial board, terminal groups, editing, Git, AI providers, agents and meetings. See the [coverage and VM checklist](windows/PARITY.md) for known gaps.
+
 Rafu (રફૂ) is a focused, native macOS repository editor for the small edits that remain after a terminal coding agent has done the larger weave.
 
 The project is intentionally narrow: independent workspace windows, native editing, broad lightweight syntax color, local and later SSH repositories, Git review, and explicit AI-assisted commit text. It does not aim to become an IDE, extension platform, terminal, debugger, or embedded coding agent.
