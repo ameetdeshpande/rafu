@@ -293,7 +293,21 @@ fn path_key(path: &Path) -> String {
 }
 
 pub(super) fn outside(path: &Path, root: &Path) -> bool {
-    !Path::new(&path_key(path)).starts_with(path_key(root))
+    // Both sides can use an 8.3 alias, a junction or a verbatim path.
+    // Reject both lexical and resolved descendants. A resolution error is
+    // never evidence that a provider or its account is outside the project.
+    if !local_path(path)
+        || !local_path(root)
+        || Path::new(&path_key(path)).starts_with(path_key(root))
+    {
+        return false;
+    }
+    let (Ok(actual), Ok(workspace)) = (path.canonicalize(), root.canonicalize()) else {
+        return false;
+    };
+    local_path(&actual)
+        && local_path(&workspace)
+        && !Path::new(&path_key(&actual)).starts_with(path_key(&workspace))
 }
 
 fn validate_profile(profile: &Profile, root: &Path) -> Result<(), String> {
@@ -2331,6 +2345,18 @@ mod tests {
         }
     }
 
+    #[test]
+    fn isolation_resolves_both_workspace_and_target_and_fails_closed() {
+        let temp = Fixture::new("isolation");
+        let project = temp.dir("workspace");
+        let inside = temp.dir("workspace/nested");
+        let other = temp.dir("workspace sibling");
+        assert!(!outside(&inside.canonicalize().unwrap(), &project));
+        assert!(!outside(&inside, &project.canonicalize().unwrap()));
+        assert!(!outside(&other.join("../workspace/nested"), &project));
+        assert!(!outside(&other, &temp.0.join("missing")));
+        assert!(outside(&other, &project));
+    }
     #[test]
     fn profile_cannot_silently_revert_or_cross_workspace() {
         let temp = Fixture::new("profiles");

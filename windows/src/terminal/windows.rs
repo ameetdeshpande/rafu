@@ -61,10 +61,11 @@ impl Console {
             }
             quote(arg, &mut line);
         }
-        // Wine 10 leaves cmd's standard handles attached to the caller's pipes.
-        // Reopen the pseudo console devices only for its built-in Command Prompt.
-        // Never interpolate workspace paths, CLI arguments, or user input here.
-        if std::env::var_os("WINECONFIGDIR").is_some()
+        // A console host with redirected standard handles (including some
+        // VM launchers) can leave cmd reading the caller's stdin. Bind all
+        // three console devices for the fixed system CMD launch only. Never
+        // interpolate workspace paths, CLI arguments, or user input here.
+        if (std::env::var_os("WINECONFIGDIR").is_some() || redirected_parent())
             && cmd.get_argv().len() == 2
             && cmd.get_argv()[0]
                 .to_string_lossy()
@@ -151,6 +152,20 @@ impl Console {
         }
     }
 }
+fn redirected_parent() -> bool {
+    use windows_sys::Win32::Storage::FileSystem::{FILE_TYPE_DISK, FILE_TYPE_PIPE, GetFileType};
+    [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE]
+        .into_iter()
+        .any(|id| {
+            // SAFETY: query the process standard handle without taking ownership.
+            unsafe {
+                matches!(
+                    GetFileType(GetStdHandle(id)),
+                    FILE_TYPE_DISK | FILE_TYPE_PIPE
+                )
+            }
+        })
+}
 fn wide(s: &OsStr) -> Vec<u16> {
     s.encode_wide().chain([0]).collect()
 }
@@ -202,10 +217,26 @@ fn local_folder(path: &OsStr) -> io::Result<Vec<u16>> {
     let normal = <std::ffi::OsString as std::os::windows::ffi::OsStringExt>::from_wide(&units);
     let dir = Path::new(&normal);
     // Removing a verbatim prefix can change trailing-dot/space semantics.
-    if !dir.is_dir() || dir.canonicalize()? != original.canonicalize()? {
+    let resolved = dir.canonicalize()?;
+    if !dir.is_dir() || resolved != original.canonicalize()? {
         return Err(invalid());
     }
-    Ok(wide(&normal))
+    // Expand short aliases in the caller's temp directory too. Return
+    // the same ordinary drive spelling for both forms of the same folder.
+    let Some(Component::Prefix(prefix)) = resolved.components().next() else {
+        return Err(invalid());
+    };
+    let skip = match prefix.kind() {
+        Prefix::Disk(_) => 0,
+        Prefix::VerbatimDisk(_) => 4,
+        _ => return Err(invalid()),
+    };
+    let mut full: Vec<u16> = resolved.as_os_str().encode_wide().skip(skip).collect();
+    if full.len() >= 260 {
+        return Err(invalid());
+    }
+    full.push(0);
+    Ok(full)
 }
 
 fn own_children() -> io::Result<OwnedHandle> {

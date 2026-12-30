@@ -94,11 +94,11 @@ fn verify_location(path: &Path, root: &Path) -> Result<(), String> {
     if !local_path(path) {
         return Err("Use an absolute local drive path. Network paths are unsupported.".into());
     }
-    if !outside(path, root) {
-        return Err("Choose an installation outside the current workspace.".into());
-    }
     if !path.is_file() {
         return Err("File missing or inaccessible. Refresh or clear the saved path.".into());
+    }
+    if !outside(path, root) {
+        return Err("Choose an installation outside the current workspace.".into());
     }
     if !trusted_file(path, root) {
         return Err("The file resolves to a network path or into the workspace.".into());

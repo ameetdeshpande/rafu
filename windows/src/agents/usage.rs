@@ -370,22 +370,26 @@ mod tests {
         let turn = |id: &str, n: u64| {
             json!({"type":"assistant","message":{"id":id,"usage":{"input_tokens":100,"cache_creation_input_tokens":n-300,"cache_read_input_tokens":150,"output_tokens":50}}}).to_string()
         };
-        for (name, n) in [("Builder", 38_996), ("Reviewer", 38_954)] {
+        let session = |name: &str, turns: &[u64]| {
             let mut text =
                 json!({"type":"user","cwd":root,"sessionId":name,"message":{"content":name}})
                     .to_string();
             text.push('\n');
             text.push_str(&" ".repeat(207_000 - text.len() - 1));
             text.push('\n');
-            for _ in 0..2 {
-                text.push_str(&turn("same-id-in-each-session", n));
-                text.push('\n');
+            for (index, &n) in turns.iter().enumerate() {
+                for _ in 0..2 {
+                    text.push_str(&turn(&format!("case{index}"), n));
+                    text.push('\n');
+                }
             }
             text.push_str(&" ".repeat(323_000 - text.len() - 1));
             text.push('\n');
             assert_eq!(text.len(), 323_000);
             fs::write(folder.join(format!("{name}.jsonl")), text).unwrap();
-        }
+        };
+        session("Builder", &[38_996]);
+        session("Reviewer", &[38_954]);
         let first = scan(&folder, Tool::Claude, &root);
         assert_eq!(totals(&first.results, "").total, 77_950);
         let resumed = folder.join("Reviewer.jsonl");
@@ -402,6 +406,21 @@ mod tests {
             );
             assert_eq!(totals(&index.results, "builder").total, 38_996);
             assert_eq!(totals(&index.results, "reviewer").total, 77_959);
+        }
+
+        // The second pair reproduces the four-session Windows report.
+        // Local IDs repeat across files and updates within each file.
+        session("Builder2", &[39_234, 39_000, 39_000, 39_000, 41_972]);
+        session("Reviewer2", &[38_976, 39_000, 39_761]);
+        for _ in 0..2 {
+            let index = scan(&folder, Tool::Claude, &root);
+            let sums = totals(&index.results, "");
+            assert_eq!(
+                (sums.total, sums.count, sums.measured, sums.sampled),
+                (432_898, 4, 4, 0)
+            );
+            assert_eq!(totals(&index.results, "builder2").total, 198_206);
+            assert_eq!(totals(&index.results, "reviewer2").total, 117_737);
         }
     }
 
