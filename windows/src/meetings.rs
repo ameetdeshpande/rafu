@@ -622,7 +622,7 @@ impl Meetings {
                         .hint_text("Untitled meeting"),
                 )
                 .changed();
-            changed |= ui.checkbox(&mut edit.data.pinned, "Pin").changed();
+            changed |= crate::view::checkbox(ui, &mut edit.data.pinned, "Pin").changed();
             ui.colored_label(secondary_color(), &edit.time);
             if edit.data.duration > 0 {
                 ui.label(clock(edit.data.duration));
@@ -720,8 +720,8 @@ impl Meetings {
             egui::Frame::new().fill(tile_color()).corner_radius(7).inner_margin(12).show(ui,|ui|{
                 ui.label("Record only with everyone's permission. Audio is saved locally for up to four hours per recording.");
                 ui.horizontal_wrapped(|ui|{
-                    ui.checkbox(&mut self.include_system,"Include all system audio");
-                    if self.include_system{ui.checkbox(&mut self.system_only,"Mute microphone");}
+                    crate::view::checkbox(ui,&mut self.include_system,"Include all system audio");
+                    if self.include_system{crate::view::checkbox(ui,&mut self.system_only,"Mute microphone");}
                     else{self.system_only=false;}
                 });
                 if self.include_system {ui.colored_label(accent_color(),"This includes playback from other apps and notifications.");}

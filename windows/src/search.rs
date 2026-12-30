@@ -784,7 +784,8 @@ impl App {
                     }
                     ScrollArea::vertical().max_height(350.).show(ui, |ui| {
                         for change in &mut review.files {
-                            ui.checkbox(
+                            crate::view::checkbox(
+                                ui,
                                 &mut change.selected,
                                 format!("{}   ({})", change.path.display(), change.changes.len()),
                             );

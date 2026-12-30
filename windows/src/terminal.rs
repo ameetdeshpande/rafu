@@ -221,6 +221,24 @@ fn run(
     result
 }
 
+// A pseudo console can reject a resize (Wine 10), or acknowledge it a
+// frame late. Keep the active cursor inside the visible part of that grid.
+fn grid_origin(screen: &vt100::Screen, rows: u16, cols: u16) -> (u16, u16) {
+    let (height, width) = screen.size();
+    let (y, x) = screen.cursor_position();
+    let start = |cursor: u16, total: u16, visible: u16| {
+        cursor
+            .saturating_add(1)
+            .saturating_sub(visible)
+            .min(total.saturating_sub(visible))
+    };
+    if screen.scrollback() > 0 {
+        (height.saturating_sub(rows), 0)
+    } else {
+        (start(y, height, rows), start(x, width, cols))
+    }
+}
+
 impl Terminal {
     pub fn start(root: &Path, shell: Shell, ctx: &Context) -> Self {
         Self::spawn(shell.command(root), shell.label().into(), ctx, false)
@@ -387,12 +405,13 @@ impl Terminal {
             }
         }
         let (height, width) = screen.size();
-        for row in 0..rows.min(height) {
+        let (top, left) = grid_origin(screen, rows, cols);
+        for row in 0..rows.min(height - top) {
             let mut line = String::new();
             let mut last = text_color();
             let mut start = 0;
-            for col in 0..cols.min(width) {
-                let ch = screen.cell(row, col).unwrap();
+            for col in 0..cols.min(width - left) {
+                let ch = screen.cell(row + top, col + left).unwrap();
                 let mut fg = color(ch.fgcolor(), text_color());
                 let mut bg = color(ch.bgcolor(), background_color());
                 if ch.inverse() {
@@ -432,7 +451,11 @@ impl Terminal {
         }
         if focused && self.end.is_none() && !screen.hide_cursor() && screen.scrollback() == 0 {
             let (row, col) = screen.cursor_position();
-            let pos = rect.min + vec2(col as f32, row as f32) * cell;
+            let pos = rect.min
+                + vec2(
+                    col.saturating_sub(left) as f32,
+                    row.saturating_sub(top) as f32,
+                ) * cell;
             painter.line_segment(
                 [pos, pos + vec2(0., cell.y)],
                 Stroke::new(2., accent_color()),
@@ -576,6 +599,21 @@ fn color(c: vt100::Color, default: Color32) -> Color32 {
 mod tests {
     use super::*;
 
+    #[test]
+    fn small_split_keeps_prompt_in_view_if_console_cannot_resize() {
+        let mut parser = vt100::Parser::new(24, 80, 1500);
+        for n in 1..=5000 {
+            parser.process(format!("{n}\r\n").as_bytes());
+        }
+        parser.process(b"ready>");
+        let screen = parser.screen();
+        let (top, left) = grid_origin(screen, 17, 50);
+        assert_eq!((top, left), (7, 0));
+        assert_eq!(screen.cell(top + 16, 0).unwrap().contents(), "r");
+        assert_eq!(grid_origin(screen, 24, 80), (0, 0));
+        parser.process(&[b'x'; 70]);
+        assert_eq!(grid_origin(parser.screen(), 17, 50), (7, 27));
+    }
     #[test]
     fn special_keys_paste_ansi_resize_and_bounded_history() {
         let mut parser = vt100::Parser::new(3, 80, 1500);

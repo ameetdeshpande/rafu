@@ -54,7 +54,21 @@ jobs:
           $env:RAFU_CLI_PROBE_EXE = Join-Path $env:RUNNER_TEMP 'cli_probe.exe'
           rustc --edition 2024 src/agents/cli_probe.rs -o $env:RAFU_CLI_PROBE_EXE
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cargo test --locked --release -- --include-ignored
+          # Show failing test names and locations on the check page even
+          # when the full runner log is inaccessible. Exclude request bodies.
+          $log = Join-Path $env:RUNNER_TEMP 'rafu-tests.log'
+          $env:CARGO_TERM_COLOR = 'never'
+          cargo test --locked --release -- --include-ignored --test-threads=2 2>&1 |
+            Tee-Object -FilePath $log
+          $result = $LASTEXITCODE
+          if ($result -ne 0) {
+            Get-Content -LiteralPath $log | Where-Object {
+              $_ -match '^test [a-zA-Z0-9_:]+ \.\.\. FAILED$|^thread .*panicked at |^error(\[E[0-9]+\])?:|^test result:|^  +-->'
+            } | Select-Object -Last 25 | ForEach-Object { Write-Output "::error::$_" }
+            exit $result
+          }
+          Get-Content -LiteralPath $log | Where-Object { $_ -match '^test result:' } |
+            ForEach-Object { Write-Output "::notice::$_" }
 
       - name: Build the desktop executable
         run: cargo build --locked --release --bin rafu

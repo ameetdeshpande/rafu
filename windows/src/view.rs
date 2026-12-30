@@ -65,6 +65,26 @@ pub fn button(ui: &mut Ui, label: &str, on: bool) -> Response {
     )
 }
 
+pub fn checkbox(ui: &mut Ui, selected: &mut bool, label: impl Into<WidgetText>) -> Response {
+    ui.scope(|ui| {
+        let stroke = Stroke::new(1.5, secondary_color());
+        let w = &mut ui.visuals_mut().widgets;
+        w.inactive.bg_stroke = stroke;
+        w.hovered.bg_stroke = Stroke::new(1.5, text_color());
+        w.active.bg_stroke = w.hovered.bg_stroke;
+        let response = ui.checkbox(selected, label);
+        if response.has_focus() {
+            ui.painter().rect_stroke(
+                response.rect.expand(2.),
+                3,
+                Stroke::new(1.5, accent_color()),
+                StrokeKind::Outside,
+            );
+        }
+        response
+    })
+    .inner
+}
 pub fn primary(ui: &mut Ui, label: &str) -> Response {
     ui.add(
         Button::new(RichText::new(label).strong().color(contrast_color()))
@@ -795,7 +815,7 @@ impl eframe::App for App {
                         self.open(ctx, path, false);
                     }
                 } else if self.page == Page::Agents {
-                    ui.checkbox(&mut self.prepare_links,"Prepare Codex and Claude Code for live links (MCP)").on_hover_text("Applies to new interactive launches in this window. Connect peers and review requests in Terminals. CLI consent may be required.");
+                    crate::view::checkbox(ui,&mut self.prepare_links,"Prepare Codex and Claude Code for live links (MCP)").on_hover_text("Applies to new interactive launches in this window. Connect peers and review requests in Terminals. CLI consent may be required.");
                     for launch in self.agents.show(ui, self.root.as_ref().unwrap()) {
                         self.run_agent(ctx, launch);
                     }

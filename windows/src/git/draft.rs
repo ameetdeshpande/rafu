@@ -509,7 +509,7 @@ impl Session {
                         .desired_width(f32::INFINITY),
                 );
             });
-        ui.checkbox(&mut self.streaming, "Stream the draft as it arrives");
+        crate::view::checkbox(ui, &mut self.streaming, "Stream the draft as it arrives");
         if primary(ui, "Preview request").clicked() {
             let request = if self.streaming {
                 Request::build(

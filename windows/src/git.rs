@@ -1792,7 +1792,11 @@ impl Git {
                         .hint_text("Absolute path to a new folder")
                         .desired_width(f32::INFINITY),
                 );
-                ui.checkbox(&mut self.existing_branch, "Use an existing local branch");
+                crate::view::checkbox(
+                    ui,
+                    &mut self.existing_branch,
+                    "Use an existing local branch",
+                );
                 ui.add(TextEdit::singleline(&mut self.branch).hint_text("Branch name"));
                 if primary(ui, "Add worktree").clicked() {
                     self.confirm = Some(Action::AddWorktree(
@@ -1894,7 +1898,7 @@ impl Git {
             }
             Page::Stash => {
                 ui.add(TextEdit::singleline(&mut self.stash_message).hint_text("Stash message"));
-                ui.checkbox(&mut self.include_untracked, "Include untracked files");
+                crate::view::checkbox(ui, &mut self.include_untracked, "Include untracked files");
                 if button(ui, "Stash changes", false).clicked() {
                     self.confirm = Some(Action::Stash(
                         self.stash_message.clone(),
@@ -1963,7 +1967,7 @@ impl Git {
                             TextEdit::singleline(&mut self.repository_name)
                                 .hint_text("Repository name"),
                         );
-                        ui.checkbox(&mut self.public, "Public repository");
+                        crate::view::checkbox(ui, &mut self.public, "Public repository");
                         if button(ui, "Review with GitHub CLI", false).clicked() {
                             *job = Some(Job::ReviewPublish(
                                 self.repository_name.trim().to_owned(),

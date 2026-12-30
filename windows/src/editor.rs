@@ -1763,7 +1763,7 @@ impl App {
                     }
                 }
                 ui.separator();
-                ui.checkbox(&mut self.editing.wrap, "Word wrap   Alt+Z");
+                crate::view::checkbox(ui, &mut self.editing.wrap, "Word wrap   Alt+Z");
                 ui.horizontal(|ui| {
                     ui.label("Font size");
                     ui.add(
