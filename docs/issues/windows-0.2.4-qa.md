@@ -11,6 +11,14 @@
 
 This build is unsigned. Windows 11 on Arm runs it under x64 emulation. Close Rafu and back up `%LOCALAPPDATA%\Rafu` before testing. Check the ZIP with `Get-FileHash`. Extract it to a new folder and run `powershell.exe -NoProfile -File .\CheckPackage.ps1` there. Named edges use a new format. Restore the backup before opening an older build.
 
+## Windows 11 guest retest on the release source
+
+The VMPal tester installed artifact 18269643301 from ca1fbeb7. **All three terminals started. Only Claude connected to Rafu MCP.** The guest confirmed Grok 4.7 and GPT-6.2 Sol. Claude displayed an inbox ID. Both Grok sessions still showed Waiting for MCP after 40 seconds. Two temporary definitions existed. Both Grok `/mcp` views listed only hosted Cursor connectors. Neither listed `rafu`. There was no three-way provider exchange through Rafu.
+
+Grok Build 2.0.31 rejects the explicit agent option in its background service. The process-local fallback prevents the launch failure but did not register this server in the tested unified service. The test does not establish which internal component ignored the definition. The documented configuration overlay cannot add MCP servers. No user configuration or approval policy was changed. Leave these links visual until both clients report an MCP ID.
+
+At 47% Fit the triangle showed distinct named roles. The guest captured a frame with diagonal streaks and black cards immediately after Fit. The following capture was clear. The synchronization change did not eliminate the defect.
+
 ## Who sent the message?
 
 ![Three messages awaiting receipt on the board](windows-0.2.4-evidence/waiting.png)
