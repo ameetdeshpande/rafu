@@ -1,0 +1,118 @@
+{
+  "completed_at": "2026-12-30T18:31:25Z",
+  "conclusion": "success",
+  "head_sha": "e3b72614d6a06a0fe3fbbd3c5141118abbc0aa9b",
+  "html_url": "https://github.com/ameetdeshpande/rafu/actions/runs/52812509824/job/163477617586",
+  "labels": [
+    "windows-2022"
+  ],
+  "name": "Test and package Rafu for Windows x64",
+  "run_id": 52812509824,
+  "started_at": "2026-12-30T18:24:41Z",
+  "steps": [
+    {
+      "completed_at": "2026-12-30T18:24:43Z",
+      "conclusion": "success",
+      "name": "Set up job",
+      "number": 1,
+      "started_at": "2026-12-30T18:24:42Z",
+      "status": "completed"
+    },
+    {
+      "completed_at": "2026-12-30T18:24:53Z",
+      "conclusion": "success",
+      "name": "Check out repository",
+      "number": 2,
+      "started_at": "2026-12-30T18:24:43Z",
+      "status": "completed"
+    },
+    {
+      "completed_at": "2026-12-30T18:25:12Z",
+      "conclusion": "success",
+      "name": "Set up Rust and the Windows resource compiler",
+      "number": 3,
+      "started_at": "2026-12-30T18:24:53Z",
+      "status": "completed"
+    },
+    {
+      "completed_at": "2026-12-30T18:30:13Z",
+      "conclusion": "success",
+      "name": "Test on Windows with synthetic terminal agents",
+      "number": 4,
+      "started_at": "2026-12-30T18:25:12Z",
+      "status": "completed"
+    },
+    {
+      "completed_at": "2026-12-30T18:30:58Z",
+      "conclusion": "success",
+      "name": "Build the desktop executable",
+      "number": 5,
+      "started_at": "2026-12-30T18:30:13Z",
+      "status": "completed"
+    },
+    {
+      "completed_at": "2026-12-30T18:31:10Z",
+      "conclusion": "success",
+      "name": "Check portable runtime and guard tests",
+      "number": 6,
+      "started_at": "2026-12-30T18:30:58Z",
+      "status": "completed"
+    },
+    {
+      "completed_at": "2026-12-30T18:31:15Z",
+      "conclusion": "success",
+      "name": "Prepare the portable package",
+      "number": 7,
+      "started_at": "2026-12-30T18:31:10Z",
+      "status": "completed"
+    },
+    {
+      "completed_at": "2026-12-30T18:31:17Z",
+      "conclusion": "success",
+      "name": "Upload the portable ZIP",
+      "number": 8,
+      "started_at": "2026-12-30T18:31:15Z",
+      "status": "completed"
+    },
+    {
+      "completed_at": "2026-12-30T18:31:18Z",
+      "conclusion": "success",
+      "name": "Download the published archive for verification",
+      "number": 9,
+      "started_at": "2026-12-30T18:31:17Z",
+      "status": "completed"
+    },
+    {
+      "completed_at": "2026-12-30T18:31:21Z",
+      "conclusion": "success",
+      "name": "Verify downloaded package and loader in both shells",
+      "number": 10,
+      "started_at": "2026-12-30T18:31:18Z",
+      "status": "completed"
+    },
+    {
+      "completed_at": "2026-12-30T18:31:22Z",
+      "conclusion": "success",
+      "name": "Test two isolated pairs through the extracted EXE",
+      "number": 11,
+      "started_at": "2026-12-30T18:31:21Z",
+      "status": "completed"
+    },
+    {
+      "completed_at": "2026-12-30T18:31:24Z",
+      "conclusion": "success",
+      "name": "Post Check out repository",
+      "number": 22,
+      "started_at": "2026-12-30T18:31:22Z",
+      "status": "completed"
+    },
+    {
+      "completed_at": "2026-12-30T18:31:24Z",
+      "conclusion": "success",
+      "name": "Complete job",
+      "number": 23,
+      "started_at": "2026-12-30T18:31:24Z",
+      "status": "completed"
+    }
+  ]
+}

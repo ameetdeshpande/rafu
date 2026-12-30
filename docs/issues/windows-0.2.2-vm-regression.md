@@ -81,3 +81,5 @@ Before release, verify first launch without the runtime on fresh x64 and ARM64 i
 
 - ZIP SHA-256 `40fd91c05c92293922c0e6175e29c7e9d28185206158a9e4886879f1f2857e75`
 - EXE SHA-256 `cb976ba200016f637ee562a192e931fed4e13372725d6da701c4c934a6c42d29`
+
+See the [0.2.3 verification report and guest retest steps](windows-0.2.3-qa.md) for the next build.
