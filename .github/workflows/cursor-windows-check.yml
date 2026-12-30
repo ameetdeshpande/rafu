@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   cursor:
-    if: github.repository == 'ameetdeshpande/rafu' && github.event.before == 'd7b4f4fa495d1ce8edf4b40a09cb312d87cb2ab4'
+    if: github.repository == 'ameetdeshpande/rafu' && github.event.before == '949ba14b6d9062b29c1838a651ce0740be78997e'
     runs-on: windows-2022
     timeout-minutes: 30
     env:
@@ -51,13 +51,18 @@ jobs:
         run: |
           $env:CARGO_TERM_COLOR = 'never'
           if (-not (Test-Path -LiteralPath $env:RAFU_TEST_CURSOR_CMD)) { throw 'Missing CLI location' }
-          cargo test --locked --release --message-format=short cursor_terminal_package -- --ignored --nocapture 2>&1 |
-            Tee-Object -Variable result
-          if ($LASTEXITCODE -or -not ($result -match '^test result: ok\. 1 passed')) {
-            $detail = ($result | ForEach-Object { "$_" } | Where-Object {
-              $_ -match 'panicked at|^test result|Expected the pinned|^error|error\[|^  left:|^ right:|Terminal fixture timed out|cursor_terminal_package|^Cursor check'
-            } | Select-Object -First 16) -join ' | '
-            Write-Output "::error::Cursor check failed $detail"
-            exit 1
+          # A desktop launch has no redirected Cargo/test pipes. Give the
+          # Windows GUI subsystem test binary an independent process window.
+          cargo test --locked --release --no-run --message-format=json > "$env:RUNNER_TEMP/test.jsonl"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $bin = Get-Content "$env:RUNNER_TEMP/test.jsonl" | ForEach-Object {
+            $entry = ConvertFrom-Json -InputObject $_
+            if ($entry.executable -and $entry.target.name -eq 'rafu' -and $entry.profile.test) { $entry.executable }
           }
+          if (-not $bin -or @($bin).Count -ne 1) { throw 'Missing test binary' }
+          $name = 'agents::discovery::tests::cursor_terminal_package'
+          $tests = & $bin --ignored --list
+          if (-not ($tests -contains "$name`: test")) { throw 'Missing Cursor test' }
+          $child = Start-Process -FilePath $bin -ArgumentList @('--ignored','--exact',$name) -Wait -PassThru
+          if ($child.ExitCode) { throw "Standalone test exited $($child.ExitCode)" }
           Write-Output '::notice::Real Windows Cursor CLI printed the pinned version and exited successfully for version and help in Rafu ConPTY. Unicode project. No login or model request.'

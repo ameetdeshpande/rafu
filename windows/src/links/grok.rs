@@ -47,8 +47,11 @@ impl Profile {
         file.write_all(definition(exe).as_bytes())?;
         drop(file);
         // A shared agent leader would have a different process environment.
-        cmd.args(["--no-leader", "--agent"]);
-        cmd.arg(&profile.0);
+        // The 2.0.31 unified background service rejects --agent on real
+        // interactive starts, even when --version accepts it. Use Grok's
+        // process-local fallback. Existing explicit agent settings win.
+        cmd.arg("--no-leader");
+        cmd.env("GROK_AGENT", &profile.0);
         Ok(profile)
     }
 }
@@ -74,8 +77,8 @@ mod tests {
             let profile = Profile::prepare(exe, &mut cmd).unwrap();
             assert_eq!(cmd.get_argv()[2], "gpt-6.2-sol");
             assert_eq!(cmd.get_argv()[3], "--no-leader");
-            assert_eq!(cmd.get_argv()[4], "--agent");
-            assert_eq!(cmd.get_argv()[5], profile.0);
+            assert_eq!(cmd.get_argv().len(), 4);
+            assert_eq!(cmd.get_env("GROK_AGENT"), Some(profile.0.as_os_str()));
             profile
         };
         let first = make();

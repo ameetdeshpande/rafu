@@ -141,7 +141,8 @@ jobs:
       - name: Download the published archive for verification
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
-          name: ${{ env.PACKAGE }}
+          artifact-ids: ${{ steps.upload.outputs.artifact-id }}
+          merge-multiple: true
           path: ${{ runner.temp }}/Extracted Rafu
 
       - name: Verify downloaded package and loader in both shells

@@ -78,7 +78,7 @@ impl board::Sheet {
             }
         };
         let arrow = if activity.is_some() || !e.message {
-            "→"
+            "to"
         } else {
             "↔"
         };
@@ -610,6 +610,81 @@ mod tests {
             labels.push(label);
             assert!(cards[pair[0]].contains(path.points[0]));
             assert!(cards[pair[1]].contains(path.points[3]));
+        }
+    }
+
+    #[test]
+    fn three_roles_fit_in_a_row_and_triangle_with_full_message_labels() {
+        let view = Rect::from_min_size(Pos2::ZERO, vec2(1004., 502.));
+        let mut app = App {
+            viewport: view.size(),
+            ..App::default()
+        };
+        for (i, name) in ["Builder", "Tester", "Review and docs"]
+            .into_iter()
+            .enumerate()
+        {
+            app.add(Content::Terminal(Shell::Command), String::new());
+            app.board.cards[i].identity = Some(
+                serde_json::from_value(serde_json::json!({
+                    "tool":if i==0 {"Claude"} else {"Grok"}, "role":name,"profile":"",
+                    "role_model":if i==2 {"gpt-6.2-sol"} else {""}
+                }))
+                .unwrap(),
+            );
+        }
+        for [from, to] in [[0, 1], [0, 2], [1, 2]] {
+            app.board.edges.push(Edge {
+                from,
+                to,
+                label: "Test cases".into(),
+                message: true,
+            });
+        }
+        for triangle in [false, true] {
+            if triangle {
+                app.board.cards[2].pos = [416., 500.];
+            }
+            app.board.fit(view.size());
+            let card_rects: Vec<_> = app
+                .board
+                .cards
+                .iter()
+                .map(|c| bounds(c, app.board.offset.into(), app.board.zoom))
+                .collect();
+            let mut occupied = vec![Rect::from_min_size(
+                view.left_bottom() + vec2(12., -40.),
+                vec2(440., 28.),
+            )];
+            for e in &app.board.edges {
+                let path = route(&card_rects, e, view, &occupied, vec2(235., 42.));
+                let label = path
+                    .label
+                    .unwrap_or_else(|| panic!("missing badge {e:?}, triangle {triangle}"));
+                for segment in path.points.windows(2) {
+                    assert!(!card_rects.iter().any(|c| {
+                        c.shrink(0.2)
+                            .intersects(Rect::from_two_pos(segment[0], segment[1]))
+                    }));
+                }
+                assert!(
+                    !occupied
+                        .iter()
+                        .chain(&card_rects)
+                        .any(|r| r.intersects(label))
+                );
+                occupied.push(label);
+            }
+            assert!(
+                app.board
+                    .link_description(&app.board.edges[1])
+                    .contains("Review and docs")
+            );
+            assert!(
+                app.board.cards[2]
+                    .terminal_title(Shell::Command)
+                    .contains("gpt-6.2-sol")
+            );
         }
     }
 
