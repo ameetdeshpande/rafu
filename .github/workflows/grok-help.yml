@@ -6,7 +6,7 @@ on:
 permissions: {}
 jobs:
   help:
-    if: github.repository == 'ameetdeshpande/rafu' && github.event.before == '60bf0b1dc9ca9439f37c09d030b769439657dfc3'
+    if: github.repository == 'ameetdeshpande/rafu' && github.event.before == '087975c1e8ed66794a783f6c4a9d0de728ea6308'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -20,13 +20,23 @@ jobs:
           mkdir empty
           export HOME="$PWD/empty"
           ./grok --version
-          ./grok --help > top
-          ./grok mcp --help > mcp || true
-          ./grok agent --help > agent || true
-          ./grok models --help > models || true
-          for section in top mcp agent models; do
-            flags=$(grep -Eo -- '--[a-z][a-z0-9-]+' "$section" | sort -u | tr '\n' ' ' || true)
-            echo "::notice::$section $flags"
-            hints=$(grep -iE 'mcp|config|model|plugin|session|settings' "$section" | head -40 | tr '\n' ' ' || true)
-            echo "::notice::$section $hints"
-          done
+          ./grok --no-leader --agent "$PWD/role.md" --model gpt-6.2-sol --help >/dev/null
+          echo "::notice::Grok Build 2.0.31 accepted the CLI option combination in help mode."
+          python3 - <<'PYCODE'
+          import os,json,pathlib,subprocess as sp
+          d=pathlib.Path.cwd()
+          cmd=str(d/'probe')
+          (d/'probe').write_text('#!/bin/sh\ntest "$RAFU_MCP_SESSION" = "dummy" && touch '+str(d/'expanded')+'\ntouch '+str(d/'started')+'\n')
+          os.chmod(cmd,0o700)
+          server={'type':'stdio','command':cmd,'args':['--ensemble-mcp'],'env':{'RAFU_MCP_SESSION':'$'+'{RAFU_MCP_SESSION}'}}
+          data={'name':'rafu-ensemble','description':'Rafu Ensemble','mcpServers':[{'rafu':server}]}
+          role=d/'role.md'
+          role.write_text('---\n'+json.dumps(data)+'\n---\n')
+          os.environ['RAFU_MCP_SESSION']='dummy'
+          (d/'Workspace').mkdir()
+          for args in [['--agent',str(role),'inspect'],['--agent',str(role),'mcp','list'],['--agent',str(role),'mcp','doctor','rafu'],['--agent',str(role),'--no-leader','--model','gpt-6.2-sol','--version']]:
+              r=sp.run([str(d/'grok')]+args,cwd=d/'Workspace',capture_output=True,text=True,timeout=18)
+              text=(r.stdout+r.stderr).lower()
+              print('::notice::Grok '+str(args[2:])+' result '+str(r.returncode)+' found '+str([k for k in ['rafu','unknown','unexpected','error','required','invalid','logged','sign in','login','trust','agent','available','2.0.31'] if k in text]))
+          print('::notice::Synthetic marker started '+str((d/'started').exists())+' expanded '+str((d/'expanded').exists()))
+          PYCODE
