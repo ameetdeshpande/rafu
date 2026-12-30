@@ -1,13 +1,16 @@
 //! User-initiated agent terminals, local profile settings and read-only transcripts.
-//! The CLI owns authentication. Only the terminal launcher receives the executable
-//! and argument vector, and no command or transcript is saved in the workspace.
+//! The CLI owns authentication. Grok sign-in checks read only the signed-in
+//! boolean. No command or transcript is saved in the workspace.
 mod discovery;
+mod grok;
 mod setup;
-use discovery::find_executable;
 mod usage;
+use discovery::find_executable;
 
+use crate::folders::local_path;
 use crate::view::{
-    accent_color, button, info_color, primary, secondary_color, success_color, tile_color,
+    Accessible, AccessibleScroll, accent_color, button, info_color, primary, secondary_color,
+    success_color, tile_color,
 };
 use eframe::egui::{self, ComboBox, Label, RichText, ScrollArea, TextEdit, Ui};
 use portable_pty::CommandBuilder;
@@ -35,7 +38,10 @@ enum Tool {
     Cline,
     Kimi,
     Gemini,
+    // Retain the old identifier for saved roles and executable overrides.
+    // A user must explicitly choose Grok before Rafu can run a different CLI.
     Cursor,
+    Grok,
     Antigravity,
 }
 
@@ -47,7 +53,7 @@ impl Tool {
         Self::Cline,
         Self::Kimi,
         Self::Gemini,
-        Self::Cursor,
+        Self::Grok,
         Self::Antigravity,
     ];
 
@@ -59,7 +65,8 @@ impl Tool {
             Self::Cline => "Cline",
             Self::Kimi => "Kimi",
             Self::Gemini => "Gemini CLI",
-            Self::Cursor => "Cursor",
+            Self::Cursor => "Cursor (legacy)",
+            Self::Grok => "Grok Build",
             Self::Antigravity => "Antigravity",
         }
     }
@@ -73,8 +80,13 @@ impl Tool {
             Self::Kimi => "kimi",
             Self::Gemini => "gemini",
             Self::Cursor => "cursor-agent",
+            Self::Grok => "grok",
             Self::Antigravity => "agy",
         }
+    }
+
+    fn model_option(self) -> bool {
+        !matches!(self, Self::Kimi | Self::Grok | Self::Cursor)
     }
 
     fn config(self) -> Option<&'static str> {
@@ -268,6 +280,7 @@ struct Team {
 #[derive(Default, Clone, Serialize, Deserialize)]
 #[serde(default)]
 struct Settings {
+    first_agent: Tool,
     profiles: Vec<Profile>,
     models: BTreeMap<Tool, String>,
     efforts: BTreeMap<Tool, String>,
@@ -459,20 +472,6 @@ fn install_dirs(root: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-// Automatic executable discovery must not connect to UNC shares on PATH.
-fn local_path(path: &Path) -> bool {
-    #[cfg(windows)]
-    {
-        use std::path::{Component, Prefix};
-        path.is_absolute()
-            && matches!(path.components().next(),Some(Component::Prefix(p)) if matches!(p.kind(),Prefix::Disk(_)|Prefix::VerbatimDisk(_)))
-    }
-    #[cfg(not(windows))]
-    {
-        path.is_absolute()
-    }
-}
-
 fn trusted_file(path: &Path, root: &Path) -> bool {
     local_path(path)
         && path.is_file()
@@ -494,6 +493,7 @@ fn valid_id(text: &str) -> bool {
 enum Action<'a> {
     Start,
     Version,
+    Help,
     Models,
     SignIn,
     Status,
@@ -504,10 +504,11 @@ fn arguments(choice: &Choice, action: Action<'_>) -> Result<Vec<String>, String>
     let mut args = Vec::new();
     let tool = choice.tool;
     if tool.unsupported() {
-        return Err("Cursor Agent has no verified Windows launch command.".into());
+        return Err("This saved role uses Cursor. Select Grok Build or another CLI in Ensembles and save the lineup.".into());
     }
     match action {
         Action::Version => return Ok(vec!["--version".into()]),
+        Action::Help => return Ok(vec!["--help".into()]),
         Action::SignIn | Action::Status | Action::Models => {
             let verb = match (tool, action) {
                 (Tool::Claude | Tool::OpenCode, Action::SignIn) => ["auth", "login"].as_slice(),
@@ -541,7 +542,7 @@ fn arguments(choice: &Choice, action: Action<'_>) -> Result<Vec<String>, String>
         }
     }
     let model = choice.model.trim();
-    if !model.is_empty() && tool != Tool::Kimi {
+    if !model.is_empty() && tool.model_option() {
         if model.len() > 150
             || model.starts_with('-')
             || !model
@@ -622,7 +623,7 @@ fn launcher(
     action: Action<'_>,
 ) -> Result<Launch, String> {
     let dirs = install_dirs(root);
-    let installed = find_executable(choice.tool, settings, &dirs, root)?;
+    let installed = find_executable(choice.tool, settings, &dirs, root, home().as_deref())?;
     let mut launch = prepare(settings, choice, root, action, installed, &dirs)?;
     if launch.profile.is_none()
         && let Some(key) = choice.tool.config()
@@ -713,6 +714,7 @@ pub(super) struct Agents {
     notice: String,
     history: History,
     check: setup::Check,
+    grok: grok::Account,
 }
 
 impl Agents {
@@ -730,7 +732,12 @@ impl Agents {
         let dirs = install_dirs(root);
         self.detected = Tool::ALL
             .into_iter()
-            .map(|tool| (tool, find_executable(tool, &self.settings, &dirs, root)))
+            .map(|tool| {
+                (
+                    tool,
+                    find_executable(tool, &self.settings, &dirs, root, home().as_deref()),
+                )
+            })
             .collect();
         self.select(self.choice.tool);
     }
@@ -738,6 +745,7 @@ impl Agents {
     fn select(&mut self, tool: Tool) {
         self.choice = self.settings.choice(tool);
         self.check = Default::default();
+        self.grok = Default::default();
         self.binary = self
             .settings
             .binaries
@@ -752,6 +760,9 @@ impl Agents {
     fn reload(&mut self, root: &Path) {
         match Settings::load() {
             Ok((settings, baseline)) => {
+                if !self.initialized && Tool::ALL.contains(&settings.first_agent) {
+                    self.choice.tool = settings.first_agent;
+                }
                 self.settings = settings;
                 self.baseline = baseline;
                 self.notice.clear();
@@ -782,6 +793,11 @@ impl Agents {
         if !self.initialized {
             self.reload(root);
         }
+        // egui lays out a horizontal row before it knows the height of the
+        // last control. Give buttons, pickers and edits the same line box.
+        ui.spacing_mut().interact_size.y = CONTROL_HEIGHT;
+        ui.spacing_mut().button_padding.y = 5.;
+        ui.spacing_mut().item_spacing.y = 7.;
         ui.horizontal_wrapped(|ui| {
             for (page, label) in [
                 (Page::Profiles, "Agents"),
@@ -823,13 +839,17 @@ impl Agents {
                         &mut launches,
                     ),
                 }
-            });
+            })
+            .name_scrollbars(ui, "Agents");
         launches
     }
 
     fn launch(&mut self, root: &Path, action: Action<'_>, launches: &mut Vec<Launch>) {
         match launcher(&self.settings, &self.choice, root, action) {
             Ok(launch) => {
+                if self.choice.tool == Tool::Grok && launch.interactive {
+                    self.grok = Default::default();
+                }
                 self.notice.clear();
                 launches.push(launch);
             }
@@ -870,14 +890,21 @@ impl Agents {
                         } else {
                             secondary_color()
                         },
-                        if tool.unsupported() {
-                            "Native launch unavailable in Rafu"
-                        } else if available {
-                            "Terminal ready"
+                        if available {
+                            "CLI detected"
                         } else {
                             "Terminal unavailable"
                         },
                     );
+                    if tool == self.settings.first_agent {
+                        ui.small("Shown first");
+                    } else if ui.button("Show first")
+                        .on_hover_text("Select this agent when you next open Agents. No terminal will start.")
+                        .clicked() {
+                        let mut settings = self.settings.clone();
+                        settings.first_agent = tool;
+                        self.save(settings);
+                    }
                 });
                 if let Some(Ok(exe)) = self.detected.get(&tool) {
                     if let Some(arch) = exe.arch {
@@ -900,9 +927,6 @@ impl Agents {
                     }
                     setup::guidance(ui, tool, self.settings.binaries.contains_key(&tool));
                 }
-                if tool.unsupported() {
-                    return;
-                }
                 if matches!(tool, Tool::Codex | Tool::Claude) {
                     let native = matches!(self.detected.get(&tool), Some(Ok(exe)) if exe.entry.is_none());
                     if native {
@@ -916,8 +940,8 @@ impl Agents {
                 ui.add_space(8.);
                 if tool.config().is_some() {
                     ui.horizontal_wrapped(|ui| {
-                        ui.label("Account");
-                        profile_picker(ui, &self.settings, &mut self.choice);
+                        field_label(ui, "Account");
+                        profile_picker(ui, &self.settings, &mut self.choice, "Account");
                         if button(ui, "+ Profile", false).clicked() {
                             self.new_profile = true;
                         }
@@ -945,16 +969,11 @@ impl Agents {
                     self.check
                         .show(ui, &self.settings, &mut self.choice, root, &mut self.notice);
                 }
-                if tool != Tool::Kimi {
-                    ui.horizontal_wrapped(|ui| launch_options(ui, &mut self.choice));
+                if tool.model_option() {
+                    launch_options(ui, &mut self.choice);
                     ui.horizontal_wrapped(|ui| {
-                        ui.label("Model");
-                        ui.add(
-                            TextEdit::singleline(&mut self.choice.model)
-                                .desired_width(200.)
-                                .char_limit(150)
-                                .hint_text("CLI default"),
-                        );
+                        field_label(ui, "Model");
+                        field(ui, "Model", &mut self.choice.model, "CLI default", 150, PICKER_WIDTH);
                         if ui.button("Save default").clicked() {
                             match arguments(&self.choice, Action::Start) {
                                 Ok(_) => {
@@ -991,6 +1010,11 @@ impl Agents {
                         {
                             self.launch(root, Action::Version, launches);
                         }
+                        if tool == Tool::Grok && button(ui, "CLI help", false)
+                            .on_hover_text("Show the installed Grok Build command options with --help")
+                            .clicked() {
+                            self.launch(root, Action::Help, launches);
+                        }
                         for (label,action) in [("Sign in",Action::SignIn),("Check sign-in",Action::Status),("List models",Action::Models)]{
                             if arguments(&self.choice,action).is_ok() && button(ui,label,false)
                                 .on_hover_text("Run this CLI action in a terminal. The CLI may contact its provider.").clicked(){
@@ -999,10 +1023,12 @@ impl Agents {
                         }
                     });
                 });
-                if tool==Tool::OpenCode {
+                if tool == Tool::OpenCode {
                     ui.label("OpenCode can share a background service between clients. Rafu stops only the normal client. Use Start private session to close its server with the terminal. Fresh agent starts a normal client.");
                 }
-                if available {
+                if tool == Tool::Grok && let Some(Ok(exe)) = self.detected.get(&tool) {
+                    self.grok.show(ui, &self.settings, &exe.program, root);
+                } else if available {
                     ui.small("Sign in using the CLI in its visible terminal.");
                 }
                 if matches!(
@@ -1033,9 +1059,9 @@ impl Agents {
                     });
                 }
                 ui.add_space(6.);
-                if button(ui, "Add to ensemble", false).clicked() {
+                if button(ui, "Add to Ensemble", false).clicked() {
                     if self.team.roles.len() >= MAX_TERMINALS {
-                        self.notice = "Use up to ten terminals per ensemble.".into();
+                        self.notice = "Use up to ten terminals per Ensemble.".into();
                     } else {
                         self.team.roles.push(Role {
                             title: String::new(),
@@ -1045,9 +1071,6 @@ impl Agents {
                     }
                 }
             });
-        if tool.unsupported() {
-            return;
-        }
         ui.add_space(10.);
         ui.collapsing("Executable location", |ui| {
             ui.label(
@@ -1057,11 +1080,7 @@ impl Agents {
                 ui.small(format!("You can also select {}.cmd from a global npm installation. Rafu uses the package directly and never runs the script.", tool.exe()));
             }
             ui.horizontal_wrapped(|ui| {
-                ui.add(
-                    TextEdit::singleline(&mut self.binary)
-                        .desired_width(315.)
-                        .hint_text("Automatic"),
-                );
+                field(ui, "Executable location", &mut self.binary, "Automatic", 32767, 315.);
                 #[cfg(windows)]
                 if ui.button("Browse").clicked()
                     && let Some(path) = rfd::FileDialog::new()
@@ -1076,7 +1095,7 @@ impl Agents {
                         settings.binaries.remove(&tool);
                     } else {
                         settings.binaries.insert(tool, self.binary.trim().into());
-                        if let Err(reason) = find_executable(tool, &settings, &install_dirs(root), root) {
+                        if let Err(reason) = find_executable(tool, &settings, &install_dirs(root), root, home().as_deref()) {
                             self.notice = reason;
                             return;
                         }
@@ -1090,16 +1109,22 @@ impl Agents {
     }
 
     fn add_profile(&mut self, ui: &mut Ui, root: &Path) {
-        ui.add(
-            TextEdit::singleline(&mut self.profile_name)
-                .char_limit(40)
-                .hint_text("Account name"),
+        field(
+            ui,
+            "Account name",
+            &mut self.profile_name,
+            "Account name",
+            40,
+            310.,
         );
         ui.horizontal_wrapped(|ui| {
-            ui.add(
-                TextEdit::singleline(&mut self.profile_dir)
-                    .desired_width(310.)
-                    .hint_text("Existing configuration folder"),
+            field(
+                ui,
+                "Configuration folder",
+                &mut self.profile_dir,
+                "Existing configuration folder",
+                32767,
+                310.,
             );
             #[cfg(windows)]
             if ui.button("Browse").clicked()
@@ -1145,7 +1170,7 @@ impl Agents {
 
     fn ensemble(&mut self, ui: &mut Ui, root: &Path, launches: &mut Vec<Launch>) {
         ui.heading("Ensembles");
-        ui.label("Open independent interactive sessions together in this ensemble.");
+        ui.label("Open independent interactive sessions together in this Ensemble.");
         ui.add_space(8.);
         ui.horizontal_wrapped(|ui| {
             for team in &self.settings.teams {
@@ -1153,21 +1178,24 @@ impl Agents {
                     self.team = team.clone();
                 }
             }
-            if ui.button("New ensemble").clicked() {
+            if ui.button("New Ensemble").clicked() {
                 self.team = Team::default();
             }
         });
         ui.horizontal_wrapped(|ui| {
-            ui.add(
-                TextEdit::singleline(&mut self.team.name)
-                    .hint_text("Ensemble name")
-                    .char_limit(40),
+            field(
+                ui,
+                "Ensemble name",
+                &mut self.team.name,
+                "Ensemble name",
+                40,
+                210.,
             );
             if ui.button("Save lineup").clicked() {
                 let mut settings = self.settings.clone();
                 self.team.name = self.team.name.trim().to_owned();
                 if self.team.name.is_empty() || self.team.roles.is_empty() {
-                    self.notice = "Name the ensemble and add at least one terminal.".into();
+                    self.notice = "Name the Ensemble and add at least one terminal.".into();
                 } else {
                     settings
                         .teams
@@ -1190,31 +1218,9 @@ impl Agents {
         let mut remove = None;
         for (i, role) in self.team.roles.iter_mut().enumerate() {
             ui.push_id(i, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.colored_label(info_color(), format!("{}.", i + 1));
-                    ui.add(
-                        TextEdit::singleline(&mut role.title)
-                            .desired_width(115.)
-                            .hint_text("Role name")
-                            .char_limit(40),
-                    );
-                    tool_picker(ui, &self.settings, &mut role.choice);
-                    if role.choice.tool.config().is_some() {
-                        profile_picker(ui, &self.settings, &mut role.choice);
-                    }
-                    if role.choice.tool != Tool::Kimi {
-                        ui.add(
-                            TextEdit::singleline(&mut role.choice.model)
-                                .desired_width(120.)
-                                .hint_text("CLI default")
-                                .char_limit(150),
-                        );
-                        launch_options(ui, &mut role.choice);
-                    }
-                    if ui.button("Remove").clicked() {
-                        remove = Some(i);
-                    }
-                });
+                if role_controls(ui, i + 1, &self.settings, role) {
+                    remove = Some(i);
+                }
             });
         }
         if let Some(i) = remove {
@@ -1226,7 +1232,7 @@ impl Agents {
             .iter()
             .any(|role| role.choice.tool.unsupported());
         if unsupported {
-            ui.label("Cursor Agent has no verified native Windows setup. Choose another CLI or remove the role before starting this lineup.");
+            ui.label("A saved role uses Cursor. Select Grok Build or another CLI for that role before starting this lineup.");
         }
         ui.add_space(10.);
         ui.horizontal_wrapped(|ui| {
@@ -1268,62 +1274,178 @@ impl Agents {
     }
 }
 
+const CONTROL_HEIGHT: f32 = 32.;
+const PICKER_WIDTH: f32 = 158.;
+
+fn field_label(ui: &mut Ui, name: &str) {
+    ui.add_sized(
+        [68., CONTROL_HEIGHT],
+        Label::new(name).halign(egui::Align::Min),
+    );
+}
+
+fn field(ui: &mut Ui, name: &str, text: &mut String, hint: &str, limit: usize, width: f32) {
+    let response = ui.add(
+        TextEdit::singleline(text)
+            .min_size(egui::vec2(width, CONTROL_HEIGHT))
+            .desired_width(width - 14.)
+            .margin(egui::Margin::symmetric(7, 3))
+            .vertical_align(egui::Align::Center)
+            .char_limit(limit)
+            .hint_text(hint),
+    );
+    response.named(name);
+}
+
+fn picker(ui: &mut Ui, label: &str, selected: String, options: impl FnOnce(&mut Ui)) {
+    // A ComboBox width alone is only a minimum. Constrain the child so a
+    // long profile name cannot displace the columns to its right.
+    ui.allocate_ui_with_layout(
+        egui::vec2(PICKER_WIDTH, CONTROL_HEIGHT),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            let response = ComboBox::from_id_salt(label)
+                .width(PICKER_WIDTH)
+                .truncate()
+                .selected_text(&selected)
+                .show_ui(ui, options)
+                .response;
+            response
+                .ctx
+                .accesskit_node_builder(response.id, |node| node.set_value(selected.as_str()));
+            response.named(label).on_hover_text(selected);
+        },
+    );
+}
+
+fn option_picker(ui: &mut Ui, label: &str, value: &mut String, options: &[&str]) {
+    let selected = if value.is_empty() {
+        "CLI default".to_owned()
+    } else {
+        value.clone()
+    };
+    picker(ui, label, selected, |ui| {
+        ui.selectable_value(value, String::new(), "CLI default");
+        for &option in options {
+            ui.selectable_value(value, option.to_owned(), option);
+        }
+    });
+}
+
 fn launch_options(ui: &mut Ui, choice: &mut Choice) {
     for (label, value, choices) in [
         ("Effort", &mut choice.effort, choice.tool.efforts()),
         ("Mode", &mut choice.mode, choice.tool.modes()),
     ] {
-        if choices.is_empty() {
-            continue;
-        }
-        ui.label(label);
-        ComboBox::from_id_salt(label)
-            .selected_text(if value.is_empty() {
-                "CLI default"
-            } else {
-                value.as_str()
-            })
-            .show_ui(ui, |ui| {
-                ui.selectable_value(value, String::new(), "CLI default");
-                for &option in choices {
-                    ui.selectable_value(value, option.to_owned(), option);
-                }
+        if !choices.is_empty() {
+            ui.horizontal(|ui| {
+                field_label(ui, label);
+                option_picker(ui, label, value, choices);
             });
+        }
     }
 }
 
-fn tool_picker(ui: &mut Ui, settings: &Settings, choice: &mut Choice) {
-    ComboBox::from_id_salt("agent")
-        .selected_text(choice.tool.title())
-        .show_ui(ui, |ui| {
-            for tool in Tool::ALL {
-                if tool.unsupported() {
-                    continue;
-                }
-                if ui
-                    .selectable_label(tool == choice.tool, tool.title())
-                    .clicked()
-                {
-                    *choice = settings.choice(tool);
-                }
+fn tool_picker(ui: &mut Ui, settings: &Settings, choice: &mut Choice, name: &str) {
+    picker(ui, name, choice.tool.title().into(), |ui| {
+        for tool in Tool::ALL {
+            if ui
+                .selectable_label(tool == choice.tool, tool.title())
+                .clicked()
+            {
+                *choice = settings.choice(tool);
             }
-        });
+        }
+    });
 }
 
-fn profile_picker(ui: &mut Ui, settings: &Settings, choice: &mut Choice) {
-    let name = if choice.profile.is_empty() {
-        "Default"
+fn profile_picker(ui: &mut Ui, settings: &Settings, choice: &mut Choice, label: &str) {
+    let selected = if choice.profile.is_empty() {
+        "Default".to_owned()
     } else {
-        choice.profile.as_str()
+        choice.profile.clone()
     };
-    ComboBox::from_id_salt("account")
-        .selected_text(name)
-        .show_ui(ui, |ui| {
-            ui.selectable_value(&mut choice.profile, String::new(), "Default");
-            for p in settings.profiles.iter().filter(|p| p.tool == choice.tool) {
-                ui.selectable_value(&mut choice.profile, p.name.clone(), &p.name);
-            }
+    picker(ui, label, selected, |ui| {
+        ui.selectable_value(&mut choice.profile, String::new(), "Default");
+        for p in settings.profiles.iter().filter(|p| p.tool == choice.tool) {
+            ui.selectable_value(&mut choice.profile, p.name.clone(), &p.name);
+        }
+    });
+}
+
+fn role_controls(ui: &mut Ui, number: usize, settings: &Settings, role: &mut Role) -> bool {
+    let mut remove = false;
+    egui::Frame::new()
+        .fill(tile_color())
+        .inner_margin(10)
+        .corner_radius(8)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            // Keep a logical group together on wrap. Fixed width cells align
+            // equivalent controls across roles with different provider options.
+            ui.horizontal_wrapped(|ui| {
+                let mut cell = |caption: &str, draw: &mut dyn FnMut(&mut Ui, &str)| {
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(PICKER_WIDTH, CONTROL_HEIGHT + 24.),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            ui.set_width(PICKER_WIDTH);
+                            ui.small(caption);
+                            draw(ui, &format!("Terminal {number} {caption}"));
+                        },
+                    );
+                };
+                cell("Role", &mut |ui, name| {
+                    field(ui, name, &mut role.title, "Role name", 40, PICKER_WIDTH)
+                });
+                cell("Agent", &mut |ui, name| {
+                    tool_picker(ui, settings, &mut role.choice, name)
+                });
+                if role.choice.tool.model_option() {
+                    cell("Model", &mut |ui, name| {
+                        field(
+                            ui,
+                            name,
+                            &mut role.choice.model,
+                            "CLI default",
+                            150,
+                            PICKER_WIDTH,
+                        )
+                    });
+                }
+                for (label, value, choices) in [
+                    (
+                        "Effort",
+                        &mut role.choice.effort,
+                        role.choice.tool.efforts(),
+                    ),
+                    ("Mode", &mut role.choice.mode, role.choice.tool.modes()),
+                ] {
+                    if !choices.is_empty() {
+                        cell(label, &mut |ui, name| {
+                            option_picker(ui, name, value, choices)
+                        });
+                    }
+                }
+                if role.choice.tool.config().is_some() {
+                    cell("Account", &mut |ui, name| {
+                        profile_picker(ui, settings, &mut role.choice, name)
+                    });
+                }
+                ui.allocate_ui_with_layout(
+                    egui::vec2(90., CONTROL_HEIGHT + 24.),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        ui.small(format!("Terminal {number}"));
+                        let action = ui
+                            .button("Remove")
+                            .named(&format!("Remove terminal {number}"));
+                        remove = action.clicked();
+                    },
+                );
+            });
         });
+    remove
 }
 
 const SAMPLE: u64 = 128 * 1024;
@@ -2014,7 +2136,7 @@ impl History {
                 }
             }
             if self.choice.tool.config().is_some() {
-                profile_picker(ui, settings, &mut self.choice);
+                profile_picker(ui, settings, &mut self.choice, "Account");
             }
             if self.choice != before {
                 *self = Self {
@@ -2094,15 +2216,17 @@ impl History {
             let mut back = false;
             ui.collapsing("Resume options", |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label("Model");
-                    ui.add(
-                        TextEdit::singleline(&mut self.choice.model)
-                            .desired_width(175.)
-                            .hint_text("Session default")
-                            .char_limit(150),
+                    field_label(ui, "Model");
+                    field(
+                        ui,
+                        "Resume model",
+                        &mut self.choice.model,
+                        "Session default",
+                        150,
+                        PICKER_WIDTH,
                     );
-                    launch_options(ui, &mut self.choice);
                 });
+                launch_options(ui, &mut self.choice);
             });
             ui.horizontal_wrapped(|ui| {
                 back = button(ui, "All sessions", false).clicked();
@@ -2215,8 +2339,13 @@ impl History {
                 ui.add_space(8.);
             }
         }
-        ui.add(
-            TextEdit::singleline(&mut self.filter).hint_text("Filter by title, UTC date or model"),
+        field(
+            ui,
+            "Filter sessions",
+            &mut self.filter,
+            "Filter by title, UTC date or model",
+            512,
+            320.,
         );
         let query = self.filter.trim().to_lowercase();
         if usage {
@@ -2346,13 +2475,9 @@ mod tests {
         for tool in Tool::ALL {
             let mut c = options(tool);
             c.model = "vendor/model.test-2".into();
-            if tool == Tool::Cursor {
-                assert!(arguments(&c, Action::Start).is_err());
-                continue;
-            }
             let args = arguments(&c, Action::Start).unwrap();
             match tool {
-                Tool::Kimi => assert!(args.is_empty()),
+                Tool::Kimi | Tool::Grok => assert!(args.is_empty()),
                 Tool::Cline => assert_eq!(args, ["--tui", "--model", "vendor/model.test-2"]),
                 _ => assert_eq!(args, ["--model", "vendor/model.test-2"]),
             }
@@ -2584,6 +2709,163 @@ broken"#;
         assert_eq!(limits.len(), 1);
         assert_eq!(limits[0].used, 42.5);
         assert_eq!(limits[0].minutes, 300);
+    }
+
+    #[test]
+    fn setup_controls_are_named_and_aligned_at_windows_display_scales() {
+        for scale in [1., 1.5, 2.] {
+            for width in [420., 860., 1280.] {
+                let ctx = egui::Context::default();
+                ctx.enable_accesskit();
+                crate::view::theme(&ctx);
+                let mut app = Agents {
+                    initialized: true,
+                    ..Default::default()
+                };
+                app.choice.profile = "W".repeat(40);
+                app.team.roles.push(Role {
+                    title: "W".repeat(40),
+                    choice: app.choice.clone(),
+                });
+                app.team.roles.push(Role {
+                    title: "Reviewer".into(),
+                    choice: options(Tool::Antigravity),
+                });
+                let render = |app: &mut Agents| {
+                    let mut input = egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(width, 1000.),
+                        )),
+                        ..Default::default()
+                    };
+                    input
+                        .viewports
+                        .get_mut(&egui::ViewportId::ROOT)
+                        .unwrap()
+                        .native_pixels_per_point = Some(scale);
+                    ctx.run(input, |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            assert!(app.show(ui, Path::new("project")).is_empty());
+                        });
+                    })
+                    .platform_output
+                    .accesskit_update
+                    .unwrap()
+                };
+                let bounds = |tree: &egui::accesskit::TreeUpdate, name: &str| {
+                    let rect = tree
+                        .nodes
+                        .iter()
+                        .find(|(_, node)| node.label() == Some(name))
+                        .unwrap_or_else(|| panic!("Missing {name}"))
+                        .1
+                        .bounds()
+                        .unwrap();
+                    assert!(
+                        rect.x0 >= 0. && rect.x1 <= width as f64,
+                        "{name} {rect:?} width {width} scale {scale}"
+                    );
+                    assert!(
+                        (rect.height() - CONTROL_HEIGHT as f64).abs() <= 1.,
+                        "{name} {rect:?} scale {scale}"
+                    );
+                    rect
+                };
+                let profile = render(&mut app);
+                let account = bounds(&profile, "Account");
+                for name in ["Effort", "Mode", "Model"] {
+                    let rect = bounds(&profile, name);
+                    assert!(
+                        (rect.x0 - account.x0).abs() <= 1.,
+                        "{name} {rect:?} account {account:?}"
+                    );
+                }
+                app.page = Page::Ensembles;
+                let ensemble = render(&mut app);
+                bounds(&ensemble, "Ensemble name");
+                let role = bounds(&ensemble, "Terminal 1 Role");
+                for caption in ["Role", "Agent", "Model", "Effort"] {
+                    let first = bounds(&ensemble, &format!("Terminal 1 {caption}"));
+                    let second = bounds(&ensemble, &format!("Terminal 2 {caption}"));
+                    assert!((first.x0 - second.x0).abs() <= 1., "Unaligned {caption}");
+                }
+                let mut prev = role;
+                for name in [
+                    "Terminal 1 Agent",
+                    "Terminal 1 Model",
+                    "Terminal 1 Effort",
+                    "Terminal 1 Mode",
+                    "Terminal 1 Account",
+                    "Remove terminal 1",
+                ] {
+                    let rect = bounds(&ensemble, name);
+                    if rect.y0 < prev.y1 {
+                        assert!(
+                            rect.x0 >= prev.x1 && (prev.y0 - rect.y0).abs() <= 1.,
+                            "{name} {rect:?} after {prev:?}"
+                        );
+                    } else {
+                        assert!(
+                            width < 1280. && (rect.x0 - role.x0).abs() <= 1.,
+                            "{name} {rect:?} width {width}"
+                        );
+                    }
+                    prev = rect;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn grok_panel_exposes_explicit_launch_and_account_actions_without_running_them() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        crate::view::theme(&ctx);
+        let mut app = Agents {
+            initialized: true,
+            ..Default::default()
+        };
+        app.select(Tool::Grok);
+        app.detected.insert(
+            Tool::Grok,
+            Ok(Executable {
+                program: PathBuf::from("fixture/grok.exe"),
+                entry: None,
+                arch: Some("arm64"),
+            }),
+        );
+        let tree = ctx
+            .run(Default::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    assert!(app.show(ui, Path::new("project")).is_empty());
+                });
+            })
+            .platform_output
+            .accesskit_update
+            .unwrap();
+        assert!(matches!(app.grok, grok::Account::Unchecked));
+        for name in [
+            "Start terminal",
+            "Check version",
+            "CLI help",
+            "Check sign-in",
+            "Show first",
+            "Add to Ensemble",
+        ] {
+            assert!(
+                tree.nodes
+                    .iter()
+                    .any(|(_, node)| node.label() == Some(name)),
+                "Missing {name}"
+            );
+        }
+        assert!(
+            !tree
+                .nodes
+                .iter()
+                .any(|(_, node)| node.label().is_some_and(|s| s.contains("Cursor")))
+        );
     }
 
     #[test]

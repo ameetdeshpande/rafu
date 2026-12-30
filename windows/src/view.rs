@@ -1,6 +1,57 @@
 use super::*;
 pub use crate::appearance::*;
 mod fonts;
+mod tabs;
+
+/// Name an existing control without changing its role, value or selection.
+pub(crate) trait Accessible {
+    fn named(self, label: &str) -> Self;
+}
+impl Accessible for Response {
+    fn named(self, label: &str) -> Self {
+        self.ctx
+            .accesskit_node_builder(self.id, |node| node.set_label(label));
+        self
+    }
+}
+
+/// egui 0.33 adds focusable widgets for the drag area and scrollbar handles
+/// when the content overflows. Name only the widgets it actually created.
+pub(crate) trait AccessibleScroll {
+    fn name_scrollbars(self, ui: &Ui, name: &str) -> Self;
+}
+impl<R> AccessibleScroll for eframe::egui::scroll_area::ScrollAreaOutput<R> {
+    fn name_scrollbars(self, ui: &Ui, name: &str) -> Self {
+        use eframe::egui::accesskit::{Orientation, Role};
+        let ctx = ui.ctx();
+        let area = self.id.with("area");
+        if ctx.read_response(area).is_some() {
+            ctx.accesskit_node_builder(area, |node| {
+                node.set_role(Role::ScrollView);
+                node.set_label(name);
+            });
+        }
+        for (axis, orientation, direction) in [
+            (0usize, Orientation::Horizontal, "horizontal"),
+            (1, Orientation::Vertical, "vertical"),
+        ] {
+            let id = self.id.with(axis);
+            if ctx.read_response(id).is_some() {
+                ctx.accesskit_node_builder(id, |node| {
+                    node.set_role(Role::ScrollBar);
+                    node.set_orientation(orientation);
+                    node.set_label(format!("{name} {direction} scroll bar"));
+                    node.set_numeric_value(self.state.offset[axis] as f64);
+                    node.set_min_numeric_value(0.);
+                    node.set_max_numeric_value(
+                        (self.content_size[axis] - self.inner_rect.size()[axis]).max(0.) as f64,
+                    );
+                });
+            }
+        }
+        self
+    }
+}
 
 pub fn theme(ctx: &Context) {
     fonts::install(ctx);
@@ -250,6 +301,10 @@ impl App {
             )
             .show(ctx, |ui| {
                 ui.horizontal_centered(|ui| {
+                    if ui.available_width() < 910. {
+                        ui.spacing_mut().button_padding.x = 6.;
+                        ui.spacing_mut().item_spacing.x = 4.;
+                    }
                     let (rect, _) = ui.allocate_exact_size(vec2(25., 28.), Sense::hover());
                     mark(ui.painter(), rect.center(), 21.);
                     ui.label(RichText::new("Rafu").size(20.).strong())
@@ -286,6 +341,7 @@ impl App {
                     }
                     if self.root.is_some()
                         && button(ui, "...", false)
+                            .named("Commands")
                             .on_hover_text("Commands   Ctrl+Shift+P")
                             .clicked()
                     {
@@ -380,10 +436,7 @@ impl App {
     fn row(&mut self, ui: &mut Ui, p: &Path, dir: bool, depth: usize, detail: &str) {
         let expanded = self.expanded.contains(p);
         let width = ui.available_width();
-        let (r, response) = ui.allocate_exact_size(
-            vec2(width, if detail.is_empty() { 28. } else { 45. }),
-            Sense::click(),
-        );
+        let (id, r) = ui.allocate_space(vec2(width, if detail.is_empty() { 28. } else { 45. }));
         if !ui.is_rect_visible(r) {
             if expanded && dir {
                 self.folder(ui, p, depth + 1);
@@ -391,7 +444,25 @@ impl App {
             return;
         }
         let active = self.active.is_some_and(|i| self.docs[i].path == p);
-        if response.hovered() || active {
+        let hit = if dir {
+            r
+        } else {
+            r.with_max_x(r.right() - 28.)
+        };
+        let response = ui.interact(hit, id, Sense::click());
+        response.widget_info(|| {
+            WidgetInfo::selected(
+                WidgetType::SelectableLabel,
+                ui.is_enabled(),
+                active,
+                file_name(p),
+            )
+        });
+        if dir {
+            ui.ctx()
+                .accesskit_node_builder(id, |node| node.set_expanded(expanded));
+        }
+        if response.hovered() || response.has_focus() || active {
             ui.painter()
                 .rect_filled(r, 5, if active { border_color() } else { tile_color() });
         }
@@ -424,7 +495,7 @@ impl App {
             text_color(),
         );
         if !detail.is_empty() {
-            painter.text(
+            painter.with_clip_rect(hit).text(
                 c + vec2(16., 18.),
                 Align2::LEFT_CENTER,
                 detail,
@@ -437,13 +508,20 @@ impl App {
             let pin = Rect::from_center_size(r.right_center() - vec2(14., 0.), vec2(26., 26.));
             let add = ui
                 .interact(pin, response.id.with("pin"), Sense::click())
-                .on_hover_text("Add file to Canvas");
+                .on_hover_text("Add file to Ensemble");
+            add.widget_info(|| {
+                WidgetInfo::labeled(
+                    WidgetType::Button,
+                    ui.is_enabled(),
+                    format!("Add {} to Ensemble", file_name(p)),
+                )
+            });
             painter.text(
                 pin.center(),
                 Align2::CENTER_CENTER,
                 "+",
                 FontId::proportional(18.),
-                if add.hovered() {
+                if add.hovered() || add.has_focus() {
                     accent_color()
                 } else {
                     secondary_color()
@@ -488,12 +566,37 @@ impl App {
     }
 
     pub(super) fn side(&mut self, ctx: &Context) {
-        SidePanel::left("side")
+        use eframe::egui::{accesskit, containers::panel::PanelState};
+        const MIN: f32 = 232.;
+        const MAX: f32 = 420.;
+        const STEP: f32 = 12.;
+        let id = Id::new("side");
+        // egui 0.33 exposes the SidePanel grip as an unnamed drag target.
+        let grip = id.with("__resize");
+        if let Some(mut panel) = PanelState::load(ctx, id) {
+            let focused = ctx.memory(|m| m.has_focus(grip));
+            let delta = ctx.input_mut(|input| {
+                let right = input.num_accesskit_action_requests(grip, accesskit::Action::Increment)
+                    + usize::from(focused && input.consume_key(Modifiers::NONE, Key::ArrowRight));
+                let left = input.num_accesskit_action_requests(grip, accesskit::Action::Decrement)
+                    + usize::from(focused && input.consume_key(Modifiers::NONE, Key::ArrowLeft));
+                (right as f32 - left as f32) * STEP
+            });
+            if delta != 0. {
+                panel
+                    .rect
+                    .set_width((panel.rect.width() + delta).clamp(MIN, MAX));
+                ctx.data_mut(|d| d.insert_persisted(id, panel));
+            }
+        }
+        let panel = SidePanel::left(id)
             .default_width(self.session.side_width())
-            .width_range(232.0..=420.)
+            .width_range(MIN..=MAX)
             .frame(Frame::new().fill(panel_color()).inner_margin(12))
             .show(ctx, |ui| {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().button_padding.x = 7.;
+                    ui.spacing_mut().item_spacing.x = 4.;
                     for (m, label) in [
                         (Mode::Files, "Files"),
                         (Mode::Search, "Search"),
@@ -518,6 +621,8 @@ impl App {
                         self.folder_tools(ui);
                     }
                     ui.horizontal(|ui| {
+                        ui.spacing_mut().button_padding = vec2(6., 4.);
+                        ui.spacing_mut().item_spacing.x = 4.;
                         ui.label(
                             RichText::new(if self.mode == Mode::Files {
                                 "EXPLORER"
@@ -546,7 +651,7 @@ impl App {
                                     }
                                 });
                             }
-                            if ui.small_button("Refresh").clicked() {
+                            if ui.button("Refresh").clicked() {
                                 if self.mode == Mode::Files {
                                     self.expanded.clear();
                                     self.tree.clear();
@@ -581,141 +686,25 @@ impl App {
                                 self.row(ui, p, false, 0, &detail);
                             }
                         }
-                    });
+                    })
+                    .name_scrollbars(ui, "Sidebar");
             });
-    }
-
-    fn cycle_tab(&mut self, reverse: bool) {
-        let mut tabs = vec![(None, None)];
-        for (i, c) in self.board.cards.iter().enumerate() {
-            if matches!(c.content, Content::Terminal(_))
-                && self
-                    .board
-                    .groups
-                    .iter()
-                    .all(|g| !g.contains(i) || g.first() == i)
-            {
-                tabs.push((Some(i), None));
+        let width = panel.response.rect.width();
+        ctx.accesskit_node_builder(grip, |node| {
+            node.set_role(accesskit::Role::Splitter);
+            node.set_label("Resize sidebar");
+            node.set_orientation(accesskit::Orientation::Vertical);
+            node.set_numeric_value(width as f64);
+            node.set_min_numeric_value(MIN as f64);
+            node.set_max_numeric_value(MAX as f64);
+            node.set_numeric_value_step(STEP as f64);
+            if width < MAX {
+                node.add_action(accesskit::Action::Increment);
             }
-        }
-        tabs.extend((0..self.docs.len()).map(|i| (None, Some(i))));
-        let terminal = self.expanded_terminal.map(|i| {
-            self.board
-                .groups
-                .iter()
-                .find(|g| g.contains(i))
-                .map_or(i, |g| g.first())
-        });
-        let at = tabs
-            .iter()
-            .position(|v| *v == (terminal, self.active))
-            .unwrap_or(0);
-        (self.expanded_terminal, self.active) =
-            tabs[(at + if reverse { tabs.len() - 1 } else { 1 }) % tabs.len()];
-        self.page = Page::Workbench;
-        self.find = None;
-        if let Some(i) = self.expanded_terminal
-            && let Some(t) = &mut self.board.cards[i].terminal
-        {
-            t.request_focus();
-        }
-    }
-
-    pub(super) fn tabs(&mut self, ui: &mut Ui) {
-        let current = (self.board_generation, self.expanded_terminal, self.active);
-        let reveal = self.revealed_tab != Some(current);
-        self.revealed_tab = Some(current);
-        let tab = |ui: &mut Ui, label: &str, selected: bool| {
-            let r = button(ui, label, selected);
-            r.widget_info(|| {
-                WidgetInfo::selected(WidgetType::SelectableLabel, true, selected, label)
-            });
-            if selected && reveal {
-                r.scroll_to_me(Some(Align::Center));
+            if width > MIN {
+                node.add_action(accesskit::Action::Decrement);
             }
-            r
-        };
-        let mut close = None;
-        ScrollArea::horizontal().id_salt("tabs").show(ui, |ui| {
-            ui.horizontal(|ui| {
-                if tab(
-                    ui,
-                    if self.board_dirty {
-                        "Canvas  •"
-                    } else {
-                        "Canvas"
-                    },
-                    self.active.is_none() && self.expanded_terminal.is_none(),
-                )
-                .on_hover_text("Ctrl+0")
-                .clicked()
-                {
-                    self.expanded_terminal = None;
-                    self.active = None;
-                    self.find = None;
-                }
-                let sheet = &mut self.board.sheet;
-                for (i, c) in sheet.cards.iter_mut().enumerate() {
-                    let group = sheet.groups.iter().find(|g| g.contains(i));
-                    if group.is_some_and(|g| g.first() != i) {
-                        continue;
-                    }
-                    if let Content::Terminal(_) = c.content
-                        && tab(
-                            ui,
-                            &format!(
-                                "{} {}{}",
-                                if group.is_some() { "Group" } else { "Terminal" },
-                                i + 1,
-                                c.identity.as_ref().map_or_else(String::new, |id| format!(
-                                    " · {}",
-                                    id.label().chars().take(36).collect::<String>()
-                                ))
-                            ),
-                            self.expanded_terminal == Some(i)
-                                || group.is_some_and(|g| {
-                                    self.expanded_terminal.is_some_and(|j| g.contains(j))
-                                }),
-                        )
-                        .clicked()
-                    {
-                        self.active = None;
-                        self.find = None;
-                        self.expanded_terminal = Some(i);
-                        if let Some(t) = &mut c.terminal {
-                            t.request_focus();
-                        }
-                    }
-                }
-                for (i, doc) in self.docs.iter().enumerate() {
-                    let label = format!(
-                        "{}{}",
-                        file_name(&doc.path),
-                        if doc.dirty { "  •" } else { "" }
-                    );
-                    let response = tab(ui, &label, self.active == Some(i))
-                        .on_hover_text(doc.path.display().to_string());
-                    if response.clicked() {
-                        self.expanded_terminal = None;
-                        self.active = Some(i);
-                        self.find = None;
-                    }
-                    if ui
-                        .small_button("×")
-                        .on_hover_text("Close   Ctrl+W")
-                        .clicked()
-                        || response.middle_clicked()
-                    {
-                        close = Some(i);
-                    }
-                }
-            });
         });
-        if let Some(i) = close {
-            self.close(ui.ctx(), i);
-        }
-        ui.add_space(4.);
-        ui.separator();
     }
 }
 
@@ -788,7 +777,7 @@ impl eframe::App for App {
                         ui.label(RichText::new("Rafu").size(34.).strong());
                         ui.label(
                             RichText::new(
-                                "Open a repository to edit files and arrange your canvas.",
+                                "Open a repository to edit files and arrange your Ensemble.",
                             )
                             .color(secondary_color())
                             .size(16.),
@@ -808,7 +797,7 @@ impl eframe::App for App {
                         self.open(ctx, path, false);
                     }
                 } else if self.page == Page::Agents {
-                    crate::view::checkbox(ui,&mut self.prepare_links,"Prepare Codex and Claude Code for live links (MCP)").on_hover_text("Applies to new interactive launches in this window. Connect peers and review requests in Terminals. CLI consent may be required.");
+                    self.link_options(ui);
                     for launch in self.agents.show(ui, self.root.as_ref().unwrap()) {
                         self.run_agent(ctx, launch);
                     }
@@ -867,7 +856,7 @@ impl eframe::App for App {
                 } else if matches!(self.confirm, Some(Close::Note(_))) {
                     "Remove this card and its links?"
                 } else if matches!(self.confirm, Some(Close::Window)) {
-                    "Discard all unsaved file and canvas changes?"
+                    "Discard all unsaved file and Ensemble changes?"
                 } else {
                     "Discard changes to this file?"
                 });
@@ -909,6 +898,239 @@ mod tests {
             pressed: true,
             repeat: false,
             modifiers,
+        }
+    }
+    #[test]
+    fn split_editor_and_explorer_name_their_controls() {
+        use eframe::egui::accesskit;
+        let mut app = App {
+            root: Some("repo".into()),
+            active: Some(0),
+            ..Default::default()
+        };
+        let mut rows = Vec::new();
+        for name in ["src/main.rs", "src/view.rs"] {
+            app.docs
+                .push(Document::new(name.into(), "fn main() {}".into()).unwrap());
+            rows.push((PathBuf::from(name), false));
+        }
+        app.tree.insert(PathBuf::new(), Arc::new(rows));
+        let ctx = Context::default();
+        ctx.enable_accesskit();
+        theme(&ctx);
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280., 709.))),
+            events: vec![press(Key::Backslash, Modifiers::COMMAND)],
+            ..Default::default()
+        };
+        let output = ctx.run(input, |ctx| {
+            app.top(ctx);
+            app.side(ctx);
+            CentralPanel::default().show(ctx, |ui| {
+                app.tabs(ui);
+                app.editor(ui, 0);
+            });
+        });
+        let tree = output.platform_output.accesskit_update.unwrap();
+        for name in [
+            "Editor · src/main.rs",
+            "Editor · src/view.rs",
+            "Resize sidebar",
+            "Add main.rs to Ensemble",
+            "Add view.rs to Ensemble",
+        ] {
+            assert!(
+                tree.nodes.iter().any(|(_, n)| n.label() == Some(name)),
+                "Missing {name}"
+            );
+        }
+        for (_, node) in tree.nodes {
+            if node.supports_action(accesskit::Action::Focus)
+                && !matches!(
+                    node.role(),
+                    accesskit::Role::Label | accesskit::Role::Window
+                )
+            {
+                assert!(
+                    node.label().is_some_and(|n| !n.is_empty()),
+                    "Unnamed control {node:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn screen_reader_can_resize_sidebar_and_select_hidden_tab() {
+        use eframe::egui::accesskit::{Action, ActionRequest, TreeUpdate};
+        let ctx = Context::default();
+        ctx.enable_accesskit();
+        theme(&ctx);
+        let mut app = App {
+            root: Some("repo".into()),
+            viewport: vec2(500., 250.),
+            ..Default::default()
+        };
+        for _ in 0..20 {
+            app.add(Content::Terminal(Shell::Command), String::new());
+        }
+        app.expanded_terminal = Some(19);
+        let render = |app: &mut App, events| {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(860., 560.))),
+                events,
+                ..Default::default()
+            };
+            ctx.run(input, |ctx| {
+                app.side(ctx);
+                CentralPanel::default().show(ctx, |ui| app.tabs(ui));
+            })
+            .platform_output
+            .accesskit_update
+            .unwrap()
+        };
+        let request = |tree: &TreeUpdate, name: &str, action| {
+            let (target, node) = tree
+                .nodes
+                .iter()
+                .find(|(_, node)| node.label() == Some(name))
+                .unwrap_or_else(|| panic!("Missing {name}"));
+            assert!(node.supports_action(action), "{name}");
+            InputEvent::AccessKitActionRequest(ActionRequest {
+                target: *target,
+                action,
+                data: None,
+            })
+        };
+        let initial = render(&mut app, vec![]);
+        assert!(
+            !initial
+                .nodes
+                .iter()
+                .any(|(_, n)| n.label() == Some("Terminal 1"))
+        );
+        let resized = render(
+            &mut app,
+            vec![request(&initial, "Resize sidebar", Action::Increment)],
+        );
+        let width = |tree: &TreeUpdate| {
+            tree.nodes
+                .iter()
+                .find(|(_, n)| n.label() == Some("Resize sidebar"))
+                .unwrap()
+                .1
+                .numeric_value()
+                .unwrap()
+        };
+        assert!(width(&resized) > width(&initial));
+        render(&mut app, vec![request(&resized, "All tabs", Action::Click)]);
+        let opened = render(&mut app, vec![]);
+        render(
+            &mut app,
+            vec![request(&opened, "Terminal 1", Action::Click)],
+        );
+        assert_eq!(app.expanded_terminal, Some(0));
+    }
+
+    #[test]
+    fn sidebar_header_and_overflow_tabs_fit_at_windows_display_scales() {
+        use eframe::egui::containers::panel::PanelState;
+        let mut app = App {
+            root: Some("repo".into()),
+            viewport: vec2(500., 250.),
+            ..Default::default()
+        };
+        app.tree.insert(
+            PathBuf::new(),
+            Arc::new(
+                (0..10)
+                    .map(|i| (PathBuf::from(format!("module{i}.rs")), false))
+                    .collect(),
+            ),
+        );
+        for _ in 0..64 {
+            app.add(Content::Terminal(Shell::Command), String::new());
+        }
+        let long = "a_very_long_document_name_that_must_leave_room_for_the_close_button.rs";
+        app.docs
+            .push(Document::new(long.into(), String::new()).unwrap());
+        for scale in [1., 1.5, 2.] {
+            for (width, sidebar) in [(860., 232.), (860., 420.), (1280., 250.)] {
+                let ctx = Context::default();
+                ctx.enable_accesskit();
+                theme(&ctx);
+                ctx.data_mut(|d| {
+                    d.insert_persisted(
+                        Id::new("side"),
+                        PanelState {
+                            rect: Rect::from_min_size(Pos2::ZERO, vec2(sidebar, 476.)),
+                        },
+                    )
+                });
+                let render = |app: &mut App| {
+                    let mut input = RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 560.))),
+                        ..Default::default()
+                    };
+                    input
+                        .viewports
+                        .get_mut(&ViewportId::ROOT)
+                        .unwrap()
+                        .native_pixels_per_point = Some(scale);
+                    ctx.run(input, |ctx| {
+                        app.top(ctx);
+                        app.side(ctx);
+                        CentralPanel::default().show(ctx, |ui| app.tabs(ui));
+                    })
+                    .platform_output
+                    .accesskit_update
+                    .unwrap()
+                };
+                app.active = None;
+                app.expanded_terminal = Some(63);
+                render(&mut app);
+                let tree = render(&mut app);
+                assert_eq!(ctx.pixels_per_point(), scale);
+                let controls = |tree: &eframe::egui::accesskit::TreeUpdate, name: &str| {
+                    tree.nodes
+                        .iter()
+                        .find(|(_, n)| n.label() == Some(name))
+                        .unwrap_or_else(|| panic!("Missing {name}"))
+                        .1
+                        .bounds()
+                        .unwrap()
+                };
+                for row in [
+                    &["Files", "Search", "Changes"][..],
+                    &["Refresh", "+ New"],
+                    &["module0.rs", "Add module0.rs to Ensemble"],
+                ] {
+                    let mut right = 0.;
+                    for name in row {
+                        let rect = controls(&tree, name);
+                        assert!(
+                            rect.x0 >= right && rect.x1 <= sidebar as f64,
+                            "{name} {rect:?} sidebar {sidebar} scale {scale}"
+                        );
+                        right = rect.x1;
+                    }
+                }
+                let menu = controls(&tree, "All tabs");
+                let tab = controls(&tree, "Terminal 64");
+                assert!(
+                    tab.x0 >= sidebar as f64 && tab.x1 <= menu.x0 && menu.x1 <= width as f64,
+                    "{tab:?} {menu:?}"
+                );
+                app.cycle_tab(false);
+                let tree = render(&mut app);
+                let tab = controls(&tree, long);
+                let close = controls(&tree, &format!("Close {long}"));
+                assert!(
+                    tab.x0 >= sidebar as f64
+                        && tab.x1 <= close.x0
+                        && close.x1 <= controls(&tree, "All tabs").x0,
+                    "{tab:?} {close:?}"
+                );
+            }
         }
     }
     #[test]

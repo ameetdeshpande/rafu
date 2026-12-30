@@ -9,6 +9,10 @@ if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $build.exe_sha25
 }
 $actual = (Get-Item -LiteralPath $exe).VersionInfo.ProductVersion
 if ($actual -ne $build.version) { throw "Unexpected executable version $actual" }
+# Record baseline evidence only. A file check cannot prove a clean image.
+$system = [Environment]::GetFolderPath('System')
+$present = @(Get-ChildItem -LiteralPath $system -Filter 'vcruntime140*.dll' -File | Select-Object -ExpandProperty Name)
+Write-Output "Process architecture $env:PROCESSOR_ARCHITECTURE. System runtime files found $($present.Count) [$($present -join ', ')]."
 $start = New-Object System.Diagnostics.ProcessStartInfo
 $start.FileName = $exe
 $start.Arguments = '--ensemble-mcp'

@@ -132,6 +132,27 @@ impl Pane {
                     } else {
                         CursorIcon::ResizeHorizontal
                     });
+                ui.ctx().accesskit_node_builder(res.id, |node| {
+                    node.set_role(accesskit::Role::Splitter);
+                    node.set_label(format!(
+                        "Resize split before terminal {}",
+                        children[1].first() + 1
+                    ));
+                    node.set_orientation(if *down {
+                        accesskit::Orientation::Horizontal
+                    } else {
+                        accesskit::Orientation::Vertical
+                    });
+                    node.set_numeric_value(center as f64);
+                    node.set_min_numeric_value(min as f64);
+                    node.set_max_numeric_value(max.max(min) as f64);
+                });
+                let step = canvas::arrow_delta(&res)[axis];
+                if step != 0. {
+                    let next = (center + step).clamp(min, max.max(min));
+                    *ratio = ((next - rect.min[axis]) / rect.size()[axis]).clamp(0.1, 0.9);
+                    *dirty = true;
+                }
                 if res.dragged()
                     && let Some(pos) = res.interact_pointer_pos()
                 {
@@ -146,7 +167,7 @@ impl Pane {
                 ui.painter().rect_filled(
                     handle.shrink(1.),
                     2,
-                    if res.hovered() {
+                    if res.hovered() || res.has_focus() {
                         accent_color()
                     } else {
                         border_color()
@@ -277,18 +298,31 @@ impl App {
                 .as_ref()
                 .and_then(|t| t.end.as_deref())
                 .unwrap_or_default();
-            p.text(
-                header.left_center() + vec2(8., 0.),
-                Align2::LEFT_CENTER,
-                format!("Terminal {} · {}   {}", n + 1, title, state),
-                FontId::proportional(13.),
+            let stopped = c.terminal.as_ref().is_none_or(|t| t.end.is_some());
+            let reserve = if !stopped {
+                0.
+            } else if c.identity.is_some() && header.width() > 210. {
+                205.
+            } else {
+                96.
+            };
+            let area = header
+                .shrink2(vec2(8., 0.))
+                .with_max_x(header.right() - reserve - 8.);
+            let label = format!("Terminal {} · {}   {}", n + 1, title, state);
+            let number = (n + 1).to_string();
+            canvas::card_text(
+                &p,
+                area,
+                if area.width() < 96. { &number } else { &label },
+                13.,
                 if n == i {
                     accent_color()
                 } else {
                     secondary_color()
                 },
             );
-            if c.terminal.as_ref().is_none_or(|t| t.end.is_some()) {
+            if stopped {
                 if c.identity.is_some()
                     && header.width() > 210.
                     && ui
@@ -320,7 +354,9 @@ impl App {
                     ));
                 }
             } else {
-                let title_response = ui.interact(header, id.with("title"), Sense::click());
+                let title_response = ui
+                    .interact(header, id.with("title"), Sense::click())
+                    .on_hover_text(&label);
                 title_response.widget_info(|| {
                     WidgetInfo::selected(
                         WidgetType::SelectableLabel,

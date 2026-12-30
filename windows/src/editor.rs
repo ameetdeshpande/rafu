@@ -825,7 +825,8 @@ impl App {
                                     .extend()
                                     .selectable(true),
                             );
-                        });
+                        })
+                        .name_scrollbars(ui, "Code block");
                 }
             });
             ui.horizontal(|ui| {
@@ -1130,7 +1131,8 @@ fn markdown(ui: &mut Ui, doc: &Document, cache: &mut Option<Markdown>) {
                     ui.add(Label::new(block.clone()).wrap().selectable(true));
                 }
             }
-        });
+        })
+        .name_scrollbars(ui, "Markdown preview");
 }
 
 fn shortcut(ui: &Ui, mods: Modifiers, key: Key) -> bool {
@@ -1177,11 +1179,13 @@ impl Search {
         let old = self.options;
         let mut changed = *focus;
         ui.horizontal_wrapped(|ui| {
-            let r = ui.add(
-                TextEdit::singleline(query)
-                    .hint_text("Find in file")
-                    .desired_width(180.),
-            );
+            let r = ui
+                .add(
+                    TextEdit::singleline(query)
+                        .hint_text("Find in file")
+                        .desired_width(180.),
+                )
+                .named("Find in file");
             if *focus {
                 r.request_focus();
                 *focus = false;
@@ -1193,10 +1197,13 @@ impl Search {
                 r.request_focus();
             }
             ui.toggle_value(&mut self.options.case, "Aa")
+                .named("Match case")
                 .on_hover_text("Match case");
             ui.toggle_value(&mut self.options.word, "Word")
+                .named("Whole words")
                 .on_hover_text("Whole words");
             ui.toggle_value(&mut self.options.pattern, ".*")
+                .named("Regular expression")
                 .on_hover_text("Regular expression");
             prev |= ui
                 .small_button("Previous")
@@ -1214,20 +1221,23 @@ impl Search {
             ui.toggle_value(&mut self.replacing, "Replace");
             close = ui
                 .small_button("×")
+                .named("Close search")
                 .on_hover_text("Close search   Esc")
                 .clicked();
         });
         if self.replacing {
             ui.horizontal_wrapped(|ui| {
-                let field = ui.add(
-                    TextEdit::singleline(&mut self.replacement)
-                        .desired_width(180.)
-                        .hint_text(if self.options.pattern {
-                            "Replace with, e.g. $1"
-                        } else {
-                            "Replace with"
-                        }),
-                );
+                let field = ui
+                    .add(
+                        TextEdit::singleline(&mut self.replacement)
+                            .desired_width(180.)
+                            .hint_text(if self.options.pattern {
+                                "Replace with, e.g. $1"
+                            } else {
+                                "Replace with"
+                            }),
+                    )
+                    .named("Replace with");
                 replace = ui.small_button("Replace").clicked()
                     || (field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)));
                 all = ui.small_button("Replace all").clicked();
@@ -1449,7 +1459,8 @@ impl Editing {
                         Stroke::new(1_f32, border_color()),
                     );
                 });
-            });
+            })
+            .name_scrollbars(ui, "Editor");
     }
 }
 
@@ -1595,28 +1606,31 @@ impl App {
             }
             ui.separator();
             ui.weak("Show in second pane");
-            ScrollArea::vertical().max_height(280.).show(ui, |ui| {
-                for doc in &self.docs {
-                    if Some(&doc.path) == self.editing.primary.as_ref() {
-                        continue;
+            ScrollArea::vertical()
+                .max_height(280.)
+                .show(ui, |ui| {
+                    for doc in &self.docs {
+                        if Some(&doc.path) == self.editing.primary.as_ref() {
+                            continue;
+                        }
+                        if ui
+                            .selectable_label(
+                                Some(&doc.path) == self.editing.secondary.as_ref(),
+                                doc.path.display().to_string(),
+                            )
+                            .clicked()
+                        {
+                            self.editing.carets.clear();
+                            self.editing.secondary = Some(doc.path.clone());
+                            self.editing.focus_secondary = true;
+                            self.find = None;
+                            self.editing.goto = None;
+                            self.editing.search.matches = None;
+                            ui.close();
+                        }
                     }
-                    if ui
-                        .selectable_label(
-                            Some(&doc.path) == self.editing.secondary.as_ref(),
-                            doc.path.display().to_string(),
-                        )
-                        .clicked()
-                    {
-                        self.editing.carets.clear();
-                        self.editing.secondary = Some(doc.path.clone());
-                        self.editing.focus_secondary = true;
-                        self.find = None;
-                        self.editing.goto = None;
-                        self.editing.search.matches = None;
-                        ui.close();
-                    }
-                }
-            });
+                })
+                .name_scrollbars(ui, "Split files");
         })
         .response
         .on_hover_text(r"Split editor   Ctrl+\");
@@ -1770,7 +1784,8 @@ impl App {
                         DragValue::new(&mut self.editing.font_delta)
                             .range(-4..=15)
                             .custom_formatter(|v, _| format!("{} px", v + 15.)),
-                    );
+                    )
+                    .named("Editor font size");
                 });
             });
             if focused
@@ -1856,8 +1871,9 @@ impl App {
         let mut address_input = None;
         if focused && let Some(q) = &mut self.editing.goto {
             ui.horizontal(|ui| {
-                ui.label("Line or line:column");
+                let label = ui.label("Line or line:column");
                 let mut output = TextEdit::singleline(q).desired_width(120.).show(ui);
+                output.response = output.response.labelled_by(label.id);
                 if goto {
                     output.response.request_focus();
                     output

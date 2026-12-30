@@ -1,5 +1,5 @@
 use super::*;
-use crate::view::{accent_color, button, primary, secondary_color};
+use crate::view::{Accessible, accent_color, button, primary, secondary_color};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Action {
@@ -221,16 +221,22 @@ impl App {
                 CreateDir => "New folder",
                 _ => "Commands",
             });
-            let input = ui.add(
-                TextEdit::singleline(&mut p.query)
-                    .desired_width(f32::INFINITY)
-                    .margin(10)
-                    .hint_text(if create_mode {
-                        "Relative path, for example src/components"
-                    } else {
-                        "Type to filter…"
-                    }),
-            );
+            let input = ui
+                .add(
+                    TextEdit::singleline(&mut p.query)
+                        .desired_width(f32::INFINITY)
+                        .margin(10)
+                        .hint_text(if create_mode {
+                            "Relative path, for example src/components"
+                        } else {
+                            "Type to filter…"
+                        }),
+                )
+                .named(if create_mode {
+                    "Relative path"
+                } else {
+                    "Filter results"
+                });
             if p.focus {
                 input.request_focus();
                 p.focus = false;

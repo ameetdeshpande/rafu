@@ -2,9 +2,10 @@
 //! creates a separate window so each project retains its own root and session.
 use super::{
     App,
-    view::{accent_color, secondary_color},
+    view::{Accessible, accent_color, secondary_color},
     workspace,
 };
+use crate::view::AccessibleScroll;
 use eframe::egui::*;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -37,12 +38,17 @@ pub(super) struct Folders {
     read_only: bool,
 }
 
-fn local_path(path: &Path) -> bool {
+pub(crate) fn local_path(path: &Path) -> bool {
     #[cfg(windows)]
     {
         use std::path::Prefix;
-        if !matches!(path.components().next(),Some(Component::Prefix(p)) if matches!(p.kind(),Prefix::Disk(_)|Prefix::VerbatimDisk(_)))
-        {
+        let Some(Component::Prefix(prefix)) = path.components().next() else {
+            return false;
+        };
+        let (Prefix::Disk(letter) | Prefix::VerbatimDisk(letter)) = prefix.kind() else {
+            return false;
+        };
+        if !local_drive(letter) {
             return false;
         }
     }
@@ -55,7 +61,50 @@ fn local_path(path: &Path) -> bool {
             .any(|c| matches!(c, Component::ParentDir | Component::CurDir))
 }
 
-fn resolve(path: &Path) -> io::Result<PathBuf> {
+#[cfg(windows)]
+pub(crate) fn local_drive(letter: u8) -> bool {
+    if !letter.is_ascii_alphabetic() {
+        return false;
+    }
+    let root = [letter as u16, b':' as u16, 92, 0];
+    // SAFETY: a NUL-terminated local drive root stays alive through the query.
+    let kind = unsafe { windows_sys::Win32::Storage::FileSystem::GetDriveTypeW(root.as_ptr()) };
+    // Removable, fixed, CD and RAM only. Never fall back to the current
+    // directory on an unknown drive or a mapped share.
+    supported_volume(kind)
+}
+
+#[cfg(any(windows, test))]
+fn supported_volume(kind: u32) -> bool {
+    matches!(kind, 2 | 3 | 5 | 6)
+}
+
+#[test]
+fn volume_filter_rejects_missing_unknown_and_mapped_drives() {
+    for kind in 0..=7 {
+        assert_eq!(supported_volume(kind), [2, 3, 5, 6].contains(&kind));
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn workspace_rejects_network_device_and_ambiguous_roots() {
+    for path in [
+        r"\\server\share",
+        r"\\?\UNC\server\share",
+        r"\\.\pipe\example",
+        r"C:relative",
+        r"\rooted",
+        r"C:\dir\..\sibling",
+    ] {
+        assert!(!local_path(Path::new(path)));
+    }
+    let dir = std::env::temp_dir();
+    assert!(local_path(&dir));
+    assert!(local_path(&dir.canonicalize().unwrap()));
+}
+
+pub(crate) fn resolve(path: &Path) -> io::Result<PathBuf> {
     if !local_path(path) {
         return Err(workspace::invalid(
             "Choose a local folder using its full path.",
@@ -246,11 +295,13 @@ impl Folders {
             .show(ctx, |ui| {
                 ui.set_width(440.);
                 ui.label("Each linked folder opens in a separate Rafu window.");
-                let field = ui.add(
-                    TextEdit::singleline(&mut self.entry)
-                        .hint_text("Full folder path")
-                        .desired_width(f32::INFINITY),
-                );
+                let field = ui
+                    .add(
+                        TextEdit::singleline(&mut self.entry)
+                            .hint_text("Full folder path")
+                            .desired_width(f32::INFINITY),
+                    )
+                    .named("Full folder path");
                 accept = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
                 ui.horizontal(|ui| {
                     #[cfg(windows)]
@@ -285,6 +336,8 @@ impl App {
         let mut remove = None;
         let mut launch = None;
         ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().button_padding.x = 6.;
+            ui.spacing_mut().item_spacing.x = 4.;
             let icon = if list.expanded { "-" } else { ">" };
             if ui
                 .small_button(format!("{icon} Folders ({})", list.links.len() + 1))
@@ -337,7 +390,8 @@ impl App {
                                 }
                             });
                         }
-                    });
+                    })
+                    .name_scrollbars(ui, "Linked folders");
             }
             ui.separator();
         }

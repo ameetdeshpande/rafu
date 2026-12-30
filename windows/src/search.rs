@@ -666,10 +666,13 @@ impl App {
         let mut changed = field.changed();
         ui.horizontal_wrapped(|ui| {
             ui.toggle_value(&mut panel.options.case, "Aa")
+                .named("Match case")
                 .on_hover_text("Match case");
             ui.toggle_value(&mut panel.options.word, "Word")
+                .named("Whole words")
                 .on_hover_text("Whole words");
             ui.toggle_value(&mut panel.options.regex, ".*")
+                .named("Regular expression")
                 .on_hover_text("Regular expression");
             ui.toggle_value(&mut panel.filter, "Filter");
             changed |= ui.toggle_value(&mut panel.replacing, "Replace").changed();
@@ -683,6 +686,7 @@ impl App {
         });
         if panel.filter {
             ui.add(TextEdit::singleline(&mut panel.options.globs).hint_text("*.rs, !tests/**"))
+                .named("Search file filters")
                 .on_hover_text("Comma-separated path globs. Prefix exclusions with !");
         } else {
             panel.options.globs.clear();
@@ -703,6 +707,7 @@ impl App {
                         "Replace with"
                     },
                 ))
+                .named("Replace in files")
                 .changed();
         }
         ui.horizontal_wrapped(|ui| {
@@ -751,7 +756,8 @@ impl App {
                                 }
                             }
                         }
-                    });
+                    })
+                    .name_scrollbars(ui, "Search results");
             });
             if let Some((root, path)) = selected {
                 self.open_saved_window(&root, &path);
@@ -782,24 +788,31 @@ impl App {
                             review.skipped
                         ));
                     }
-                    ScrollArea::vertical().max_height(350.).show(ui, |ui| {
-                        for change in &mut review.files {
-                            crate::view::checkbox(
-                                ui,
-                                &mut change.selected,
-                                format!("{}   ({})", change.path.display(), change.changes.len()),
-                            );
-                            if change.selected {
-                                for (line, before, after) in &change.changes {
-                                    ui.horizontal_wrapped(|ui| {
-                                        ui.weak(format!("{line}"));
-                                        ui.colored_label(accent_color(), format!("− {before}"));
-                                        ui.colored_label(success_color(), format!("+ {after}"));
-                                    });
+                    ScrollArea::vertical()
+                        .max_height(350.)
+                        .show(ui, |ui| {
+                            for change in &mut review.files {
+                                crate::view::checkbox(
+                                    ui,
+                                    &mut change.selected,
+                                    format!(
+                                        "{}   ({})",
+                                        change.path.display(),
+                                        change.changes.len()
+                                    ),
+                                );
+                                if change.selected {
+                                    for (line, before, after) in &change.changes {
+                                        ui.horizontal_wrapped(|ui| {
+                                            ui.weak(format!("{line}"));
+                                            ui.colored_label(accent_color(), format!("− {before}"));
+                                            ui.colored_label(success_color(), format!("+ {after}"));
+                                        });
+                                    }
                                 }
                             }
-                        }
-                    });
+                        })
+                        .name_scrollbars(ui, "Replacement preview");
                     ui.horizontal(|ui| {
                         apply = ui
                             .add_enabled(

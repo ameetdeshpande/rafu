@@ -260,14 +260,14 @@ impl Terminal {
         root: &Path,
         launch: crate::agents::Launch,
         ctx: &Context,
-        hub: Option<&crate::links::Hub>,
+        hub: Option<(&crate::links::Hub, bool)>,
     ) -> Result<Self, String> {
         let mut command = CommandBuilder::new(&launch.program);
         command.args(&launch.args);
         command.cwd(root);
         launch.configure(&mut command);
-        let endpoint = if let Some(hub) = hub {
-            crate::links::Endpoint::prepare(hub, &launch, &mut command, ctx)?
+        let endpoint = if let Some((hub, wake)) = hub {
+            crate::links::Endpoint::prepare(hub, &launch, &mut command, ctx, wake)?
         } else {
             None
         };

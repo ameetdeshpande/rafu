@@ -40,10 +40,13 @@ struct Message {
     state: State,
     expires: Instant,
     fetched: bool,
+    signaled: bool,
+    review_chain: bool,
+    failure: Option<&'static str>,
 }
 impl Message {
     fn status(&self) -> Value {
-        json!({"id":self.id,"from":self.from,"to":self.to,"reply_to":self.reply,"state":format!("{:?}",self.state)})
+        json!({"id":self.id,"from":self.from,"to":self.to,"reply_to":self.reply,"state":format!("{:?}",self.state),"failure":self.failure})
     }
 }
 #[derive(Default)]
@@ -53,6 +56,10 @@ struct Broker {
     peers: BTreeMap<u64, String>,
     edges: BTreeSet<(u64, u64)>,
     messages: Vec<Message>,
+    // Only explicitly opted-in Claude sessions have a channel. The writer
+    // receives envelope IDs only, with at most one signal per record.
+    channels: BTreeMap<u64, std::sync::mpsc::Sender<u64>>,
+    armed: BTreeSet<u64>,
 }
 fn pair(a: u64, b: u64) -> (u64, u64) {
     (a.min(b), a.max(b))
@@ -64,21 +71,94 @@ impl Broker {
         self.next
     }
     fn remove(&mut self, id: u64) {
+        self.channels.remove(&id);
+        self.armed.remove(&id);
         self.peers.remove(&id);
         self.edges.retain(|(a, b)| *a != id && *b != id);
         self.expire(Instant::now());
     }
     fn expire(&mut self, now: Instant) {
+        let mut changed = BTreeSet::new();
         for m in &mut self.messages {
             if m.state.active()
                 && (self.control == Control::Off
                     || now >= m.expires
                     || !self.edges.contains(&pair(m.from, m.to)))
             {
+                m.failure = Some(if self.control == Control::Off {
+                    "Messaging off"
+                } else if now >= m.expires {
+                    "Timed out"
+                } else {
+                    "Link closed"
+                });
                 m.state = State::Failed;
                 m.text.clear();
+                changed.insert(m.to);
             }
         }
+        for to in changed {
+            self.notify_next(to);
+        }
+    }
+
+    fn notify_next(&mut self, to: u64) {
+        if !self.armed.contains(&to) {
+            return;
+        }
+        // One outstanding envelope per recipient. While Claude is busy it
+        // owns turn scheduling. No input, prompt parsing or synthetic Enter.
+        if let Some(m) = self
+            .messages
+            .iter_mut()
+            .find(|m| m.to == to && m.state == State::Approved)
+            && !m.signaled
+            && !m.fetched
+        {
+            if self
+                .channels
+                .get(&to)
+                .is_some_and(|writer| writer.send(m.id).is_ok())
+            {
+                m.signaled = true;
+            } else {
+                self.armed.remove(&to);
+            }
+        }
+    }
+
+    fn valid_notice(&mut self, to: u64, id: u64) -> bool {
+        self.expire(Instant::now());
+        self.armed.contains(&to)
+            && self.messages.iter().any(|m| {
+                m.id == id && m.to == to && m.state == State::Approved && m.signaled && !m.fetched
+            })
+    }
+
+    // A server cannot distinguish a human prompt from a model beginning
+    // another unsolicited turn. After waking, only the first direct reply
+    // to a request may auto-return. Require review for further sends.
+    fn chain_review(&self, me: u64, to: u64, reply: Option<u64>) -> bool {
+        if !self.channels.contains_key(&me) {
+            return false;
+        }
+        let woke = self.messages.iter().any(|m| m.to == me && m.signaled);
+        if !woke {
+            return false;
+        }
+        let Some(parent) = reply else {
+            return true;
+        };
+        !self.messages.iter().any(|m| {
+            m.id == parent
+                && m.to == me
+                && m.from == to
+                && m.reply.is_none()
+                && m.state == State::Delivered
+        }) || self
+            .messages
+            .iter()
+            .any(|m| m.reply == reply && m.from == me)
     }
     fn toggle(&mut self, a: u64, b: u64) {
         let edge = pair(a, b);
@@ -105,6 +185,8 @@ impl Broker {
                 m.text.clear();
                 State::Denied
             };
+            let to = m.to;
+            self.notify_next(to);
         }
     }
     fn call(&mut self, me: u64, name: &str, args: &Value) -> Result<Value, &'static str> {
@@ -169,6 +251,8 @@ impl Broker {
                 {
                     return Err("Ensemble message limit reached");
                 }
+                let review_chain =
+                    self.control == Control::Allow && self.chain_review(me, to, reply);
                 self.next += 1;
                 let m = Message {
                     id: self.next,
@@ -176,9 +260,12 @@ impl Broker {
                     to,
                     key: key.into(),
                     fetched: false,
+                    signaled: false,
+                    review_chain,
+                    failure: None,
                     text: text.into(),
                     reply,
-                    state: if self.control == Control::Allow {
+                    state: if self.control == Control::Allow && !review_chain {
                         State::Approved
                     } else {
                         State::Pending
@@ -187,6 +274,7 @@ impl Broker {
                 };
                 let result = m.status();
                 self.messages.push(m);
+                self.notify_next(to);
                 Ok(result)
             }
             // The receiver explicitly acknowledges the envelope after fetching it.
@@ -197,6 +285,12 @@ impl Broker {
                     .iter_mut()
                     .find(|m| m.to == me && m.state == State::Approved)
                 {
+                    // A delayed notice can never fetch the next item by mistake.
+                    if let Some(requested) = args.get("id")
+                        && requested.as_u64() != Some(m.id)
+                    {
+                        return Ok(Value::Null);
+                    }
                     m.fetched = true;
                     let mut value = m.status();
                     value["text"] = json!(m.text);
@@ -218,7 +312,9 @@ impl Broker {
                     .ok_or("Message unavailable")?;
                 m.state = State::Delivered;
                 m.text.clear();
-                Ok(m.status())
+                let status = m.status();
+                self.notify_next(me);
+                Ok(status)
             }
             _ => Err("Unknown tool"),
         }
@@ -247,6 +343,18 @@ impl Hub {
     pub fn pending(&self) -> usize {
         self.waiting().0
     }
+    pub fn readiness(&self, id: u64) -> &'static str {
+        let b = self.0.lock().unwrap();
+        if b.armed.contains(&id) {
+            "Wake armed"
+        } else if b.channels.contains_key(&id) {
+            "Wake requested"
+        } else if b.peers.contains_key(&id) {
+            "Inbox only"
+        } else {
+            "Offline"
+        }
+    }
     pub fn connected(&self, a: u64, b: u64) -> bool {
         self.0.lock().unwrap().edges.contains(&pair(a, b))
     }
@@ -264,7 +372,7 @@ impl Hub {
             }
         });
         b.expire(Instant::now());
-        ui.label("Prepare links in Agents before launch. Connect two ready terminals here. Allow skips review for new messages in this Ensemble.");
+        ui.label("Prepare links in Agents before launch. Connect two ready terminals here. Allow permits a request and a direct reply. After a wake, further sends need review.");
         if peers.len() >= 2 {
             for &(i, a) in peers {
                 ui.menu_button(
@@ -300,7 +408,7 @@ impl Hub {
             }
         }
         if !b.messages.is_empty() {
-            ui.label("Ask the recipient to check its Rafu inbox. Approved messages do not wake a model. Delivered means the client acknowledged the ID.");
+            ui.label("Claude schedules channel alerts. If pickup stalls, check channel consent or ask the recipient to check its inbox. Delivered means the client acknowledged the ID.");
         }
         let mut decision = None;
         for m in b.messages.iter().rev() {
@@ -322,6 +430,11 @@ impl Hub {
                         .map(|id| format!(" · reply to {id}"))
                         .unwrap_or_default()
                 ));
+                if let Some(reason) = m.failure {
+                    ui.small(format!(
+                        "{reason}. Recheck the connection and send a new request with a new key."
+                    ));
+                }
                 if m.state.active() {
                     ui.ctx().request_repaint_after(Duration::from_secs(1));
                     ui.group(|ui| {
@@ -331,7 +444,13 @@ impl Hub {
                         let step = if m.fetched {
                             "Waiting for acknowledgement"
                         } else {
-                            "Waiting for pickup"
+                            if m.signaled {
+                                "Wake queued · waiting for Claude"
+                            } else if b.channels.contains_key(&m.to) {
+                                "Queued · waiting for channel or earlier receipt"
+                            } else {
+                                "Waiting for manual pickup"
+                            }
                         };
                         let remaining = m
                             .expires
@@ -340,6 +459,9 @@ impl Hub {
                         ui.label(format!("{step} · {remaining} s left"));
                     }
                     if m.state == State::Pending {
+                        if m.review_chain {
+                            ui.small("Review required to prevent an automatic reply loop.");
+                        }
                         ui.horizontal(|ui| {
                             if ui.button("Deny").clicked() {
                                 decision = Some((m.id, false));

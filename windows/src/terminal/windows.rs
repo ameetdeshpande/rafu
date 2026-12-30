@@ -214,7 +214,7 @@ fn local_folder(path: &OsStr) -> io::Result<Vec<u16>> {
     if !original.is_absolute() || units.len() >= 260 || units.contains(&0) {
         return Err(invalid());
     }
-    if !local_drive(&units) {
+    if !crate::folders::local_path(original) {
         return Err(invalid());
     }
     let normal = <std::ffi::OsString as std::os::windows::ffi::OsStringExt>::from_wide(&units);
@@ -235,21 +235,11 @@ fn local_folder(path: &OsStr) -> io::Result<Vec<u16>> {
         _ => return Err(invalid()),
     };
     let mut full: Vec<u16> = resolved.as_os_str().encode_wide().skip(skip).collect();
-    if full.len() >= 260 || !local_drive(&full) {
+    if full.len() >= 260 || !crate::folders::local_path(&resolved) {
         return Err(invalid());
     }
     full.push(0);
     Ok(full)
-}
-
-fn local_drive(path: &[u16]) -> bool {
-    // A mapped share can also look like a local drive. Check before
-    // resolving the path and again after following directory junctions.
-    let root = [path[0], b':' as u16, 92u16, 0];
-    // SAFETY: root is a NUL-terminated drive root alive through the call.
-    let kind = unsafe { windows_sys::Win32::Storage::FileSystem::GetDriveTypeW(root.as_ptr()) };
-    // DRIVE_REMOVABLE, DRIVE_FIXED, DRIVE_CDROM and DRIVE_RAMDISK.
-    matches!(kind, 2 | 3 | 5 | 6)
 }
 
 fn own_children() -> io::Result<OwnedHandle> {

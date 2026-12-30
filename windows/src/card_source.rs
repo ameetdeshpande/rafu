@@ -63,7 +63,8 @@ impl App {
                         .hint_text("https://…")
                         .char_limit(2048)
                         .desired_width(f32::INFINITY),
-                );
+                )
+                .named("Web address");
             } else {
                 ui.horizontal(|ui| {
                     let size = vec2(
@@ -71,14 +72,18 @@ impl App {
                         (ctx.content_rect().height() * 0.6).min(500.),
                     );
                     ui.allocate_ui(size, |ui| {
-                        ScrollArea::vertical().max_height(size.y).show(ui, |ui| {
-                            ui.add_sized(
-                                size,
-                                TextEdit::multiline(&mut editor.draft)
-                                    .code_editor()
-                                    .char_limit(visual::LIMIT),
-                            );
-                        });
+                        ScrollArea::vertical()
+                            .max_height(size.y)
+                            .show(ui, |ui| {
+                                ui.add_sized(
+                                    size,
+                                    TextEdit::multiline(&mut editor.draft)
+                                        .code_editor()
+                                        .char_limit(visual::LIMIT),
+                                )
+                                .named(kind);
+                            })
+                            .name_scrollbars(ui, "Card source");
                     });
                     let (r, _) = ui.allocate_exact_size(size, Sense::hover());
                     visual::paint(&ui.painter_at(r), r, &editor.draft, generated);
@@ -145,8 +150,11 @@ pub fn render(ui: &mut Ui, p: &Painter, id: Id, body: Rect, c: &Content, z: f32)
                 FontId::proportional(14. * z),
                 info_color(),
             );
-            if ui
-                .interact(bottom.intersect(target), id.with("url"), Sense::click())
+            let open = ui.interact(bottom.intersect(target), id.with("url"), Sense::click());
+            open.widget_info(|| {
+                WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), "Open in browser")
+            });
+            if open
                 .on_hover_text(url.as_str())
                 .on_hover_cursor(CursorIcon::PointingHand)
                 .clicked()
@@ -170,7 +178,19 @@ pub fn render(ui: &mut Ui, p: &Painter, id: Id, body: Rect, c: &Content, z: f32)
     } else {
         body
     };
-    ui.interact(edit.intersect(target), id.with("source"), Sense::click())
+    let source = ui.interact(edit.intersect(target), id.with("source"), Sense::click());
+    source.widget_info(|| {
+        WidgetInfo::labeled(
+            WidgetType::Button,
+            ui.is_enabled(),
+            match c {
+                Content::Web(_) => "Edit web address",
+                Content::Diagram(_) => "Edit diagram source",
+                _ => "Edit generated view source",
+            },
+        )
+    });
+    source
         .on_hover_cursor(CursorIcon::PointingHand)
         .on_hover_text("Edit source")
         .clicked()

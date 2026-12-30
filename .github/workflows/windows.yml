@@ -165,3 +165,13 @@ jobs:
             if ($LASTEXITCODE) { throw "$shell smoke path check failed" }
           }
           Write-Output '::notice::Downloaded package verified. ZIP SHA-256 ${{ steps.upload.outputs.artifact-digest }}'
+
+      - name: Test two isolated pairs through the extracted EXE
+        run: |
+          $env:RAFU_TEST_MCP_BRIDGE_EXE = Join-Path $env:RUNNER_TEMP 'Extracted Rafu\Rafu.exe'
+          cargo test --locked --release links::transport::tests::automatic_channels_wake_an_idle_pair_and_return_a_fresh_reply -- --exact --nocapture |
+            Tee-Object -Variable bridge
+          if ($LASTEXITCODE -or -not ($bridge -match '^test result: ok\. 1 passed')) {
+            throw 'Extracted helper test did not pass.'
+          }
+          Write-Output '::notice::Four downloaded EXE helpers exchanged a synthetic challenge and reply across two isolated pairs. Retry and loop checks passed.'

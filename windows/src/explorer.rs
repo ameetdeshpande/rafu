@@ -2,7 +2,7 @@
 //! or an operating-system rename that fails if its destination already exists.
 use crate::{
     App, Content, Mode, Terminal,
-    view::{button, file_name, primary, secondary_color},
+    view::{Accessible, button, file_name, primary, secondary_color},
     workspace::{self, invalid},
 };
 use eframe::egui::*;
@@ -981,7 +981,7 @@ impl App {
             let response = ui.add_enabled(
                 !busy,
                 TextEdit::singleline(&mut prompt.name).desired_width(f32::INFINITY),
-            );
+            ).named(if prompt.action == Action::Move {"Destination path"} else {"Name"});
             if std::mem::take(&mut prompt.focus) {
                 response.request_focus();
             }

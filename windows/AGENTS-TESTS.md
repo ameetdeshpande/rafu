@@ -1,6 +1,6 @@
 # Windows agent checks
 
-This note covers the 0.2.2 test build. See the [Windows QA register](../docs/issues/windows-0.2.0-qa.md) for the original Windows 11 observations.
+This note covers the 0.2.3 test build. See the [Windows QA register](../docs/issues/windows-0.2.0-qa.md) for the original Windows 11 observations.
 
 ## Discovery and readiness
 
@@ -17,7 +17,9 @@ The following layouts come from the published npm package metadata and launcher 
 
 Rafu checks the Windows PE header and machine type. It queries the host with `IsWow64Process2`. On Arm64 with x64 Rafu running under emulation, it prefers the Arm64 package and permits x64. These checks do not verify publisher signatures, installed versions or sign-in. Use trusted installations outside the workspace. Meeting text requires native Codex or Claude Code. Rafu checks the program before review and again before send.
 
-On 30 December 2026, the [WinGet manifest](https://github.com/microsoft/winget-pkgs/tree/master/manifests/a/Anysphere/Cursor/3.37.7) identified Anysphere.Cursor as the editor. It did not verify a native agent CLI. The [Cursor Agent installation page](https://cursor.com/docs/cli/installation) returned HTTP 403 from the cloud network. The previous Windows check found no supported native command. Cursor Agent stays disabled until the vendor confirms the Windows command, installer and supported architectures. Then check version and interactive startup on each supported architecture.
+**Grok Build** replaces Cursor in the supported Windows roster. A saved Cursor role stays stopped until you select another CLI and save the lineup. Rafu looks for a trusted native `grok.exe`, including `%USERPROFILE%\.grok\bin\grok.exe` when PATH is stale. **Show first** remembers the selected agent without starting a process.
+
+**CLI detected** only confirms a local installation. Select **Check sign-in** to run `grok whoami --format json`. The CLI may contact xAI. The result uses only the `isAuthenticated` boolean. Exit code zero can mean signed out. Missing or malformed output, a timeout or a nonzero exit leaves the state unknown. Use **Start terminal** for interactive login and model selection. Check again after login.
 
 ## Account and data boundaries
 
@@ -42,7 +44,9 @@ The opt-in test copies only the probe to isolated program paths. It uses the ter
 
 With the same probe, run `cargo test --release --locked opencode_close_distinguishes_shared_and_private_helpers -- --ignored`. A synthetic frontend and detached helper report readiness through loopback sockets. Closing a normal terminal must leave its helper responsive. Closing a private terminal must stop both processes in its private job. The test then asks its surviving synthetic helper to exit. It does not query or stop a real service. The test checks both files and the argument vector.
 
-An isolated Windows-target test harness passed with Rust 1.94.0, x86_64-pc-windows-gnu and Wine 10.0 on Debian 13. It exercised 18 launches using six native fixtures and three Node fixtures for Codex, Claude Code and Gemini. Cursor stayed disabled. The Node fixtures check arguments without running JavaScript. Real CLI installation, trust prompts, native Windows 11 on Arm, authentication, live quotas, hooks, notification delivery and voice control still need separate checks. No provider received a request.
+The synthetic roster covers seven native fixtures and three Node fixtures. It exercises 21 visible launches including Grok help, plus a separate signed-out Grok account check. The Node fixtures check arguments without running JavaScript. Real accounts, model access, quotas, hooks and live channel delivery require separate checks.
+
+For the bidirectional bridge, set `$env:RAFU_TEST_MCP_BRIDGE_EXE` to the full path of a trusted extracted Rafu.exe. Run `cargo test --locked --release automatic_channels_wake_an_idle_pair_and_return_a_fresh_reply -- --nocapture`. The test runs four local helpers, two independent pairs and a fresh synthetic challenge and reply. No provider receives a request. This tests the Rafu transport only.
 
 ## Claude usage, dates and resume
 

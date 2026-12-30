@@ -90,67 +90,79 @@ impl App {
         });
     }
     pub fn sheet_menu(&mut self, ui: &mut Ui) {
-        let name = self.board.name.chars().take(12).collect::<String>();
-        ui.menu_button(format!("{}  v", name), |ui| {
-            if ui.button("Rename Ensemble…").clicked() {
-                self.rename = Some((self.board.name.clone(), true));
-                ui.close();
-            }
-            if ui.button("Tidy cards").clicked() {
-                self.board.tidy(self.viewport);
-                self.board_dirty = true;
-                ui.close();
-            }
-            if ui
-                .add_enabled(self.board.can_undo(), Button::new("Undo layout"))
-                .clicked()
-            {
-                self.board.undo_layout(self.viewport);
-                self.board_dirty = true;
-                ui.close();
-            }
-            ui.separator();
-            for i in 0..self.board.others.len() {
+        let selector = ComboBox::from_id_salt("ensemble")
+            .selected_text(&self.board.name)
+            .width(ui.available_width())
+            .truncate()
+            .show_ui(ui, |ui| {
+                if ui.button("Rename Ensemble…").clicked() {
+                    self.rename = Some((self.board.name.clone(), true));
+                    ui.close();
+                }
+                if ui.button("Tidy cards").clicked() {
+                    self.board.tidy(self.viewport);
+                    self.board_dirty = true;
+                    ui.close();
+                }
                 if ui
-                    .button(format!(
-                        "{}  ·  {} cards",
-                        self.board.others[i].name,
-                        self.board.others[i].cards.len()
-                    ))
+                    .add_enabled(self.board.can_undo(), Button::new("Undo layout"))
                     .clicked()
                 {
+                    self.board.undo_layout(self.viewport);
+                    self.board_dirty = true;
                     ui.close();
+                }
+                ui.separator();
+                for i in 0..self.board.others.len() {
+                    if ui
+                        .button(format!(
+                            "{}  ·  {} cards",
+                            self.board.others[i].name,
+                            self.board.others[i].cards.len()
+                        ))
+                        .clicked()
+                    {
+                        ui.close();
+                        self.switch_board(i);
+                        return;
+                    }
+                }
+                if ui.button("+ New Ensemble").clicked() {
+                    ui.close();
+                    self.create_board();
+                }
+                if ui.button("+ Whiteboard").clicked() {
+                    ui.close();
+                    self.action(ui.ctx(), Action::Draw);
+                }
+                for (action, label) in [
+                    (Action::Diagram, "+ Diagram"),
+                    (Action::Generated, "+ Generated view"),
+                    (Action::Web, "+ Web link"),
+                ] {
+                    if ui.button(label).clicked() {
+                        ui.close();
+                        self.action(ui.ctx(), action);
+                    }
+                }
+                if !self.board.others.is_empty()
+                    && self.board.cards.is_empty()
+                    && ui.button("Remove empty Ensemble").clicked()
+                {
+                    ui.close();
+                    let i = self.board.others.len() - 1;
                     self.switch_board(i);
-                    return;
+                    self.board.others.pop();
                 }
-            }
-            if ui.button("+ New Ensemble").clicked() {
-                ui.close();
-                self.create_board();
-            }
-            if ui.button("+ Whiteboard").clicked() {
-                ui.close();
-                self.action(ui.ctx(), Action::Draw);
-            }
-            for (action, label) in [
-                (Action::Diagram, "+ Diagram"),
-                (Action::Generated, "+ Generated view"),
-                (Action::Web, "+ Web link"),
-            ] {
-                if ui.button(label).clicked() {
-                    ui.close();
-                    self.action(ui.ctx(), action);
-                }
-            }
-            if !self.board.others.is_empty()
-                && self.board.cards.is_empty()
-                && ui.button("Remove empty Ensemble").clicked()
-            {
-                ui.close();
-                let i = self.board.others.len() - 1;
-                self.switch_board(i);
-                self.board.others.pop();
-            }
+            })
+            .response
+            .on_hover_text(&self.board.name);
+        selector.widget_info(|| {
+            WidgetInfo::labeled(
+                WidgetType::ComboBox,
+                true,
+                format!("Choose Ensemble · {}", self.board.name),
+            )
         });
     }
 }
@@ -223,7 +235,7 @@ impl App {
             ui.label(launch.identity.label());
             ui.label("Choose a new card or confirm the stopped role for this conversation. Rafu cannot infer a role from an account.");
             ui.label("Live links stay disconnected. To reconnect, prepare links and connect the new sessions in Terminals. Previous approvals and messages do not transfer.");
-            crate::view::checkbox(ui,&mut self.prepare_links,"Prepare new Codex and Claude Code sessions for links");
+            self.link_options(ui);
             ui.separator();
             new_card=ui.button("Resume in a new card").clicked();
             ScrollArea::vertical().max_height(200.).show(ui,|ui|{

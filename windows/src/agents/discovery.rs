@@ -246,15 +246,40 @@ pub(super) fn find_executable(
     settings: &Settings,
     dirs: &[PathBuf],
     root: &Path,
+    user: Option<&Path>,
 ) -> Result<Executable, String> {
-    let arches = cfg!(windows).then(architectures);
-    resolve(
+    locate(
         tool,
-        settings.binaries.get(&tool).map(PathBuf::as_path),
+        settings,
         dirs,
         root,
-        arches,
+        user,
+        cfg!(windows).then(architectures),
     )
+}
+
+fn locate(
+    tool: Tool,
+    settings: &Settings,
+    dirs: &[PathBuf],
+    root: &Path,
+    user: Option<&Path>,
+    arches: Option<&[Architecture]>,
+) -> Result<Executable, String> {
+    let custom = settings.binaries.get(&tool).map(PathBuf::as_path);
+    // Check the installed Grok location even in a process with stale PATH.
+    // Never put this extra directory on another provider's search path.
+    if tool == Tool::Grok
+        && custom.is_none()
+        && let Some(home) = user
+        && arches.is_some()
+    {
+        let installed = home.join(".grok").join("bin").join("grok.exe");
+        if local_path(&installed) && installed.is_file() {
+            return native(&installed, root, arches);
+        }
+    }
+    resolve(tool, custom, dirs, root, arches)
 }
 
 fn resolve(
@@ -265,7 +290,7 @@ fn resolve(
     arches: Option<&[Architecture]>,
 ) -> Result<Executable, String> {
     if tool.unsupported() {
-        return Err("No verified native Windows command for Cursor Agent.".into());
+        return Err("This role uses Cursor. Select Grok Build or another CLI in Ensembles.".into());
     }
     let filename = format!(
         "{}{}",
@@ -515,6 +540,127 @@ mod tests {
     }
 
     #[test]
+    fn grok_native_install_without_path_and_manual_override_failures() {
+        let temp = Fixture::new("grok-install");
+        let root = temp.dir("Project Ω 工作");
+        let home = temp.dir("User A");
+        let installed = home.join(".grok/bin/grok.exe");
+        let mut settings = Settings::default();
+        let find = |s: &Settings, cpu: &[Architecture]| {
+            locate(
+                Tool::Grok,
+                s,
+                std::slice::from_ref(&root),
+                &root,
+                Some(&home),
+                Some(cpu),
+            )
+        };
+        pe(&root.join("grok.exe"), Arm64);
+        assert!(find(&settings, &[Arm64]).is_err());
+        pe(&installed, Arm64);
+        let exe = find(&settings, &[Arm64, X64]).unwrap();
+        assert_eq!(exe.program, installed);
+        assert_eq!(exe.arch, Some("arm64"));
+        assert!(exe.entry.is_none());
+        assert!(
+            find(&settings, &[X64])
+                .unwrap_err()
+                .contains("incompatible")
+        );
+        let override_path = temp.dir("Custom").join("grok.exe");
+        settings.binaries.insert(Tool::Grok, override_path.clone());
+        assert!(find(&settings, &[Arm64]).unwrap_err().contains("missing"));
+        pe(&override_path, X64);
+        assert_eq!(
+            find(&settings, &[Arm64, X64]).unwrap().program,
+            override_path
+        );
+        for path in [
+            root.join("grok.exe"),
+            home.join("cursor-agent.exe"),
+            home.join("grok.cmd"),
+        ] {
+            pe(&path, Arm64);
+            settings.binaries.insert(Tool::Grok, path);
+            assert!(find(&settings, &[Arm64]).is_err());
+        }
+        settings.binaries.clear();
+        fs::write(&installed, "non-native").unwrap();
+        assert!(find(&settings, &[Arm64]).unwrap_err().contains("native"));
+        fs::remove_file(&installed).unwrap();
+        let dirs = [override_path.parent().unwrap().to_owned()];
+        assert_eq!(
+            locate(
+                Tool::Grok,
+                &settings,
+                &dirs,
+                &root,
+                Some(&home),
+                Some(&[X64])
+            )
+            .unwrap()
+            .program,
+            override_path
+        );
+    }
+
+    #[test]
+    fn legacy_cursor_data_cannot_launch_grok_until_the_user_reselects_it() {
+        let temp = Fixture::new("grok-legacy");
+        let root = temp.dir("Project Ω 工作");
+        let bin = temp.dir("Installed");
+        let program = bin.join(format!("grok{}", env::consts::EXE_SUFFIX));
+        pe(&program, architectures()[0]);
+        let mut settings: Settings = serde_json::from_value(serde_json::json!({
+            "binaries": {"Cursor":program},
+            "teams":[{"name":"Work","roles":[{"title":"Tester","choice":{"tool":"Cursor","model":"old"}}]}]
+        })).unwrap();
+        assert!(Tool::ALL.contains(&Tool::Grok));
+        assert!(!Tool::ALL.contains(&Tool::Cursor));
+        let old = &settings.teams[0].roles[0].choice;
+        assert!(launcher(&settings, old, &root, Action::Start).is_err());
+        let card: Identity =
+            serde_json::from_str(r#"{"tool":"Cursor","role":"Tester","profile":""}"#).unwrap();
+        assert!(card.restart(&settings, &root).is_err());
+        assert!(!settings.binaries.contains_key(&Tool::Grok));
+        assert_eq!(settings.first_agent, Tool::Codex);
+        settings.first_agent = Tool::Grok;
+        settings.teams[0].roles[0].choice = settings.choice(Tool::Grok);
+        settings.binaries.insert(Tool::Grok, program.clone());
+        let saved: Settings =
+            serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
+        assert_eq!(saved.first_agent, Tool::Grok);
+        let role = &saved.teams[0].roles[0];
+        assert_eq!(role.choice.tool, Tool::Grok);
+        assert!(role.choice.model.is_empty());
+        assert_eq!(saved.binaries[&Tool::Cursor], program);
+        assert!(card.restart(&saved, &root).is_err());
+        let mut launch = launcher(&saved, &role.choice, &root, Action::Start).unwrap();
+        launch.set_role(&role.title);
+        let restored: Identity =
+            serde_json::from_value(serde_json::to_value(&launch.identity).unwrap()).unwrap();
+        let fresh = restored.restart(&saved, &root).unwrap();
+        assert_eq!(fresh.program, program);
+        assert_eq!(fresh.name, "Tester · Grok Build");
+        assert!(fresh.args.is_empty() && fresh.interactive && fresh.owns_tree());
+        assert!(private_launch(fresh).is_err());
+        for (action, flag) in [(Action::Version, "--version"), (Action::Help, "--help")] {
+            let check = launcher(&saved, &role.choice, &root, action).unwrap();
+            assert_eq!(check.args, [flag]);
+            assert!(!check.interactive);
+        }
+        for action in [
+            Action::SignIn,
+            Action::Status,
+            Action::Models,
+            Action::Resume("id"),
+        ] {
+            assert!(arguments(&role.choice, action).is_err());
+        }
+    }
+
+    #[test]
     fn saved_identity_excludes_arguments_and_resolves_the_current_profile() {
         let temp = Fixture::new("identity");
         let root = temp.dir("repo");
@@ -596,23 +742,43 @@ mod tests {
                 fs::write(prefix.join(format!("{}.cmd", tool.exe())), "exit /b 1").unwrap();
                 Some(install(&prefix, tool, bin))
             } else {
-                fs::copy(&probe, prefix.join(format!("{}.exe", tool.exe()))).unwrap();
+                let folder = if tool == Tool::Grok {
+                    // No Grok PATH entry, as in a running app just after install.
+                    let bin = prefix.join(".grok").join("bin");
+                    fs::create_dir_all(&bin).unwrap();
+                    bin
+                } else {
+                    prefix.clone()
+                };
+                fs::copy(&probe, folder.join(format!("{}.exe", tool.exe()))).unwrap();
                 None
             };
-            if tool == Tool::Cursor {
-                assert!(find_executable(tool, &settings, &dirs, &project).is_err());
-                println!("Cursor Agent disabled even when a matching filename exists");
-                continue;
-            }
-            for (root, action, reply) in [
+            let mut cases = vec![
                 (project.clone(), Action::Version, "Synthetic CLI 1.0"),
                 (
                     project.canonicalize().unwrap(),
                     Action::Start,
                     "Synthetic launch",
                 ),
-            ] {
-                let exe = find_executable(tool, &settings, &dirs, &root).unwrap();
+            ];
+            if tool == Tool::Grok {
+                cases.push((project.clone(), Action::Help, "Synthetic help"));
+                let expected = prefix.join(".grok").join("bin").join("grok.exe");
+                let mut custom = settings.clone();
+                custom.binaries.insert(tool, expected.clone());
+                assert_eq!(
+                    grok::check(
+                        &custom,
+                        &project,
+                        &expected,
+                        std::time::Duration::from_secs(8)
+                    ),
+                    Some(false)
+                );
+                println!("Grok Build · synthetic whoami · exit 0, signed out");
+            }
+            for (root, action, reply) in cases {
+                let exe = find_executable(tool, &settings, &dirs, &root, Some(&prefix)).unwrap();
                 assert_eq!(exe.entry, entry);
                 let choice = settings.choice(tool);
                 let launch = prepare(&settings, &choice, &root, action, exe, &dirs).unwrap();
@@ -680,7 +846,7 @@ mod tests {
         let start = |private| {
             let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
             let port = listener.local_addr().unwrap().port();
-            let exe = find_executable(tool, &settings, &dirs, &root).unwrap();
+            let exe = find_executable(tool, &settings, &dirs, &root, None).unwrap();
             let mut launch = prepare(
                 &settings,
                 &settings.choice(tool),

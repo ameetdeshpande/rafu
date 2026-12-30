@@ -9,6 +9,16 @@ fn main() {
         "Unsafe working folder"
     );
     let args: Vec<_> = env::args().skip(1).collect();
+    if args == ["whoami", "--format", "json"] {
+        let exe = env::current_exe().unwrap();
+        assert_eq!(
+            cwd.canonicalize().unwrap(),
+            exe.parent().unwrap().canonicalize().unwrap()
+        );
+        assert_eq!(exe.file_stem().unwrap(), "grok");
+        println!(r#"{{"isAuthenticated":false,"email":"fixture"}}"#);
+        return;
+    }
     #[cfg(windows)]
     if let Some(port) = args.first().and_then(|s| s.strip_prefix("--fixture-port=")) {
         return ownership_probe(
@@ -43,6 +53,8 @@ fn main() {
     assert!(child.success());
     let reply = if args.last().is_some_and(|a| a == "--version") {
         "Synthetic CLI 1.0"
+    } else if args == ["--help"] {
+        "Synthetic help"
     } else {
         "Synthetic launch"
     };

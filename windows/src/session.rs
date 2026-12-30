@@ -331,7 +331,7 @@ impl Session {
         }
         self.recent
             .first()
-            .filter(|item| item.root.is_dir())
+            .filter(|item| crate::folders::local_path(&item.root) && item.root.is_dir())
             .map(|item| item.root.clone())
     }
 
@@ -654,7 +654,7 @@ impl App {
             self.session.send(change, ui.ctx());
         }
         if let Some(root) = open {
-            if !root.is_dir() {
+            if !crate::folders::local_path(&root) || !root.is_dir() {
                 self.status = "Workspace folder is unavailable.".into();
             } else if self.root.as_ref() != Some(&root) {
                 self.open_workspace(ui.ctx(), root);

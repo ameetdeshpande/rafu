@@ -18,7 +18,7 @@ $root = [Windows.Automation.AutomationElement]::FromHandle($window)
 $nodes = $root.FindAll([Windows.Automation.TreeScope]::Descendants,
     [Windows.Automation.Condition]::TrueCondition)
 function Get-RafuControlSummary($c, [int]$id, $selected) {
-    $public = @('Workspace','Toggle sidebar','Git','Terminals','Agents','Canvas','New terminal',
+    $public = @('Workspace','Toggle sidebar','Git','Terminals','Agents','Ensemble','Check sign-in','Tidy cards','New terminal',
         'Start shell','Fresh agent','Files','Search','Meetings','Ask','Off','Allow','Deny',
         'Approve once','Save name','Cancel','Send test','Fit all','Start an agent terminal')
     [ordered]@{

@@ -39,3 +39,11 @@ The [guest rerun](../issues/windows-0.2.1-vm-retest.md) identified a missing run
 Keep split ratios in the saved layout. When the tree cannot fit, show the selected pane at full width and keep the other sessions alive. Use one embedded, licensed CJK fallback for both font families. Expose only visible terminal output to accessibility clients. The test report omits terminal contents.
 
 Reject mapped network drives at the terminal boundary. An ordinary OpenCode launch owns the client. A private interactive launch owns its job. The inbox indicator reports pending receipt without injecting input or changing approval defaults. See [the verification report](../issues/windows-0.2.2-qa.md) for the distinction between automated tests and guest acceptance.
+
+## Windows 0.2.3 Ensemble and message pickup
+
+Keep the old storage directory for compatibility. Mark automatic terminal grids and preserve manually placed cards and old files until the user requests a layout change. Check local volumes before resolving paths and again after resolution. Exclude remote, unknown and missing drives.
+
+Extend the pull inbox with a separate, default-off Claude development channel for new interactive launches. Use a named Rafu server, require the CLI's own consent and never relay permissions. The bidirectional helper can send a fixed notification with an approved message ID. No peer text travels in the notice. Fetch by ID and require an explicit acknowledgement. Keep one outstanding signal per recipient. Allow one direct reply, then require review for further sends after a wake. Off, disconnect and timeout cancel pickup. Do not synthesize input. Client consent, scheduling and model completion are outside the broker's control.
+
+See the [Grok sign-in decision](0060-windows-grok-sign-in.md) for the separate account check and the [Windows 11 regression](../issues/windows-0.2.2-vm-regression.md) for the previous release observations.

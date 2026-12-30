@@ -11,7 +11,9 @@ impl Tool {
             Self::Gemini => "https://geminicli.com/docs/get-started/installation/",
             Self::Cline => "https://docs.cline.bot/",
             Self::Kimi => "https://github.com/MoonshotAI/kimi-cli",
-            Self::Cursor => unreachable!("No verified native installation guide"),
+            Self::Grok | Self::Cursor => {
+                "https://docs.grok.com/build/agents-window/enterprise/deployment-patterns"
+            }
             Self::Antigravity => "https://antigravity.google/",
         }
     }
@@ -35,9 +37,10 @@ impl Tool {
             Self::Kimi => {
                 "Install the Kimi CLI and add its executable folder to PATH. Choose a model from the CLI."
             }
-            Self::Cursor => {
-                "Rafu has no verified native Cursor Agent installer or command for Windows x64 or Arm64. WinGet Anysphere.Cursor installs the editor. A Linux CLI inside WSL cannot start from this launcher."
+            Self::Grok => {
+                r"Install the native Grok Build CLI from xAI. Select Refresh to check %USERPROFILE%\.grok\bin\grok.exe even if your PATH has not updated."
             }
+            Self::Cursor => "Select Grok Build for a new session.",
             Self::Antigravity => {
                 "Install Antigravity CLI for Windows. The editor alone does not provide the agy command."
             }
@@ -181,7 +184,7 @@ impl Check {
             if self.inspected && choice.tool==Tool::Codex{
                 if self.models.is_empty(){ui.small("No cached models. Use a model ID below.");}
                 else{
-                    ComboBox::from_id_salt("codex-models").selected_text("Cached models").show_ui(ui,|ui|{
+                    picker(ui, "Cached models", "Cached models".into(), |ui|{
                         for slug in &self.models{ui.selectable_value(&mut choice.model,slug.clone(),slug);}
                     });
                 }

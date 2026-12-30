@@ -4,8 +4,10 @@ mod audio;
 mod questions;
 mod speech;
 
+use crate::view::AccessibleScroll;
 use crate::view::{
-    accent_color, button, info_color, primary, secondary_color, success_color, tile_color,
+    Accessible, accent_color, button, info_color, primary, secondary_color, success_color,
+    tile_color,
 };
 use eframe::egui::{self, ScrollArea, TextEdit, Ui};
 use serde::{Deserialize, Serialize};
@@ -556,7 +558,8 @@ impl Meetings {
                 } else {
                     self.detail(ui, workspace);
                 }
-            });
+            })
+            .name_scrollbars(ui, "Meetings");
     }
 
     fn library(&mut self, ui: &mut Ui) {
@@ -566,7 +569,8 @@ impl Meetings {
             TextEdit::singleline(&mut self.search)
                 .hint_text("Search titles and dates")
                 .desired_width(320.),
-        );
+        )
+        .named("Search meeting titles and dates");
         let query = self.search.trim().to_lowercase();
         let mut open = None;
         let mut matches = 0;
@@ -621,6 +625,7 @@ impl Meetings {
                         .char_limit(160)
                         .hint_text("Untitled meeting"),
                 )
+                .named("Meeting title")
                 .changed();
             changed |= crate::view::checkbox(ui, &mut edit.data.pinned, "Pin").changed();
             ui.colored_label(secondary_color(), &edit.time);
@@ -819,25 +824,28 @@ impl Meetings {
                             .desired_rows(14)
                             .hint_text("Take notes…"),
                     )
+                    .named("Meeting notes")
                     .changed();
             }
             1 => {
                 ui.horizontal_wrapped(|ui| {
                     ui.label("Speaker labels");
-                    for speaker in &mut edit.data.speakers {
+                    for (index, speaker) in edit.data.speakers.iter_mut().enumerate() {
                         changed |= ui
                             .add(
                                 TextEdit::singleline(speaker)
                                     .char_limit(60)
                                     .desired_width(135.),
                             )
+                            .named(&format!("Speaker {} name", index + 1))
                             .changed();
                     }
                 });
                 ui.add(
                     TextEdit::singleline(&mut self.transcript_filter)
                         .hint_text("Find in transcript"),
-                );
+                )
+                .named("Find in transcript");
                 let query = self.transcript_filter.trim().to_lowercase();
                 let mut remove = None;
                 ui.add_enabled_ui(self.recognition.is_none(), |ui| {
@@ -871,6 +879,7 @@ impl Meetings {
                                         .desired_width(f32::INFINITY)
                                         .desired_rows(1),
                                 )
+                                .named(&format!("Transcript line {}", i + 1))
                                 .changed();
                         });
                     }
@@ -890,7 +899,8 @@ impl Meetings {
                             TextEdit::singleline(&mut self.add_text)
                                 .desired_width(320.)
                                 .hint_text("Speech text"),
-                        );
+                        )
+                        .named("New transcript line");
                         if ui.button("Add").clicked() && !self.add_text.trim().is_empty() {
                             let ms = self.capture.as_ref().map_or_else(
                                 || edit.data.transcript.last().map_or(0, |t| t.ms),
@@ -915,6 +925,7 @@ impl Meetings {
                             .desired_rows(6)
                             .hint_text("Key points and decisions"),
                     )
+                    .named("Meeting summary")
                     .changed();
                 ui.label("Action items");
                 changed |= ui
@@ -924,6 +935,7 @@ impl Meetings {
                             .desired_rows(6)
                             .hint_text("Owners and next steps"),
                     )
+                    .named("Action items")
                     .changed();
             }
         }
@@ -987,6 +999,21 @@ fn erase(edit: &mut Editor) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn meeting_search_has_a_name_even_after_typing() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut meetings = Meetings::default();
+        meetings.search = "team".into();
+        let output = ctx.run(Default::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| meetings.library(ui));
+        });
+        let tree = output.platform_output.accesskit_update.unwrap();
+        assert!(tree.nodes.iter().any(|(_, node)| node.label()
+            == Some("Search meeting titles and dates")
+            && node.role() == egui::accesskit::Role::TextInput));
+    }
 
     #[test]
     fn notes_transcript_export_and_delete_are_local_and_preserve_unrelated_files() {

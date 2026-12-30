@@ -2,6 +2,7 @@
 //! Private content goes to standard input only. Unsupported flags fail closed.
 use super::{Editor, Meeting, Result, Ui, accent_color, button, primary};
 use crate::agents::meeting_in_workspace;
+use crate::view::AccessibleScroll;
 use eframe::egui::{self, TextEdit};
 use portable_pty::CommandBuilder;
 use serde::{Deserialize, Serialize};
@@ -353,7 +354,8 @@ impl Panel {
                 .max_height(260.)
                 .show(ui, |ui| {
                     ui.add(egui::Label::new(&preview.text).wrap().selectable(true));
-                });
+                })
+                .name_scrollbars(ui, "Meeting answers");
             ui.horizontal_wrapped(|ui| {
                 if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     self.cancel_review();

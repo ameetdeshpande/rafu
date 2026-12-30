@@ -82,6 +82,7 @@ impl DevicePicker {
                 ui.label(&self.error);
             }
         });
+        use crate::view::Accessible;
         for (channel, label) in ["Microphone", "System playback"].into_iter().enumerate() {
             if !enabled[channel] {
                 continue;
@@ -95,7 +96,9 @@ impl DevicePicker {
                     for name in &self.names[channel] {
                         ui.selectable_value(selected, Some(name.clone()), name);
                     }
-                });
+                })
+                .response
+                .named(label);
         }
     }
 }

@@ -47,9 +47,7 @@ fn main() -> eframe::Result {
     let mut args = std::env::args_os().skip(1);
     let first = args.next();
     let open_file = first.as_deref() == Some(std::ffi::OsStr::new("--open-file"));
-    let root = if open_file { args.next() } else { first }
-        .map(PathBuf::from)
-        .filter(|p| p.is_dir());
+    let root = if open_file { args.next() } else { first }.map(PathBuf::from);
     let file = open_file.then(|| args.next().map(PathBuf::from)).flatten();
     let session = session::Session::load();
     // Invalid arguments must never target the previously opened workspace.
@@ -139,7 +137,7 @@ struct App {
     rename: Option<(String, bool)>,
     prepare_links: bool,
     resume: Option<agents::Launch>,
-    revealed_tab: Option<(u64, Option<usize>, Option<usize>)>,
+    claude_wake: bool,
     docs: Vec<Document>,
     active: Option<usize>,
     mode: Mode,
@@ -311,7 +309,7 @@ impl App {
                         Ok(text) => {
                             self.board_dirty = self.board.encode().as_ref().ok() != Some(&text);
                             self.previous = Some(text);
-                            self.status = "Canvas saved locally".into();
+                            self.status = "Ensemble saved locally".into();
                         }
                         Err(e) => self.status = e.to_string(),
                     }
@@ -321,6 +319,28 @@ impl App {
     }
 
     fn open_workspace(&mut self, ctx: &Context, path: PathBuf) {
+        // Validate before any is_dir or canonicalization on a UNC path.
+        let path = if path.is_relative() {
+            if path.has_root()
+                || matches!(
+                    path.components().next(),
+                    Some(std::path::Component::Prefix(_))
+                )
+            {
+                self.status = "Choose a local folder using its full path.".into();
+                return;
+            }
+            std::path::absolute(&path).unwrap_or(path)
+        } else {
+            path
+        };
+        let path = match folders::resolve(&path) {
+            Ok(folder) => folder,
+            Err(e) => {
+                self.status = e.to_string();
+                return;
+            }
+        };
         if self.root.is_some() {
             if let Err(e) = std::env::current_exe()
                 .and_then(|exe| std::process::Command::new(exe).arg(path).spawn())
@@ -329,13 +349,7 @@ impl App {
             }
             return;
         }
-        let root = match path.canonicalize() {
-            Ok(r) => r,
-            Err(e) => {
-                self.status = e.to_string();
-                return;
-            }
-        };
+        let root = path;
         self.root = Some(root.clone());
         self.folders.load(&root);
         self.viewport = vec2(900., 600.);
@@ -374,7 +388,7 @@ impl App {
             }
             Err(e) => {
                 self.board_error = true;
-                self.status = format!("Canvas unavailable: {e}");
+                self.status = format!("Ensemble unavailable: {e}");
             }
         }
         self.restore_session(ctx);
@@ -495,12 +509,30 @@ impl App {
         }
     }
 
+    fn link_options(&mut self, ui: &mut Ui) {
+        ui.horizontal_wrapped(|ui| {
+            crate::view::checkbox(ui, &mut self.prepare_links, "Prepare Codex and Claude Code for live links (MCP)")
+                .on_hover_text("Applies to new interactive sessions. Connect peers in Terminals.");
+            if self.prepare_links {
+                crate::view::checkbox(ui, &mut self.claude_wake, "Wake Claude on receipt")
+                    .on_hover_text("Opt in to the local Rafu development channel for new Claude launches. Requires Claude consent. Incoming messages can start billable turns.");
+            } else {
+                self.claude_wake = false;
+            }
+        });
+        if self.claude_wake {
+            ui.small("New Claude sessions use a local development channel. Approved messages may start paid turns. Review Claude’s channel and tool prompts yourself.");
+        }
+    }
+
     fn start_agent(&mut self, i: usize, launch: agents::Launch, root: &Path, ctx: &Context) {
         if launch.interactive {
             self.board.cards[i].identity = Some(launch.identity.clone());
             self.board_dirty = true;
         }
-        let links = self.prepare_links.then_some(&self.board.links);
+        let links = self
+            .prepare_links
+            .then_some((&self.board.links, self.claude_wake));
         match Terminal::agent(root, launch, ctx, links) {
             Ok(t) => self.board.cards[i].terminal = Some(t),
             Err(e) => self.status = e,

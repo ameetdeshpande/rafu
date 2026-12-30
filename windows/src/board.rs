@@ -51,6 +51,10 @@ pub struct Sheet {
     pub edges: Vec<[usize; 2]>,
     pub offset: [f32; 2],
     pub zoom: f32,
+    // Only layouts created by this app can be reflowed. Old saves and
+    // custom layouts keep their coordinates until the user requests Tidy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    grid: Option<usize>,
     #[serde(skip)]
     pub links: crate::links::Hub,
     #[serde(skip)]
@@ -104,6 +108,70 @@ impl Sheet {
             })
     }
 }
+const TERMINAL_SIZE: Vec2 = vec2(704., 410.);
+const GAP: Vec2 = Vec2::splat(48.);
+
+fn fit_area(viewport: Vec2) -> Vec2 {
+    // Reserve space below for the overview caption and keep the edges clear.
+    (viewport - vec2(40., 72.)).max(Vec2::splat(4.))
+}
+
+// Prefer complete rows when two grids would yield similar card sizes.
+// Distribute the remainder across rows instead of leaving one orphan.
+fn grid_rows(count: usize, area: Vec2, cell: Vec2) -> usize {
+    let mut best = (0., 1);
+    for rows in 1..=count {
+        let columns = count.div_ceil(rows);
+        let size = cell * vec2(columns as f32, rows as f32) - GAP;
+        let occupancy = count as f32 / (columns * rows) as f32;
+        let score = (area / size).min_elem() * occupancy;
+        if score > best.0 {
+            best = (score, rows);
+        }
+    }
+    best.1
+}
+
+fn position(index: usize, count: usize, rows: usize, cell: Vec2) -> [f32; 2] {
+    let long = count.div_ceil(rows);
+    let filled = count % rows;
+    let (x, y) = if filled == 0 || index < filled * long {
+        ((index % long) as f32, index / long)
+    } else {
+        let remaining = index - filled * long;
+        (
+            (remaining % (long - 1)) as f32 + 0.5,
+            filled + remaining / (long - 1),
+        )
+    };
+    (vec2(40., 42.) + vec2(x, y as f32) * cell).into()
+}
+
+impl Sheet {
+    // Validate the current geometry, including after deserialization. Even one
+    // dragged or resized terminal means the user's layout takes precedence.
+    fn automatic(&self) -> bool {
+        let n = self.cards.len();
+        self.grid.is_some_and(|rows| {
+            (1..=n).contains(&rows)
+                && self.cards.iter().enumerate().all(|(i, c)| {
+                    matches!(c.content, Content::Terminal(_))
+                        && Vec2::from(c.size) == TERMINAL_SIZE
+                        && c.pos == position(i, n, rows, TERMINAL_SIZE + GAP)
+                })
+        })
+    }
+
+    fn arrange(&mut self, size: Vec2, cell: Vec2) {
+        let n = self.cards.len();
+        let rows = grid_rows(n, fit_area(size), cell);
+        for (i, c) in self.cards.iter_mut().enumerate() {
+            c.pos = position(i, n, rows, cell);
+        }
+        self.grid = Some(rows);
+    }
+}
+
 impl Board {
     pub fn empty(root: PathBuf) -> Self {
         Self {
@@ -118,6 +186,7 @@ impl Board {
                 zoom: 1.,
                 links: Default::default(),
                 undo: vec![],
+                grid: None,
             },
         }
     }
@@ -142,7 +211,7 @@ impl Board {
     pub fn encode(&self) -> io::Result<String> {
         let s = serde_json::to_string(self)?;
         if s.len() > 2 * 1024 * 1024 {
-            return Err(invalid("Canvas exceeds 2 MiB. Remove a card."));
+            return Err(invalid("Ensemble exceeds 2 MiB. Remove a card."));
         }
         Ok(s)
     }
@@ -152,14 +221,21 @@ impl Board {
         self.zoom = new;
     }
     pub fn fit(&mut self, size: Vec2) {
+        if self.automatic() {
+            self.arrange(size, TERMINAL_SIZE + GAP);
+        }
+        self.fit_bounds(size);
+    }
+    fn fit_bounds(&mut self, size: Vec2) {
         let mut bounds = Rect::NOTHING;
         for c in &self.cards {
             bounds = bounds.union(Rect::from_min_size(c.pos.into(), c.size.into()));
         }
         if bounds.is_positive() {
-            let scale = (size - vec2(40., 96.)).max(Vec2::splat(4.)) / bounds.size();
+            let scale = fit_area(size) / bounds.size();
             self.zoom = scale.x.min(scale.y).clamp(0.0000001, 1.25);
-            self.offset = (size * 0.5 - bounds.center().to_vec2() * self.zoom).into();
+            self.offset =
+                (size * 0.5 - vec2(0., 16.) - bounds.center().to_vec2() * self.zoom).into();
         }
     }
     pub fn remember_layout(&mut self) {
@@ -175,6 +251,7 @@ impl Board {
                 card.pos = pos;
                 card.size = size;
             }
+            self.grid = None;
             self.fit(viewport);
         }
     }
@@ -183,23 +260,16 @@ impl Board {
     }
     pub fn tidy(&mut self, viewport: Vec2) {
         self.remember_layout();
-        let mut cell = Vec2::ZERO;
-        for card in &self.cards {
-            cell = cell.max(Vec2::from(card.size) + Vec2::splat(32.));
-        }
-        let cols = ((self.cards.len() as f32 * viewport.x / viewport.y.max(1.) * cell.y
-            / cell.x.max(1.))
-        .sqrt()
-        .round() as usize)
-            .max(1);
-        for (i, c) in self.cards.iter_mut().enumerate() {
-            c.pos = (cell * vec2((i % cols) as f32, (i / cols) as f32)).into();
-        }
-        self.fit(viewport);
+        let cell = self
+            .cards
+            .iter()
+            .fold(Vec2::ZERO, |cell, c| cell.max(Vec2::from(c.size) + GAP));
+        self.arrange(viewport, cell);
+        self.fit_bounds(viewport);
     }
     pub fn add(&mut self, content: Content, preview: String, viewport: Vec2) -> io::Result<()> {
         if self.cards.len() >= 100 {
-            return Err(invalid("Canvas limit is 100 cards."));
+            return Err(invalid("Ensemble limit is 100 cards."));
         }
         let size = if matches!(
             content,
@@ -207,10 +277,35 @@ impl Board {
         ) {
             vec2(520., 340.)
         } else if matches!(content, Content::Terminal(_)) {
-            vec2(704., 410.)
+            TERMINAL_SIZE
         } else {
             vec2(312., 222.)
         };
+        let automatic =
+            matches!(content, Content::Terminal(_)) && (self.cards.is_empty() || self.automatic());
+        let pos = if automatic {
+            Pos2::ZERO
+        } else {
+            self.free_position(size, viewport)
+        };
+        self.grid = None;
+        self.undo.clear();
+        self.cards.push(Card {
+            content,
+            pos: pos.into(),
+            size: size.into(),
+            preview,
+            terminal: None,
+            identity: None,
+            texture: None,
+        });
+        if automatic {
+            self.arrange(viewport, TERMINAL_SIZE + GAP);
+        }
+        self.fit_bounds(viewport);
+        Ok(())
+    }
+    fn free_position(&self, size: Vec2, viewport: Vec2) -> Pos2 {
         let mut candidates = vec![pos2(40., 42.)];
         let existing = self
             .cards
@@ -225,7 +320,7 @@ impl Board {
         for r in &existing {
             area = area.union(*r);
         }
-        let pos = candidates
+        candidates
             .into_iter()
             .filter(|p| {
                 let proposed = Rect::from_min_size(*p, size);
@@ -242,20 +337,9 @@ impl Board {
                     p.x as i64,
                 )
             })
-            .unwrap_or(pos2(40., 42.));
-        self.undo.clear();
-        self.cards.push(Card {
-            content,
-            pos: pos.into(),
-            size: size.into(),
-            preview,
-            terminal: None,
-            identity: None,
-            texture: None,
-        });
-        self.fit(viewport);
-        Ok(())
+            .unwrap_or(pos2(40., 42.))
     }
+
     pub fn link(&mut self, a: usize, b: usize) {
         let edge = [a.min(b), a.max(b)];
         if let Some(i) = self.edges.iter().position(|e| e == &edge) {
@@ -268,6 +352,7 @@ impl Board {
         self.undo.clear();
         self.remove_from_groups(i);
         self.cards.remove(i);
+        self.grid = None;
         self.edges.retain(|e| !e.contains(&i));
         for end in self.edges.iter_mut().flatten() {
             if *end > i {
@@ -280,6 +365,47 @@ impl Board {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn fit_and_add_leave_manual_or_legacy_positions_intact() {
+        let mut b = Board::empty("repo".into());
+        let wide = vec2(1500., 480.);
+        let narrow = vec2(410., 650.);
+        let add = |b: &mut Board| {
+            b.add(
+                Content::Terminal(crate::Shell::Command),
+                String::new(),
+                wide,
+            )
+            .unwrap()
+        };
+        for _ in 0..14 {
+            add(&mut b);
+        }
+        assert!(b.automatic());
+        let saved = b.encode().unwrap();
+        let positions = |b: &Board| b.cards.iter().map(|c| (c.pos, c.size)).collect::<Vec<_>>();
+        for variant in 0..4 {
+            let mut restored: Board = serde_json::from_str(&saved).unwrap();
+            assert!(restored.automatic());
+            match variant {
+                0 => restored.cards[13].pos[0] += 32.,
+                1 => restored.cards[5].size[1] -= 8.,
+                2 => restored.grid = None,
+                _ => restored.grid = Some(0),
+            }
+            let mut restored: Board = serde_json::from_str(&restored.encode().unwrap()).unwrap();
+            assert!(!restored.automatic());
+            let original = positions(&restored);
+            restored.fit(narrow);
+            assert_eq!(positions(&restored), original);
+            restored.tidy(narrow);
+            assert_ne!(positions(&restored), original);
+            restored.undo_layout(narrow);
+            assert_eq!(positions(&restored), original);
+            add(&mut restored);
+            assert_eq!(&positions(&restored)[..14], original);
+        }
+    }
     #[test]
     fn overview_and_layout_undo_keep_fourteen_cards_reachable() {
         let mut b = Board::empty("repo".into());

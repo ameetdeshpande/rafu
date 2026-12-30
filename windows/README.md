@@ -1,8 +1,8 @@
-# Rafu for Windows 0.2.2 · test build
+# Rafu for Windows 0.2.3 · test build
 
 Rafu is a Rust desktop application for local workspaces. It uses egui, the system graphics driver and the Windows pseudo console. The portable package contains an unsigned x64 executable. It does not install a service or run commands when it restores the workspace.
 
-Extract this version beside 0.2.1 in a different directory. Both versions use the same local data. Before a migration test, close Rafu and back up the Rafu folder under %LOCALAPPDATA%. Use disposable files. Open only one version at a time. To roll back, close Rafu, keep a separate copy of the new data, restore the backup and run the old executable. Older builds can drop new card metadata on save.
+Extract this version beside 0.2.2 in a different directory. Both versions use the same local data. Before a migration test, close Rafu and back up the Rafu folder under %LOCALAPPDATA%. Use disposable files. Open only one version at a time. To roll back, close Rafu, keep a separate copy of the new data, restore the backup and run the old executable. Older builds can drop new card metadata on save.
 
 ## Start here
 
@@ -11,7 +11,9 @@ Extract this version beside 0.2.1 in a different directory. Both versions use th
 3. Select **Open folder**, drop a folder onto the window, or pass its path at launch. For example, run `.\Rafu.exe "C:\Projects\demo"`.
 4. Select **New terminal** in the empty workspace or **+ Terminal** above the board. **Ctrl+T** works in an open workspace. **Terminals** lists the sessions on the current board.
 5. Use Command Prompt or choose Windows PowerShell in the board toolbar. Double-click a terminal header to use a full tab. Select **Split right** or **Split down** to work in several shells. Each pane and its card share a live process. When the splits no longer fit, **Show pane** lets you choose a numbered terminal at full width. Widen the window to see the saved splits again.
-6. Select **Canvas** to return to the board. Save the layout with **Ctrl+S**. After a restart, use **Start shell** to start a new process in a saved pane.
+6. Select **Ensemble** to return to the board. Save the layout with **Ctrl+S**. After a restart, use **Start shell** to start a new process in a saved pane.
+
+New terminals form a grid. **Fit all** adapts an automatic grid to the window. Moving or resizing cards preserves your custom positions. Select **Tidy cards** from the Ensemble menu to arrange an older board. **Undo layout** restores the previous positions. Select an overview card to zoom in. **All tabs** lists hidden tabs.
 
 Use a current Windows graphics driver with OpenGL support. The x64 build may require emulation on Windows 11 Arm. If Git for Windows is on PATH, the **Git** page can inspect and change a repository. GitHub publishing also requires the GitHub CLI and a signed-in account. Agent commands require separate CLI installations.
 
@@ -50,9 +52,13 @@ Use **Ctrl+5** to set up agents. Check **Prepare Codex and Claude Code for live 
 
 1. Open **Terminals** with **Ctrl+4**. Wait for both ready IDs. If the client does not support or approve the server, no live route exists.
 2. Choose **Links** for one terminal and **Connect** for its peer, or create a new board link between two ready cards. Only lines marked **Live** can carry messages. Restored lines are visual until you connect the new sessions.
-3. Use **Ask** to review each message here. This is the default for each Ensemble. **Off** blocks messages and cancels outstanding work. **Allow** skips review for future messages on connected routes. It grants no CLI permissions.
-4. The sending client calls `list_connections`, then `send_message` with a recipient ID, unique retry key and plain text. Reuse the same key only to retry the same message. Use `message_status` to check the result. The peer must call `receive_message` and then `ack_message` before replying with `reply_to`. The status bar shows messages awaiting receipt. The client must check its inbox. If needed, ask the recipient to call `receive_message` and acknowledge the ID. Rafu does not type a prompt or wake a model. Acknowledgement confirms client receipt only.
+3. Use **Ask** to review each message here. This is the default for each Ensemble. **Off** blocks messages and cancels outstanding work. **Allow** lets connected clients send a request and a direct reply without review. After a channel wake, additional sends from that recipient need review. It grants no CLI permissions.
+4. The sending client calls `list_connections`, then `send_message` with a recipient ID, unique retry key and plain text. Reuse the same key only to retry the same message. Use `message_status` to check the result. The peer must call `receive_message` and then `ack_message` before replying with `reply_to`. The status bar shows messages awaiting receipt. Without automatic pickup, ask the recipient to check its inbox and acknowledge the ID. Acknowledgement confirms client receipt only.
 5. Disconnect to revoke the route. Pending or uncollected messages expire after two minutes. Rafu keeps up to 256 records per open Ensemble, 16 active per recipient and 4 KiB per message in memory. Closing the workspace clears this history. The CLI may log what it receives.
+
+**Optional Claude Code wake-up.** Before launching both new Claude terminals, select **Wake Claude on receipt** in Agents. This adds `--dangerously-load-development-channels server:rafu` for the local Rafu MCP server. Read the Claude development channel prompt and approve only if you trust the installation and project. A wake can start a paid turn. The CLI can disable channels by version, sign-in or policy. Rafu never accepts a permission prompt or types into the terminal.
+
+**Wake requested** means the helper connected. **Wake armed** means the MCP client initialized and requested the tool list. It cannot confirm consent or a model response. Claude schedules the turn. Only the next approved message ID is signaled. **Inbox only** requires polling, including Codex. Switch to **Off** to cancel outstanding messages. Close the terminals and start new ones without the option to remove the channel. Unchecking the option alone affects future launches.
 
 Each route identifies a terminal client. Disconnect before switching conversations inside a CLI. For a different conversation, start a fresh terminal. Do not send credentials or sensitive text. Use the bridge only with trusted CLI installations, projects and local accounts. Processes under the same account may access the CLI environment. No authenticated CLI interoperability test has run for this build.
 

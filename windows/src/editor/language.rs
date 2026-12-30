@@ -1,5 +1,6 @@
 use super::{Document, TextEditState, byte_at, commit_change, lsp, shortcut};
-use crate::workspace;
+use crate::view::AccessibleScroll;
+use crate::{view::Accessible, workspace};
 use eframe::egui::*;
 use regex::Regex;
 use serde_json::Value;
@@ -305,13 +306,15 @@ impl Language {
                 TextEdit::singleline(&mut self.executable)
                     .desired_width(480.)
                     .hint_text("Absolute path to executable"),
-            );
+            )
+            .named("Language server executable");
             ui.add(
                 TextEdit::multiline(&mut self.arguments)
                     .desired_rows(1)
                     .desired_width(480.)
                     .hint_text("Arguments, one per line"),
-            );
+            )
+            .named("Language server arguments");
             if ui.button("Start server").clicked() {
                 match lsp::Client::start(
                     ui.ctx(),
@@ -466,11 +469,13 @@ impl Language {
                 panel,
                 Action::Symbols | Action::Definition | Action::References | Action::Diagnostics
             ) {
-                let field = ui.add(
-                    TextEdit::singleline(&mut self.filter)
-                        .hint_text("Filter results")
-                        .desired_width(155.),
-                );
+                let field = ui
+                    .add(
+                        TextEdit::singleline(&mut self.filter)
+                            .hint_text("Filter results")
+                            .desired_width(155.),
+                    )
+                    .named("Filter results");
                 if action.is_some() {
                     field.request_focus();
                 }
@@ -534,7 +539,8 @@ impl Language {
                         ui.weak("No matches.");
                     }
                 }
-            });
+            })
+            .name_scrollbars(ui, "Language results");
         if close {
             self.reset();
         }
