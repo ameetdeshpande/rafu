@@ -1,5 +1,9 @@
 # Rafu 0.2.3 for Windows · verification report
 
+[GitHub prerelease](https://github.com/ameetdeshpande/rafu/releases/tag/windows-v0.2.3) · [Rafu.exe](https://github.com/ameetdeshpande/rafu/releases/download/windows-v0.2.3/Rafu.exe) · [Portable ZIP](https://github.com/ameetdeshpande/rafu/releases/download/windows-v0.2.3/Rafu-0.2.3-Windows-x64.zip) · [Checksums](https://github.com/ameetdeshpande/rafu/releases/download/windows-v0.2.3/SHA256SUMS.txt)
+
+The [publication job](https://github.com/ameetdeshpande/rafu/actions/runs/52813787488) checked the source and both files before upload. The [published assets](windows-0.2.3-evidence/release.json) match both build digests. The release tag points to the tested source.
+
 30 December 2026 · [Source e3b72614](https://github.com/ameetdeshpande/rafu/commit/e3b72614d6a06a0fe3fbbd3c5141118abbc0aa9b) · [Windows build](https://github.com/ameetdeshpande/rafu/actions/runs/52812509824) · [Original ZIP](https://github.com/ameetdeshpande/rafu/actions/runs/52812509824/artifacts/18266613931)
 
 This is an unsigned portable x64 test build. The previous [Windows 11 ARM64 report](windows-0.2.2-vm-regression.md) covers 0.2.2. The results below do not establish Windows 11 performance, Narrator speech, provider authentication or paid turn delivery on 0.2.3.

@@ -1,0 +1,45 @@
+{
+  "html_url": "https://github.com/ameetdeshpande/rafu/releases/tag/windows-v0.2.3",
+  "published_at": "2026-12-30T18:32:09Z",
+  "target_commitish": "e3b72614d6a06a0fe3fbbd3c5141118abbc0aa9b",
+  "tag_name": "windows-v0.2.3",
+  "prerelease": true,
+  "draft": false,
+  "assets": [
+    {
+      "name": "LICENSE.txt",
+      "browser_download_url": "https://github.com/ameetdeshpande/rafu/releases/download/windows-v0.2.3/LICENSE.txt",
+      "state": "uploaded",
+      "size": 1071,
+      "digest": "sha256:be43322185634520fad4afa01938f1d5eb2021edd7cd5b35f06065efdb746d3c"
+    },
+    {
+      "name": "Rafu-0.2.3-Windows-x64.zip",
+      "browser_download_url": "https://github.com/ameetdeshpande/rafu/releases/download/windows-v0.2.3/Rafu-0.2.3-Windows-x64.zip",
+      "state": "uploaded",
+      "size": 15081337,
+      "digest": "sha256:bd1c2280093a6ddc1ae1a83bb6aea8920a420445dd1aab3a09aab29c4aade231"
+    },
+    {
+      "name": "Rafu.exe",
+      "browser_download_url": "https://github.com/ameetdeshpande/rafu/releases/download/windows-v0.2.3/Rafu.exe",
+      "state": "uploaded",
+      "size": 24749568,
+      "digest": "sha256:ca9ced82c16f2ac9b517e1f69abb0910cfdcf2f9bb58cd2faef20ca28e34779f"
+    },
+    {
+      "name": "RafuCJK-OFL.txt",
+      "browser_download_url": "https://github.com/ameetdeshpande/rafu/releases/download/windows-v0.2.3/RafuCJK-OFL.txt",
+      "state": "uploaded",
+      "size": 4339,
+      "digest": "sha256:85e7fa0d4a5e08d92d11ae7d58585a5fc96e5ea5e93ad6897209156030aab09b"
+    },
+    {
+      "name": "SHA256SUMS.txt",
+      "browser_download_url": "https://github.com/ameetdeshpande/rafu/releases/download/windows-v0.2.3/SHA256SUMS.txt",
+      "state": "uploaded",
+      "size": 168,
+      "digest": "sha256:a94f140b8925c9da19c32925d2e19e4bc453769e87840996d1f83a0cb7367868"
+    }
+  ]
+}
