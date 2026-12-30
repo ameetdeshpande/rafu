@@ -6,9 +6,9 @@ The [0.2.1 guest rerun](windows-0.2.1-vm-retest.md) on Windows 11 ARM64 is the b
 
 ## Build and installation
 
-[Download Rafu 0.2.2 for Windows x64](https://github.com/ameetdeshpande/rafu/actions/runs/52798720752/artifacts/18260617804) · [Actions run](https://github.com/ameetdeshpande/rafu/actions/runs/52798720752) · [Source e1d916a85eafb5a88dc44436adb088f126d843a7](https://github.com/ameetdeshpande/rafu/commit/e1d916a85eafb5a88dc44436adb088f126d843a7)
+[Original CI package](https://github.com/ameetdeshpande/rafu/actions/runs/52798720752/artifacts/18260617804) · [Actions run](https://github.com/ameetdeshpande/rafu/actions/runs/52798720752) · [Source e1d916a85eafb5a88dc44436adb088f126d843a7](https://github.com/ameetdeshpande/rafu/commit/e1d916a85eafb5a88dc44436adb088f126d843a7)
 
-The [published artifact record](windows-0.2.2-evidence/artifact.json) gives an expiry of 2027-01-13T17:11:44Z.
+The [GitHub prerelease](https://github.com/ameetdeshpande/rafu/releases/tag/windows-v0.2.2) provides the verified [Rafu.exe](https://github.com/ameetdeshpande/rafu/releases/download/windows-v0.2.2/Rafu.exe), [portable ZIP](https://github.com/ameetdeshpande/rafu/releases/download/windows-v0.2.2/Rafu-0.2.2-Windows-x64.zip) and checksums. The [publication job](https://github.com/ameetdeshpande/rafu/actions/runs/52808720844) verified both hashes. The [original Actions artifact](windows-0.2.2-evidence/artifact.json) expires on 13 January 2027. See the subsequent [Windows 11 ARM64 regression](windows-0.2.2-vm-regression.md) for guest results.
 
 | File | SHA-256 |
 | --- | --- |
