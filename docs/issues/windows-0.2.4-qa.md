@@ -1,5 +1,9 @@
 # Rafu 0.2.4 for Windows · verification report
 
+[GitHub prerelease](https://github.com/ameetdeshpande/rafu/releases/tag/windows-v0.2.4) · [Rafu.exe](https://github.com/ameetdeshpande/rafu/releases/download/windows-v0.2.4/Rafu.exe) · [Portable ZIP](https://github.com/ameetdeshpande/rafu/releases/download/windows-v0.2.4/Rafu-0.2.4-Windows-x64.zip) · [Checksums](https://github.com/ameetdeshpande/rafu/releases/download/windows-v0.2.4/SHA256SUMS.txt)
+
+The [upload job](https://github.com/ameetdeshpande/rafu/actions/runs/52820826452) verified the original archive and executable before upload. The [published assets](windows-0.2.4-evidence/release.json) match both SHA-256 digests. The release tag points to the tested source. The first automated release creation attempts failed. A separate draft, upload and publication succeeded.
+
 30 December 2026 UTC · [Source ca1fbeb7](https://github.com/ameetdeshpande/rafu/commit/ca1fbeb7176f563a59ef5b501d4f2d8faad7ae04) · [Windows build](https://github.com/ameetdeshpande/rafu/actions/runs/52819058274) · [Original ZIP](https://github.com/ameetdeshpande/rafu/actions/runs/52819058274/artifacts/18269643301)
 
 **Rafu MCP has five messaging tools on Windows.** The [Mac comparison](windows-mcp-tools.md) lists all 28 Mac tools and their inputs. The 25 tools for board control, terminals, agents, diagrams, exports and meetings remain absent from Windows. The two servers also have different send and receive contracts.
