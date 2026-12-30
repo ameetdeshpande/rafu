@@ -1,0 +1,42 @@
+name: Inspect Grok Build 2.0.31 launch options
+on:
+  push:
+    branches: [windows]
+    paths: [.github/workflows/grok-help.yml]
+permissions: {}
+jobs:
+  help:
+    if: github.repository == 'ameetdeshpande/rafu' && github.event.before == '1a67422721968e080dfbe2d01cfb787841e13817'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check vendor hash and supported options without logging in
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fsSL --max-time 90 https://x.ai/cli/unified/agent-host-2.0.31-linux-x86_64 -o grok
+          echo '096dcc26c625c745dc045761b5ca3025c2c95b954f049af1de4b4af6ec6287fc  grok' | sha256sum --check
+          chmod 700 grok
+          mkdir empty
+          export HOME="$PWD/empty"
+          ./grok --version
+          mkdir workspace
+          export GROK_TELEMETRY_ENABLED=0
+          printf '%s\n' '---' '{"name":"rafu-ensemble","description":"Rafu Ensemble","mcpServers":[{"rafu":{"command":"/usr/bin/true","args":["--ensemble-mcp"],"env":[]}}]}' '---' > role.md
+          cd workspace
+          python3 - <<'PYCODE'
+          import os,subprocess as sp, pathlib,re
+          role=str(pathlib.Path.cwd().parent/'role.md')
+          for variant in ['flag','env','env-model','plain']:
+              env=dict(os.environ)
+              cmd='../grok'
+              if variant=='flag': cmd+=' --no-leader --agent '+role
+              if variant.startswith('env'):
+                  env['GROK_AGENT']=role
+                  cmd+=' --no-leader'
+              if variant=='env-model': cmd+=' --model gpt-6.2-sol'
+              p=sp.run(['timeout','-k','2','7','script','-qec',cmd,'/dev/null'],stdin=sp.DEVNULL,stdout=sp.PIPE,stderr=sp.STDOUT,env=env)
+              msg=re.sub(r'\x1b\[[0-9;?]*[ -/]*[@-~]', '',p.stdout.decode(errors='replace')).lower()
+              keys=[k for k in ['agent','background service','error','does not support','unknown argument','invalid','login','sign in','trust','authentication','rafu','upgrade','permission','model','sign up','welcome'] if k in msg]
+              print('::notice::Grok '+variant+' exit '+str(p.returncode)+' bytes '+str(len(msg))+' '+str(keys))
+          PYCODE
