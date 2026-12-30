@@ -521,7 +521,9 @@ impl App {
                                 title.push_str(" · ");
                                 title.push_str(&identity.role);
                             }
-                            if identity.profile.is_empty() {
+                            if !identity.model_label().is_empty() {
+                                format!("{} · {}", identity.agent(), identity.model_label())
+                            } else if identity.profile.is_empty() {
                                 identity.agent().to_owned()
                             } else {
                                 format!("{} · {}", identity.agent(), identity.profile)

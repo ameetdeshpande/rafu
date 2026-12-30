@@ -147,12 +147,25 @@ impl Identity {
         self.tool.title()
     }
 
+    pub fn model_label(&self) -> &str {
+        match self.role_model.as_deref() {
+            Some("") => "CLI default",
+            Some(model) => model,
+            None => "",
+        }
+    }
+
     pub fn label(&self) -> String {
-        [self.role.trim(), self.agent(), self.profile.trim()]
-            .into_iter()
-            .filter(|s| !s.is_empty())
-            .collect::<Vec<_>>()
-            .join(" · ")
+        [
+            self.role.trim(),
+            self.agent(),
+            self.model_label(),
+            self.profile.trim(),
+        ]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ")
     }
 
     pub fn fresh(&self, root: &Path) -> Result<Launch, String> {
@@ -175,8 +188,8 @@ impl Identity {
             choice.model = model.clone();
         }
         let mut launch = launcher(settings, &choice, root, Action::Start)?;
-        launch.set_role(&self.role);
         launch.identity.role_model = self.role_model.clone();
+        launch.set_role(&self.role);
         Ok(launch)
     }
 }
@@ -312,10 +325,10 @@ impl Team {
                             role.choice.tool.title()
                         )
                     })?;
-                launch.set_role(&role.title);
                 if role.choice.tool.model_option() {
                     launch.identity.role_model = Some(role.choice.model.trim().to_owned());
                 }
+                launch.set_role(&role.title);
                 Ok(launch)
             })
             .collect()

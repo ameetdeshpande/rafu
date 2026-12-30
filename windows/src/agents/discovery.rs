@@ -722,11 +722,11 @@ printf '%s\n' "$#" "$@" > arguments.txt
         let launches = saved.teams[0].launches(&saved, &root).unwrap();
         assert_eq!(launches.len(), 3);
         assert!(launches.iter().all(|launch| launch.interactive));
-        assert_eq!(launches[0].name, "Reviewer · Grok Build");
+        assert_eq!(launches[0].name, "Reviewer · Grok Build · gpt-6.2-sol");
         assert_eq!(launches[0].args, ["--model", "gpt-6.2-sol"]);
-        assert_eq!(launches[1].name, "Tester · Grok Build");
+        assert_eq!(launches[1].name, "Tester · Grok Build · CLI default");
         assert!(launches[1].args.is_empty());
-        assert_eq!(launches[2].name, "Builder · Claude Code · Office");
+        assert_eq!(launches[2].name, "Builder · Claude Code · sonnet · Office");
         assert_eq!(launches[2].args, ["--model", "sonnet"]);
         assert_eq!(launches[2].program, saved.binaries[&Tool::Claude]);
         assert_eq!(saved.choice(Tool::Grok).model, "later-default");
@@ -893,13 +893,17 @@ printf '%s\n' "$#" "$@" > arguments.txt
             terminal.text()
         };
         let version = start(Action::Version);
+        let help = start(Action::Help);
         if real {
+            assert!(
+                !help.is_empty(),
+                "Expected the pinned Cursor help in ConPTY"
+            );
             assert!(
                 version.contains("2026.12.29"),
                 "Expected the pinned Cursor version in ConPTY"
             );
         }
-        start(Action::Help);
         if !real {
             for action in [Action::Start, Action::SignIn, Action::Models] {
                 start(action);

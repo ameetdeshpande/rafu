@@ -18,13 +18,15 @@ impl board::Sheet {
     }
     fn link_state(&self, e: &Edge) -> &'static str {
         if !e.message {
-            "Visual"
+            "Visual only"
         } else if self.peers(e).is_none() {
             "Offline"
         } else if !self.live(e) {
             "Paused"
         } else if !self.links.messaging_enabled() {
             "Off"
+        } else if self.peers(e).is_some_and(|(a, b)| !self.links.ready(a, b)) {
+            "Connecting"
         } else {
             "Live"
         }
@@ -47,19 +49,74 @@ impl board::Sheet {
         };
         format!("#{}  {title}", i + 1)
     }
-    fn link_description(&self, e: &Edge) -> String {
-        let name = if e.label.is_empty() {
-            String::new()
+    fn link_display(&self, e: &Edge) -> LinkDisplay {
+        let state = self.link_state(e);
+        let activity = self
+            .peers(e)
+            .filter(|_| state == "Live")
+            .and_then(|(a, b)| {
+                self.links
+                    .activity(a, b)
+                    .map(|m| (m, m.from == b && m.to == a))
+            });
+        let reverse = activity.is_some_and(|(_, back)| back);
+        let (from, to) = if reverse {
+            (e.to, e.from)
         } else {
-            format!(" · {}", e.label)
+            (e.from, e.to)
         };
-        format!(
-            "{} {} {}  ·  {}{name}",
-            e.from + 1,
-            if e.message { "↔" } else { "→" },
-            e.to + 1,
-            self.link_state(e)
-        )
+        let role = |i: usize| {
+            let name = self.cards[i]
+                .identity
+                .as_ref()
+                .map(|id| id.role.trim())
+                .unwrap_or("");
+            if name.is_empty() {
+                format!("#{}", i + 1)
+            } else {
+                format!("#{} {}", i + 1, name)
+            }
+        };
+        let arrow = if activity.is_some() || !e.message {
+            "→"
+        } else {
+            "↔"
+        };
+        let direction = format!("{}  {arrow}  {}", role(from), role(to));
+        let status = match activity {
+            Some((m, _)) if m.reply => format!("Reply · {}", m.status),
+            Some((m, _)) => m.status.to_owned(),
+            None if state == "Live" => "Live · Idle".into(),
+            None => state.into(),
+        };
+        let detail = if e.label.is_empty() {
+            status
+        } else {
+            format!("{status}  ·  {}", e.label)
+        };
+        LinkDisplay {
+            direction,
+            detail,
+            state,
+            reverse,
+            activity: activity.map(|(m, _)| m),
+        }
+    }
+    fn link_description(&self, e: &Edge) -> String {
+        self.link_display(e).title()
+    }
+}
+
+struct LinkDisplay {
+    direction: String,
+    detail: String,
+    state: &'static str,
+    reverse: bool,
+    activity: Option<crate::links::Activity>,
+}
+impl LinkDisplay {
+    fn title(&self) -> String {
+        format!("{}  ·  {}", self.direction, self.detail)
     }
 }
 
@@ -406,7 +463,7 @@ fn route(cards: &[Rect], e: &Edge, view: Rect, occupied: &[Rect], size: Vec2) ->
 
 fn arrow(p: &Painter, tip: Pos2, tail: Pos2, color: Color32, filled: bool) {
     let delta = tip - tail;
-    let length = delta.length().min(9.);
+    let length = delta.length().min(12.);
     if length < 1. {
         return;
     }
@@ -437,40 +494,58 @@ impl App {
         )];
         let mut labels = Vec::new();
         for (i, e) in self.board.edges.iter().enumerate() {
-            let state = self.board.link_state(e);
-            let color = if state == "Live" {
+            let display = self.board.link_display(e);
+            let active = display.activity.is_some_and(|m| m.active);
+            let color = if active {
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_secs(1));
+                accent_color()
+            } else if display.state == "Live"
+                && display.activity.is_none_or(|m| m.status == "Delivered")
+            {
                 success_color()
             } else if e.message {
                 info_color()
             } else {
                 accent_color()
             };
-            let title = self.board.link_description(e);
-            let width = (p
-                .layout_no_wrap(title.clone(), FontId::proportional(12.), color)
-                .size()
-                .x
-                + 18.)
-                .min(214.);
-            let route = route(&cards, e, r, &occupied, vec2(width, 24.));
+            let measure = |s: &str, size: f32| {
+                p.layout_no_wrap(s.to_owned(), FontId::proportional(size), color)
+                    .size()
+                    .x
+            };
+            let width = (measure(&display.direction, 13.).max(measure(&display.detail, 12.)) + 22.)
+                .min(270.)
+                .min((r.width() * 0.46).max(90.));
+            let route = route(&cards, e, r, &occupied, vec2(width, 42.));
             let [a, b, c, d] = route.points;
             for segment in route.points.windows(2) {
                 if segment[0] != segment[1] {
-                    p.line_segment([segment[0], segment[1]], Stroke::new(1.8_f32, color));
+                    p.line_segment(
+                        [segment[0], segment[1]],
+                        Stroke::new(if active { 3_f32 } else { 2. }, color),
+                    );
                 }
             }
-            arrow(p, d, c, color, state == "Live");
-            if e.message {
-                arrow(p, a, b, color, state == "Live");
+            let (source, target, tail) = if display.reverse {
+                (d, a, b)
             } else {
-                p.circle_filled(a, 3., color);
+                (a, d, c)
+            };
+            if display.activity.is_some() || !e.message {
+                arrow(p, target, tail, color, true);
+                p.circle_filled(source, 4., color);
+            } else {
+                arrow(p, d, c, color, false);
+                arrow(p, a, b, color, false);
             }
             if let Some(rect) = route.label {
                 occupied.push(rect);
-                labels.push((i, rect, title, color));
+                labels.push((i, rect, display, color));
             }
         }
-        for (i, rect, title, color) in labels {
+        for (i, rect, display, color) in labels {
+            let title = display.title();
             let response = ui
                 .interact(rect, ui.id().with(("ensemble-link", i)), Sense::click())
                 .on_hover_cursor(CursorIcon::PointingHand)
@@ -486,7 +561,21 @@ impl App {
                 Stroke::new(if hot { 2_f32 } else { 1_f32 }, color),
                 StrokeKind::Inside,
             );
-            card_text(p, rect.shrink2(vec2(8., 0.)), &title, 12., text_color());
+            let inner = rect.shrink2(vec2(10., 2.));
+            card_text(
+                p,
+                inner.with_max_y(inner.center().y),
+                &display.direction,
+                13.,
+                text_color(),
+            );
+            card_text(
+                p,
+                inner.with_min_y(inner.center().y),
+                &display.detail,
+                12.,
+                color,
+            );
             if response.clicked() {
                 self.board.edit_link(Some(i), 0, 0);
             }

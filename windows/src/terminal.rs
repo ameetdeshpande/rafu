@@ -161,6 +161,8 @@ fn run(
     let (reply_tx, reply_rx) = mpsc::sync_channel(8);
     let draw = ctx.clone();
     let output = display.clone();
+    #[cfg(windows)]
+    let (finished, drained) = mpsc::channel();
     thread::spawn(move || {
         let mut buf = [0; 8192];
         while let Ok(n) = reader.read(&mut buf) {
@@ -175,6 +177,8 @@ fn run(
             drop(parser);
             request_output_frame(&draw, &repaint_pending);
         }
+        #[cfg(windows)]
+        let _ = finished.send(());
     });
     #[cfg(windows)]
     let child = Arc::new(
@@ -220,6 +224,15 @@ fn run(
             Ok(Some(status)) => {
                 #[cfg(not(windows))]
                 let status = status.exit_code();
+                #[cfg(windows)]
+                {
+                    // ConPTY can still have the final frame in its pipe when the
+                    // child exits. Keep stdin open until the console has closed,
+                    // then let the reader finish before reporting completion.
+                    drop(master);
+                    drop(writer);
+                    let _ = drained.recv_timeout(Duration::from_millis(500));
+                }
                 return Ok(format!("Shell exited ({status})"));
             }
             Ok(None) => {}

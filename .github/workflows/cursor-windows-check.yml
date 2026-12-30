@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   cursor:
-    if: github.repository == 'ameetdeshpande/rafu' && github.event.before == '436a54f1cf30dc174e78aa41c2c33c75bd690f2a'
+    if: github.repository == 'ameetdeshpande/rafu' && github.event.before == 'd7b4f4fa495d1ce8edf4b40a09cb312d87cb2ab4'
     runs-on: windows-2022
     timeout-minutes: 30
     env:
@@ -41,6 +41,8 @@ jobs:
           $env:CURSOR_INVOKED_AS = 'cursor-agent'
           $usage = (& .\node.exe .\index.js --help) -join [Environment]::NewLine
           if ($LASTEXITCODE) { throw 'Help failed' }
+          $version = (& .\node.exe .\index.js --version) -join [Environment]::NewLine
+          if ($LASTEXITCODE -or $version -notmatch '2026\.12\.29') { throw 'Version failed' }
           $model = $usage -match '(?m)(^|\s)--model(\s|$)'
           Write-Output "::notice::Verified Cursor $pkg x64, SHA-256 $sha. Help includes model option $model."
       - name: Launch Cursor version and help through Rafu ConPTY

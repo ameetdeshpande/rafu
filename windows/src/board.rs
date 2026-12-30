@@ -297,7 +297,7 @@ impl Board {
         if bounds.is_positive() {
             let mut area = fit_area(size);
             if !self.edges.is_empty() {
-                area.y = (area.y - 32.).max(4.);
+                area.y = (area.y - 64.).max(4.);
             }
             let scale = area / bounds.size();
             self.zoom = scale.x.min(scale.y).clamp(0.0000001, 1.25);

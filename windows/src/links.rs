@@ -31,6 +31,15 @@ impl State {
         matches!(self, Self::Pending | Self::Approved)
     }
 }
+/// Only routing and receipt metadata may leave the broker for an Ensemble arrow.
+#[derive(PartialEq, Eq, Copy, Clone, Debug)]
+pub struct Activity {
+    pub from: u64,
+    pub to: u64,
+    pub status: &'static str,
+    pub active: bool,
+    pub reply: bool,
+}
 struct Message {
     id: u64,
     from: u64,
@@ -43,6 +52,7 @@ struct Message {
     fetched: bool,
     signaled: bool,
     review_chain: bool,
+    visible_on_link: bool,
     failure: Option<&'static str>,
 }
 impl Message {
@@ -83,6 +93,9 @@ impl Broker {
     fn expire(&mut self, now: Instant) {
         let mut changed = BTreeSet::new();
         for m in &mut self.messages {
+            if self.control == Control::Off {
+                m.visible_on_link = false;
+            }
             if m.state.active()
                 && (self.control == Control::Off
                     || now >= m.expires
@@ -165,8 +178,15 @@ impl Broker {
     }
     fn toggle(&mut self, a: u64, b: u64) {
         let edge = pair(a, b);
-        if !self.edges.remove(&edge)
-            && a != b
+        if self.edges.remove(&edge) {
+            // Keep receipts and retry keys, but never draw an old conversation
+            // when the user starts a new link between the same two sessions.
+            for m in &mut self.messages {
+                if pair(m.from, m.to) == edge {
+                    m.visible_on_link = false;
+                }
+            }
+        } else if a != b
             && self.peers.contains_key(&a)
             && self.peers.contains_key(&b)
             && self.edges.len() < 200
@@ -265,6 +285,7 @@ impl Broker {
                     fetched: false,
                     signaled: false,
                     review_chain,
+                    visible_on_link: true,
                     failure: None,
                     text: text.into(),
                     reply,
@@ -360,6 +381,38 @@ impl Hub {
     }
     pub fn messaging_enabled(&self) -> bool {
         self.0.lock().unwrap().control != Control::Off
+    }
+    pub fn ready(&self, a: u64, b: u64) -> bool {
+        let broker = self.0.lock().unwrap();
+        a != b && broker.discovered.contains(&a) && broker.discovered.contains(&b)
+    }
+    pub fn activity(&self, a: u64, b: u64) -> Option<Activity> {
+        let mut broker = self.0.lock().unwrap();
+        let edge = pair(a, b);
+        if !broker.edges.contains(&edge) {
+            return None;
+        }
+        broker.expire(Instant::now());
+        // max_by_key picks the last equal key. Preserve the newest direction
+        // after acknowledgement, giving outstanding requests priority.
+        let m = broker
+            .messages
+            .iter()
+            .filter(|m| m.visible_on_link && pair(m.from, m.to) == edge)
+            .max_by_key(|m| m.state.active())?;
+        Some(Activity {
+            from: m.from,
+            to: m.to,
+            status: match m.state {
+                State::Pending => "Needs approval",
+                State::Approved => "Awaiting receipt",
+                State::Delivered => "Delivered",
+                State::Denied => "Denied",
+                State::Failed => m.failure.unwrap_or("Failed"),
+            },
+            active: m.state.active(),
+            reply: m.reply.is_some(),
+        })
     }
     pub fn connected(&self, a: u64, b: u64) -> bool {
         self.0.lock().unwrap().edges.contains(&pair(a, b))
@@ -487,5 +540,102 @@ impl Hub {
             b.decide(id, approve);
         }
         toggle
+    }
+}
+
+#[cfg(test)]
+mod activity_tests {
+    use super::*;
+
+    fn pair_hub() -> (Hub, u64, u64) {
+        let hub = Hub::default();
+        let mut broker = hub.0.lock().unwrap();
+        let a = broker.register("Builder".into());
+        let b = broker.register("Tester".into());
+        broker.toggle(a, b);
+        broker.discovered.insert(a);
+        drop(broker);
+        assert!(!hub.ready(a, b));
+        hub.0.lock().unwrap().discovered.insert(b);
+        assert!(hub.ready(a, b));
+        assert_eq!(hub.activity(a, b), None);
+        (hub, a, b)
+    }
+
+    fn send(hub: &Hub, from: u64, to: u64, key: &str, reply: Option<u64>) -> u64 {
+        let args = json!({"to":to, "text":"test", "key":key, "reply_to":reply});
+        hub.0
+            .lock()
+            .unwrap()
+            .call(from, "send_message", &args)
+            .unwrap()["id"]
+            .as_u64()
+            .unwrap()
+    }
+
+    #[test]
+    fn receipt_and_reply_keep_actual_direction() {
+        let (hub, a, b) = pair_hub();
+        let id = send(&hub, a, b, "request", None);
+        assert_eq!(
+            hub.activity(b, a),
+            Some(Activity {
+                from: a,
+                to: b,
+                status: "Needs approval",
+                active: true,
+                reply: false
+            })
+        );
+        hub.0.lock().unwrap().decide(id, true);
+        let receive = |peer, id| {
+            let mut broker = hub.0.lock().unwrap();
+            for tool in ["receive_message", "ack_message"] {
+                broker.call(peer, tool, &json!({"id":id})).unwrap();
+            }
+        };
+        assert_eq!(hub.activity(a, b).unwrap().status, "Awaiting receipt");
+        receive(b, id);
+        assert_eq!(hub.activity(a, b).unwrap().status, "Delivered");
+        hub.0.lock().unwrap().control = Control::Allow;
+        let reply = send(&hub, b, a, "reply", Some(id));
+        assert_eq!(hub.activity(a, b).unwrap().from, b);
+        receive(a, reply);
+        assert_eq!(
+            hub.activity(a, b),
+            Some(Activity {
+                from: b,
+                to: a,
+                status: "Delivered",
+                active: false,
+                reply: true
+            })
+        );
+        hub.0.lock().unwrap().remove(b);
+        assert!(!hub.ready(a, b));
+        assert_eq!(hub.activity(a, b), None);
+    }
+
+    #[test]
+    fn active_precedence_expiry_and_reconnect_preserve_audit_only() {
+        let (hub, a, b) = pair_hub();
+        send(&hub, a, b, "first", None);
+        let second = send(&hub, b, a, "second", None);
+        assert_eq!(hub.activity(a, b).unwrap().from, b);
+        hub.0.lock().unwrap().decide(second, false);
+        assert_eq!(hub.activity(a, b).unwrap().from, a);
+        hub.0.lock().unwrap().messages[0].expires = Instant::now();
+        assert_eq!(hub.activity(a, b).unwrap().status, "Denied");
+        hub.toggle(b, a);
+        hub.toggle(a, b);
+        assert_eq!(send(&hub, b, a, "second", None), second);
+        assert_eq!(hub.activity(a, b), None);
+        send(&hub, b, a, "third", None);
+        hub.0.lock().unwrap().messages[2].expires = Instant::now();
+        assert_eq!(hub.activity(a, b).unwrap().status, "Timed out");
+        hub.0.lock().unwrap().control = Control::Off;
+        assert_eq!(hub.activity(a, b), None);
+        hub.0.lock().unwrap().control = Control::Ask;
+        assert_eq!(hub.activity(a, b), None);
     }
 }
