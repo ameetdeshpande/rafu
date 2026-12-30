@@ -1,6 +1,6 @@
 # Rafu 0.2.4 · Windows 11 regression
 
-**20 of 30 checks passed. The arrows now show sender, recipient and delivery. Both Grok models run, but neither can join a Rafu conversation. Seven checks remain partial, one is blocked and two failed.**
+**21 of 30 checks passed. Claude woke automatically in both directions. Grok still cannot register with Rafu. Six checks remain partial, one is blocked and two failed.**
 
 31 December 2026 · Windows 11 ARM64 build 26100 in VMPal · 9 virtual CPUs · 16 GiB configured · 192 DPI · x64 portable app
 
@@ -14,9 +14,25 @@ Claude added literal title search to Pocket Ledger. In Grok, GPT-6.2 Sol reviewe
 
 The final app passed 34 Edge checks, eight targeted checks and seven fresh supplementary checks. Title, month and category filters intersect correctly. December spending of ₹2,110.80 still leaves ₹889.20 against a ₹3,000 budget regardless of search text. A 120-character query widened the 390-pixel page to 971 pixels before the fix. It now wraps within 390 pixels.
 
-## Live terminal communication
+## WIN-22 · Automatic wake passed on the published 0.2.4 build
 
-In the isolated Live arrows Ensemble, I enabled Allow and connected two signed-in Claude Code sessions with inbox-only pickup. Builder sent the same retry key twice. Reviewer received a single message, acknowledged it and replied TEAL-924. Builder acknowledged the reply. I prompted each agent to check its inbox so I could capture both directions. Rafu delivered the content. Automatic Claude pickup is separately proven on 0.2.3.
+On 31 December at 1:04 AM IST, the user confirmed Claude’s development channel in both terminals. With Allow and the QA review link active, I typed one prompt into Builder. Reviewer woke for PLUM-824, acknowledged message 3 and replied with a fresh code, KIWI-317. Builder had ended its first turn. It woke for reply 4, acknowledged it and printed the code. Neither agent needed a manual inbox check.
+
+| Elapsed | Agent | Event |
+| --- | --- | --- |
+| 0.00 s | Builder | Only typed prompt |
+| 7.40 s | Reviewer | Channel wake for message 3 |
+| 9.76 s | Builder | Initial turn ended |
+| 13.52 s | Reviewer | Acknowledged message 3 |
+| 18.96 s | Builder | Channel wake for reply 4 |
+| 23.20 s | Builder | Acknowledged reply 4 |
+| 25.54 s | Builder | Printed KIWI-317 |
+
+Both messages showed Delivered. The 23.20 seconds from prompt to final acknowledgment include model work. This is one round trip, not a latency benchmark. Claude still printed a startup warning about server:rafu. The recorded channel events and receipts confirm that the link worked in this session. Grok registration remains a separate blocker.
+
+## Separate inbox-only comparison
+
+In the isolated Live arrows Ensemble, I enabled Allow and connected two signed-in Claude Code sessions with inbox-only pickup. Builder sent the same retry key twice. Reviewer received a single message, acknowledged it and replied TEAL-924. Builder acknowledged the reply. I prompted each agent to check its inbox so I could capture both directions. Rafu delivered the content.
 
 On Ledger Trio, Claude Builder, Grok 4.7 Tester and Grok running GPT-6.2 Sol for review and documentation shared one Ensemble. Rafu listed only Claude as an endpoint. Both Grok MCP menus lacked Rafu. I assigned the tasks through the visible terminals. The agents used the same project files. The session ended before the approval reply reached me. The saved Grok transcript records the original test command. It contains no result for the optional follow-up. I ran seven fresh supplemental checks independently in Edge, including CSV with combined title and category filters. All seven passed.
 
@@ -64,7 +80,7 @@ At 64 terminals, Claude and helpers used 12.63 GiB of private memory. Available 
 | WIN-19 | Partial | Clean installation | Both PowerShell package checks and the release hashes passed. The existing ARM64 VM still contains five runtime files. A clean x64 or ARM64 launch remains unproven. |
 | WIN-20 | Pass | Grouped terminals | Terminal 14 wrote FOURTEEN. Switching between 9 and 14 preserved independent NINE and LAST values. |
 | WIN-21 | Pass | Unicode files and conflict | 工.txt was saved separately from 作.txt. UTF-16LE retained its BOM, Ω and CRLF. Rafu cancelled a save on a conflicting external edit and preserved External version. |
-| WIN-22 | Partial | Automatic wake | Opt-in Claude wake passed both directions on 0.2.3. The 0.2.4 live test intentionally used inbox-only mode to hold each direction for inspection. Automatic wake was not reverified on the published build. |
+| WIN-22 | Pass | Automatic Claude wake | On 0.2.4, one Builder prompt triggered both turns. Reviewer woke for message 3 and sent KIWI-317. Builder woke for reply 4 and acknowledged it. Both messages reached Delivered without manual inbox checks. |
 | WIN-23 | Partial | Alignment | The terminal list columns align. The mixed lineup still places Remove at different horizontal positions and the long model label clips on small cards. Checked at 192 DPI only. |
 | WIN-24 | Blocked | Three-way messaging | Claude reported no linked peers. Both Grok roles remained at Waiting for MCP. The in-terminal MCP panes showed no Rafu server. Both temporary profiles were removed after exit. |
 | WIN-25 | Pass | Named links | The three user-defined names, role endpoints and directions persisted. Visual only appears explicitly on the lines. A disconnected message link instead says Offline. |
