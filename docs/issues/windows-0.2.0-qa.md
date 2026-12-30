@@ -10,25 +10,25 @@ The test used Windows 11 Pro build 26100 on ARM64, x64 emulation, 16 GiB RAM, VM
 
 Keep the original observation. For each item, add the change commit, tests, platform, result and remaining limitation. Use **Open**, **Changed, awaiting Windows retest**, **Verified**, or **Blocked**. Give the dependency and next check for each blocked item. A missing third-party tool or a VM limitation is not proof of an application defect.
 
-P1 affects the release claim or the safe location of work. P2 affects routine use or needs investigation before wider rollout. P3 affects clarity or test reliability. All 15 entries start open.
+P1 affects the release claim or the safe location of work. P2 affects routine use or needs investigation before wider rollout. P3 affects clarity or test reliability. The register started with 15 open findings. The [0.2.1 test report](windows-0.2.1-qa.md) gives the source revisions, test logs, results and remaining Windows 11 checks for each item. The [Claude follow-up](windows-claude-qa.md) adds usage, resume and timezone checks.
 
 | ID | Priority | Finding | Classification | Status |
 | --- | --- | --- | --- | --- |
-| WIN-01 | P1 | Live links and approval flow | Capability gap | Open |
-| WIN-02 | P1 | Gemini CLI detection | Defect | Open |
-| WIN-03 | P1 | Cursor Agent setup | Dependency gap | Open |
-| WIN-04 | P1 | Agent working directory | Investigation | Open |
-| WIN-05 | P2 | Agent identity after restore | Restore gap | Open |
-| WIN-06 | P2 | Rename an Ensemble | Defect | Open |
-| WIN-07 | P2 | Fit all in a short window | Layout defect | Open |
-| WIN-08 | P2 | CLI and meeting readiness | Integration gap | Open |
-| WIN-09 | P2 | Active terminal tab visibility | Navigation defect | Open |
-| WIN-10 | P2 | Windows accessibility | Investigation | Open |
-| WIN-11 | P2 | OpenCode process lifecycle | Investigation | Open |
-| WIN-12 | P3 | Stale project search results | Defect | Open |
-| WIN-13 | P3 | Launcher shortcut and Git setup | Usability defect | Open |
-| WIN-14 | P3 | Meeting question and selection controls | Usability defect | Open |
-| WIN-15 | P3 | PowerShell smoke test invocation | Test tooling defect | Open |
+| WIN-01 | P1 | Live links and approval flow | Capability gap | Changed, awaiting Windows retest |
+| WIN-02 | P1 | Gemini CLI detection | Defect | Changed, awaiting Windows retest |
+| WIN-03 | P1 | Cursor Agent setup | Dependency gap | Blocked |
+| WIN-04 | P1 | Agent working directory | Investigation | Changed, awaiting Windows retest |
+| WIN-05 | P2 | Agent identity after restore | Restore gap | Changed, awaiting Windows retest |
+| WIN-06 | P2 | Rename an Ensemble | Defect | Changed, awaiting Windows retest |
+| WIN-07 | P2 | Fit all in a short window | Layout defect | Changed, awaiting Windows retest |
+| WIN-08 | P2 | CLI and meeting readiness | Integration gap | Changed, awaiting Windows retest |
+| WIN-09 | P2 | Active terminal tab visibility | Navigation defect | Changed, awaiting Windows retest |
+| WIN-10 | P2 | Windows accessibility | Investigation | Changed, awaiting Windows retest |
+| WIN-11 | P2 | OpenCode process lifecycle | Investigation | Changed, awaiting Windows retest |
+| WIN-12 | P3 | Stale project search results | Defect | Changed, awaiting Windows retest |
+| WIN-13 | P3 | Launcher shortcut and Git setup | Usability defect | Changed, awaiting Windows retest |
+| WIN-14 | P3 | Meeting question and selection controls | Usability defect | Changed, awaiting Windows retest |
+| WIN-15 | P3 | PowerShell smoke test invocation | Test tooling defect | Changed, awaiting Windows retest |
 
 ## Reproduction and acceptance criteria
 

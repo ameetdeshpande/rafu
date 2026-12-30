@@ -1,0 +1,6 @@
+Reviewer step 0: {"control":"Ask","peers":[],"self":2}
+Reviewer step 1: null
+Reviewer step 2: null
+Reviewer step 3: {"received":{"from":1,"id":4,"reply_to":null,"state":"Delivered","to":2},"reply":{"from":2,"id":5,"reply_to":4,"state":"Pending","to":1}}
+Reviewer step 4: {"control":"Ask","peers":[],"self":2}
+Reviewer step 5: {"control":"Ask","peers":[{"id":1,"label":"Builder · Codex"}],"self":2}

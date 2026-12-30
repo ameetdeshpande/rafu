@@ -1,0 +1,5 @@
+Isolated Wine profile. Original 0.2.0 three-terminal split layout extended with synthetic 0.2.0-format note, file, visual link and separate agent lineup.
+agents.json before 56ba5d3ca7e7c0fa744f8ebb95e0ead33f724cd302ba366bb38c713c3ead7941
+985d2a3c30a974a3.json before b02abd1eb377d6b0334f8736027c3eb5717334c73b0f46187074ea72d55d3a9e
+agents.json after 56ba5d3ca7e7c0fa744f8ebb95e0ead33f724cd302ba366bb38c713c3ead7941 PASS
+985d2a3c30a974a3.json after b02abd1eb377d6b0334f8736027c3eb5717334c73b0f46187074ea72d55d3a9e PASS

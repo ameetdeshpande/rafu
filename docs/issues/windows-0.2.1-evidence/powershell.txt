@@ -1,0 +1,11 @@
+PowerShell 7.7.1 Linux syntax PASS
+Mock foreground guard PASS. No desktop input sent.
+PowerShell 7.7.1 Path and hash only bare RESOLVED exit 0
+PowerShell 7.7.1 Path and hash only relative RESOLVED exit 0
+PowerShell 7.7.1 Path and hash only absolute from another directory RESOLVED exit 0
+PowerShell 7.7.1 Path and hash only relative from another directory RESOLVED exit 0
+PowerShell 7.7.1 Path and hash only absolute executable with spaces RESOLVED exit 0
+PowerShell 7.7.1 Path and hash only relative executable with spaces RESOLVED exit 0
+PowerShell 7.7.1 Path and hash only missing executable failure report FAIL exit 1
+
+The missing executable must fail. The harness checked that the exit was nonzero and the failure had a reason.

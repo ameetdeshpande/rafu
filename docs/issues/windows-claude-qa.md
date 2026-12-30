@@ -40,3 +40,13 @@ A fresh pair opened with zero links. The tester prompted each step separately. B
 This demonstrates a manual handoff through a shared folder. WIN-01 remains open for a live transport test.
 
 **WIN-16 repeat evidence** — After the file exercise, Usage displayed 276,738 for three of four conversations. All four contained local usage. The additional Builder conversation held 198,206 tokens across five distinct assistant messages and the additional Reviewer conversation held 117,737 across three. Across the four sessions the local sum was 432,898. The deficit of 156,160 equals the four first-message counts (38,996 + 38,954 + 39,234 + 38,976). The comparison uses synthetic test sessions only.
+
+## Follow-up for 0.2.1
+
+All three additional findings are **Changed, awaiting Windows retest**. The [0.2.1 report](windows-0.2.1-qa.md) links the test build, results and remaining checks. The original Windows 11 observations above apply to 0.2.0.
+
+- **Claude usage (WIN-16)** — [Count each assistant ID once per session](https://github.com/ameetdeshpande/rafu/commit/18f380333041943437d78a58de0ab529ea081d40). A [four-session regression](../../windows/src/agents/usage.rs) also checks the two added conversations. The two-session sum goes from 77,950 to 116,955 after resume. The four-session sum is 432,898. Refresh must preserve both totals. Compare the same records in the guest. A local total does not show the account quota.
+- **Role on resume (WIN-17)** — [Confirm a new card or a stopped role](https://github.com/ameetdeshpande/rafu/commit/18f380333041943437d78a58de0ab529ea081d40). Check that the signed-in Reviewer recalls the previous reply. Check that no pending approval, message or live route follows the role. Reconnect explicitly.
+- **Session time (WIN-18)** — [Show and filter in UTC](https://github.com/ameetdeshpande/rafu/commit/18f380333041943437d78a58de0ab529ea081d40). Check that 21:04 and 21:05 at UTC+05:30 show as 15:34 UTC and 15:35 UTC. Repeat the date filter across midnight.
+
+**Live links (WIN-01)** still need two real clients to discover and use the Rafu tools. The synthetic process check in the report measures the transport. The shared-file exercise above required a person to prompt both agents.

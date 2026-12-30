@@ -1,0 +1,5 @@
+S   50873 136836 Rafu.exe
+S   51622  6880 codex.exe
+S   51624  6876 claude.exe
+S   51630 36356 Rafu.exe
+S   51641 36364 Rafu.exe

@@ -1,0 +1,1 @@
+PASS. Extracted Windows GUI executable in MCP stdio mode under Wine. Synthetic loopback peer checked session authentication and two request/response IDs. Notification generated no reply.
