@@ -1,8 +1,8 @@
-# Rafu for Windows 0.2.3 · test build
+# Rafu for Windows 0.2.4 · test build
 
 Rafu is a Rust desktop application for local workspaces. It uses egui, the system graphics driver and the Windows pseudo console. The portable package contains an unsigned x64 executable. It does not install a service or run commands when it restores the workspace.
 
-Extract this version beside 0.2.2 in a different directory. Both versions use the same local data. Before a migration test, close Rafu and back up the Rafu folder under %LOCALAPPDATA%. Use disposable files. Open only one version at a time. To roll back, close Rafu, keep a separate copy of the new data, restore the backup and run the old executable. Older builds can drop new card metadata on save.
+Extract this version beside 0.2.3 in a different directory. Both versions use the same local data. Before a migration test, close Rafu and back up the Rafu folder under %LOCALAPPDATA%. Use disposable files. Open only one version at a time. To roll back, close Rafu, keep a separate copy of the new data, restore the backup and run the old executable. Older builds can drop new card metadata on save.
 
 ## Start here
 
@@ -58,11 +58,17 @@ Use **Ctrl+5** to set up agents. Check **Prepare Codex and Claude Code for live 
 
 **Optional Claude Code wake-up.** Before launching both new Claude terminals, select **Wake Claude on receipt** in Agents. This adds `--dangerously-load-development-channels server:rafu` for the local Rafu MCP server. Read the Claude development channel prompt and approve only if you trust the installation and project. A wake can start a paid turn. The CLI can disable channels by version, sign-in or policy. Rafu never accepts a permission prompt or types into the terminal.
 
-**Wake requested** means the helper connected. **Wake armed** means the MCP client initialized and requested the tool list. It cannot confirm consent or a model response. Claude schedules the turn. Only the next approved message ID is signaled. **Inbox only** requires polling, including Codex. Switch to **Off** to cancel outstanding messages. Close the terminals and start new ones without the option to remove the channel. Unchecking the option alone affects future launches.
+**MCP connecting** means a helper connected. **MCP · wake requested** means Claude initialized the Rafu server and listed the tools. It cannot confirm consent or a model response. Claude schedules the turn. Only the next approved message ID is signaled. **MCP · inbox only** requires polling, including Codex. Switch to **Off** to cancel outstanding messages. Close the terminals and start new ones without the option to remove the channel. Unchecking the option alone affects future launches.
+
+Claude Code 2.1.356 displayed “server:rafu · no MCP server configured with that name” on a Windows 11 test of 0.2.3. Both idle sessions nevertheless received and acknowledged a real message. If you see this warning, check `/mcp` in that same terminal. Ask the agent to call `list_connections`. An empty peer list is normal before you connect a second session. A successful call proves the server is available. Only a fresh test without manual pickup can demonstrate an automatic wake.
+
+The Windows server exposes five messaging tools. Use `list_connections`, `send_message`, `message_status`, `receive_message` and `ack_message`. The Mac board, terminal orchestration and meeting tools are unavailable here. Rafu adds its server to the prepared Claude or Codex session only. Ordinary shell commands and the other agent CLIs do not receive this bridge.
 
 Each route identifies a terminal client. Disconnect before switching conversations inside a CLI. For a different conversation, start a fresh terminal. Do not send credentials or sensitive text. Use the bridge only with trusted CLI installations, projects and local accounts. Processes under the same account may access the CLI environment. No authenticated CLI interoperability test has run for this build.
 
 **Restore** leaves every session stopped. Choose **Fresh agent** to use the saved role and current settings for that profile, or **Start shell** to replace its identity with a regular shell. Old cards that never saved an identity cannot recover it. Launch from the saved lineup. Terminals require a local drive path shorter than 260 UTF-16 units. Network drives and UNC folders are unsupported.
+
+**Cursor CLI** and **Grok Build** are separate choices in Agents. For Cursor, install the Windows CLI and select Refresh. If needed, select the trusted `cursor-agent.cmd` under Executable location. Rafu uses it to locate the included runtime. It never runs either launcher script. Choose **Check version** or **CLI help** before signing in. Select Cursor CLI again in any legacy Cursor roles and save the lineup.
 
 OpenCode can start a shared background service. Rafu only stops the normal frontend. The service controls its own lifetime. **Fresh agent** starts a normal client. With OpenCode 2.7.0, use **Start private session** for a per-client server. Check `opencode service status` before manual shutdown. Use `opencode service stop` only if all clients can stop. See [installation and synthetic CLI checks](AGENTS-TESTS.md).
 

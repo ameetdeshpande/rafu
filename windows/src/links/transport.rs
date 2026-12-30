@@ -25,6 +25,17 @@ fn channel_notice(id: u64) -> Value {
     }})
 }
 
+// Match the Mac launcher's option order and single-value argument form.
+// Never put the session token in argv or preapprove tool permissions.
+fn claude_config(exe: &str, wake: bool) -> Vec<String> {
+    let config = json!({"mcpServers":{"rafu":{"type":"stdio","command":exe,"args":["--ensemble-mcp"],"env":{"RAFU_MCP_SESSION":"${RAFU_MCP_SESSION}"}}}});
+    let mut args = vec![format!("--mcp-config={config}")];
+    if wake {
+        args.push("--dangerously-load-development-channels=server:rafu".into());
+    }
+    args
+}
+
 fn rpc(b: &mut Broker, id: u64, v: Value) -> Value {
     let request = &v["id"];
     let result = match v["method"].as_str() {
@@ -169,8 +180,9 @@ impl Endpoint {
                             break;
                         }
                         drop(writer);
-                        if wake && initialized && list {
+                        if initialized && list {
                             let mut b = broker.lock().unwrap();
+                            b.discovered.insert(id);
                             if b.channels.contains_key(&id) {
                                 b.armed.insert(id);
                                 b.notify_next(id);
@@ -213,13 +225,9 @@ impl Endpoint {
             cmd.arg("-c");
             cmd.arg(format!(r#"mcp_servers.rafu={{command={},args=["--ensemble-mcp"],env_vars=["RAFU_MCP_SESSION"]}}"#,json!(exe)));
         } else {
-            if wake {
-                // A local custom channel requires explicit development-channel
-                // consent in Claude Code. No trust or permission overrides.
-                cmd.args(["--dangerously-load-development-channels", "server:rafu"]);
+            for arg in claude_config(&exe, wake) {
+                cmd.arg(arg);
             }
-            cmd.arg("--mcp-config");
-            cmd.arg(json!({"mcpServers":{"rafu":{"command":exe,"args":["--ensemble-mcp"],"env":{"RAFU_MCP_SESSION":"${RAFU_MCP_SESSION}"}}}}).to_string());
         }
         Ok(Some(endpoint))
     }
@@ -286,6 +294,24 @@ pub fn stdio() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn claude_config_declares_the_exact_stdio_server_before_requesting_a_channel() {
+        let exe = r"C:\Programs Ω\Rafu.exe";
+        let args = claude_config(exe, true);
+        assert_eq!(args.len(), 2);
+        let server: Value =
+            serde_json::from_str(args[0].strip_prefix("--mcp-config=").unwrap()).unwrap();
+        let rafu = &server["mcpServers"]["rafu"];
+        assert_eq!(rafu["type"], "stdio");
+        assert_eq!(rafu["command"], exe);
+        assert_eq!(rafu["env"][AUTH], "${RAFU_MCP_SESSION}");
+        assert_eq!(
+            args[1],
+            "--dangerously-load-development-channels=server:rafu"
+        );
+        assert_eq!(claude_config(exe, false), args[..1]);
+    }
+
     struct Peer {
         socket: TcpStream,
         reader: BufReader<TcpStream>,
@@ -489,7 +515,7 @@ mod tests {
             peer.id = peer.tool("list_connections", json!({}))["self"]
                 .as_u64()
                 .unwrap();
-            assert_eq!(hub.readiness(peer.id), "Wake armed");
+            assert_eq!(hub.readiness(peer.id), "MCP · wake requested");
             peer
         }
         fn awakened(&mut self) -> Value {
@@ -581,7 +607,13 @@ mod tests {
         let mut a = Peer::start(&hub, "manual");
         let mut b = Peer::channel(&hub, "Claude");
         let to = b.id;
-        assert_eq!(hub.readiness(a.id), "Inbox only");
+        assert_eq!(hub.readiness(a.id), "MCP connecting");
+        for method in ["initialize", "tools/list"] {
+            writeln!(a.socket, "{}", json!({"id":1,"method":method})).unwrap();
+            assert_eq!(line(&mut a.reader).unwrap()["id"], 1);
+        }
+        a.tool("list_connections", json!({}));
+        assert_eq!(hub.readiness(a.id), "MCP · inbox only");
         hub.toggle(a.id, to);
         let request = |key: &str| json!({"to":to,"key":key,"text":key});
         let first = a.tool("send_message", request("one"));

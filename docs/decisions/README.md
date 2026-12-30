@@ -71,6 +71,7 @@ Accepted ADRs take precedence over older plan suggestions when they explicitly s
 | [0058](0058-app-updates-with-sparkle-and-signed-releases.md) | Accepted (2026-12-05; built on `main`; signing, notarization, and live update wait on Apple membership and secrets) | App updates with Sparkle 2.10.1 (exact, MIT, binary target) on a fixed `updates` GitHub release tag (`appcast.xml`) with a `beta` channel for pre-release builds; disabled in Rafu Lightning, `-dev` builds, or without HTTPS `SUFeedURL` + `SUPublicEDKey`; automatic checks on by default (daily), automatic install and system profiling off; `CFBundleVersion` = `github.run_number` = `sparkle:version`, with `update_appcast.py` rejecting any item that is not both highest SemVer and highest build number; one-time "Move to Applications" (`~/Applications`) with quarantine removal on user click; Developer ID signing, notarization, and appcast publication each gated on their secrets (partial groups fail); Hardened Runtime only with Developer ID and minimal entitlements (`audio-input`, `automation.apple-events`) |
 | [0059](0059-windows-rust-workspace.md) | Accepted for Windows | Build a separate Rust desktop editor with a local workspace Canvas |
 | [0060](0060-windows-grok-sign-in.md) | Accepted for Windows | Check the Grok Build sign-in state only on request |
+| [0061](0061-windows-cursor-cli.md) | Accepted for Windows | Offer Cursor CLI and Grok Build together in visible terminals |
 
 Unresolved choices are tracked in [`open-decisions.md`](open-decisions.md).
 

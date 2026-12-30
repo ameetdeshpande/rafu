@@ -41,12 +41,13 @@ enum Tool {
     // Retain the old identifier for saved roles and executable overrides.
     // A user must explicitly choose Grok before Rafu can run a different CLI.
     Cursor,
+    CursorCli,
     Grok,
     Antigravity,
 }
 
 impl Tool {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::Codex,
         Self::Claude,
         Self::OpenCode,
@@ -54,6 +55,7 @@ impl Tool {
         Self::Kimi,
         Self::Gemini,
         Self::Grok,
+        Self::CursorCli,
         Self::Antigravity,
     ];
 
@@ -66,6 +68,7 @@ impl Tool {
             Self::Kimi => "Kimi",
             Self::Gemini => "Gemini CLI",
             Self::Cursor => "Cursor (legacy)",
+            Self::CursorCli => "Cursor CLI",
             Self::Grok => "Grok Build",
             Self::Antigravity => "Antigravity",
         }
@@ -79,7 +82,7 @@ impl Tool {
             Self::Cline => "cline",
             Self::Kimi => "kimi",
             Self::Gemini => "gemini",
-            Self::Cursor => "cursor-agent",
+            Self::Cursor | Self::CursorCli => "cursor-agent",
             Self::Grok => "grok",
             Self::Antigravity => "agy",
         }
@@ -231,6 +234,9 @@ impl Launch {
             }
         }
         cmd.env("PATH", &self.path);
+        if self.tool == Tool::CursorCli {
+            cmd.env("CURSOR_INVOKED_AS", "cursor-agent");
+        }
         cmd.env("TERM", "xterm-256color");
         if let (Some(key), Some(config)) = (self.tool.config(), &self.profile) {
             cmd.env(key, config);
@@ -504,7 +510,7 @@ fn arguments(choice: &Choice, action: Action<'_>) -> Result<Vec<String>, String>
     let mut args = Vec::new();
     let tool = choice.tool;
     if tool.unsupported() {
-        return Err("This saved role uses Cursor. Select Grok Build or another CLI in Ensembles and save the lineup.".into());
+        return Err("This saved role uses an older Cursor setting. Select Cursor CLI or another agent in Ensembles and save the lineup.".into());
     }
     match action {
         Action::Version => return Ok(vec!["--version".into()]),
@@ -512,12 +518,14 @@ fn arguments(choice: &Choice, action: Action<'_>) -> Result<Vec<String>, String>
         Action::SignIn | Action::Status | Action::Models => {
             let verb = match (tool, action) {
                 (Tool::Claude | Tool::OpenCode, Action::SignIn) => ["auth", "login"].as_slice(),
-                (Tool::Codex | Tool::Kimi, Action::SignIn) => ["login"].as_slice(),
+                (Tool::Codex | Tool::Kimi | Tool::CursorCli, Action::SignIn) => {
+                    ["login"].as_slice()
+                }
                 (Tool::Cline, Action::SignIn) => ["auth"].as_slice(),
                 (Tool::Claude, Action::Status) => ["auth", "status"].as_slice(),
                 (Tool::Codex, Action::Status) => ["login", "status"].as_slice(),
                 (Tool::OpenCode, Action::Status) => ["auth", "list", "--pure"].as_slice(),
-                (Tool::Antigravity, Action::Models) => ["models"].as_slice(),
+                (Tool::Antigravity | Tool::CursorCli, Action::Models) => ["models"].as_slice(),
                 (Tool::OpenCode, Action::Models) => ["models", "--pure"].as_slice(),
                 (_, Action::Models) => return Err("Use the agent's own model selector.".into()),
                 _ => return Err("Use the agent's own sign-in prompt.".into()),
@@ -1010,8 +1018,8 @@ impl Agents {
                         {
                             self.launch(root, Action::Version, launches);
                         }
-                        if tool == Tool::Grok && button(ui, "CLI help", false)
-                            .on_hover_text("Show the installed Grok Build command options with --help")
+                        if matches!(tool, Tool::Grok | Tool::CursorCli) && button(ui, "CLI help", false)
+                            .on_hover_text("Show installed command options with --help")
                             .clicked() {
                             self.launch(root, Action::Help, launches);
                         }
@@ -1076,7 +1084,9 @@ impl Agents {
             ui.label(
                 "Choose the full path to a trusted executable. Clear the path and apply for automatic discovery.",
             );
-            if tool.package().is_some() {
+            if tool == Tool::CursorCli {
+                ui.small("Select cursor-agent.cmd in a trusted Cursor CLI installation. Rafu runs its bundled node.exe and index.js directly.");
+            } else if tool.package().is_some() {
                 ui.small(format!("You can also select {}.cmd from a global npm installation. Rafu uses the package directly and never runs the script.", tool.exe()));
             }
             ui.horizontal_wrapped(|ui| {
@@ -1084,7 +1094,7 @@ impl Agents {
                 #[cfg(windows)]
                 if ui.button("Browse").clicked()
                     && let Some(path) = rfd::FileDialog::new()
-                        .add_filter("CLI", if tool.package().is_some() { &["exe","cmd"][..] } else { &["exe"][..] })
+                        .add_filter("CLI", if tool == Tool::CursorCli { &["cmd"][..] } else if tool.package().is_some() { &["exe","cmd"][..] } else { &["exe"][..] })
                         .pick_file()
                 {
                     self.binary = path.display().to_string();
@@ -1232,7 +1242,7 @@ impl Agents {
             .iter()
             .any(|role| role.choice.tool.unsupported());
         if unsupported {
-            ui.label("A saved role uses Cursor. Select Grok Build or another CLI for that role before starting this lineup.");
+            ui.label("A saved role uses an older Cursor setting. Select Cursor CLI or another agent for that role before starting this lineup.");
         }
         ui.add_space(10.);
         ui.horizontal_wrapped(|ui| {
@@ -2443,6 +2453,11 @@ mod tests {
             ["models", "--pure"]
         );
         assert!(arguments(&options(Tool::Cursor), Action::Status).is_err());
+        let cursor = options(Tool::CursorCli);
+        assert_eq!(arguments(&cursor, Action::SignIn).unwrap(), ["login"]);
+        assert_eq!(arguments(&cursor, Action::Models).unwrap(), ["models"]);
+        assert_eq!(arguments(&cursor, Action::Help).unwrap(), ["--help"]);
+        assert!(arguments(&cursor, Action::Status).is_err());
         assert_eq!(
             arguments(&options(Tool::Kimi), Action::SignIn).unwrap(),
             ["login"]
@@ -2864,7 +2879,7 @@ broken"#;
             !tree
                 .nodes
                 .iter()
-                .any(|(_, node)| node.label().is_some_and(|s| s.contains("Cursor")))
+                .any(|(_, node)| node.label().is_some_and(|s| s.contains("Cursor (legacy)")))
         );
     }
 

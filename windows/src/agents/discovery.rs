@@ -1,6 +1,8 @@
 //! Resolve known installation layouts. Treat an npm .cmd as a directory
 //! hint only. Never parse, invoke or forward arguments to a shell shim.
 use super::*;
+#[path = "cursor.rs"]
+mod cursor;
 
 impl Tool {
     pub(super) fn package(self) -> Option<&'static str> {
@@ -267,6 +269,11 @@ fn locate(
     arches: Option<&[Architecture]>,
 ) -> Result<Executable, String> {
     let custom = settings.binaries.get(&tool).map(PathBuf::as_path);
+    if tool == Tool::CursorCli {
+        let arches = arches.ok_or("Cursor CLI discovery requires Windows.")?;
+        let local = env::var_os("LOCALAPPDATA").map(PathBuf::from);
+        return cursor::locate(custom, dirs, root, local.as_deref(), arches);
+    }
     // Check the installed Grok location even in a process with stale PATH.
     // Never put this extra directory on another provider's search path.
     if tool == Tool::Grok
@@ -289,8 +296,11 @@ fn resolve(
     root: &Path,
     arches: Option<&[Architecture]>,
 ) -> Result<Executable, String> {
+    if tool == Tool::CursorCli {
+        return Err("Select the bundled Cursor CLI installation.".into());
+    }
     if tool.unsupported() {
-        return Err("This role uses Cursor. Select Grok Build or another CLI in Ensembles.".into());
+        return Err("This role uses an older Cursor setting. Select Cursor CLI or another agent in Ensembles.".into());
     }
     let filename = format!(
         "{}{}",
@@ -355,7 +365,7 @@ mod tests {
     use Architecture::{Arm64, X64};
 
     // Data-only PE header fixtures. No test starts an installed agent.
-    fn pe(file: &Path, arch: Architecture) {
+    pub(super) fn pe(file: &Path, arch: Architecture) {
         let mut bytes = [0u8; 90];
         bytes[..2].copy_from_slice(b"MZ");
         bytes[60] = 64;
@@ -710,6 +720,63 @@ mod tests {
         assert!(resolve(Tool::Gemini, None, &dirs, &root, Some(&[X64])).is_err());
     }
 
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "Uses cli_probe.exe or an explicitly selected, isolated Cursor CLI package"]
+    fn cursor_terminal_package() {
+        use crate::terminal::Terminal;
+        let temp = Fixture::new("cursor-terminal");
+        let project = temp.dir("Project Ω 工作");
+        let supplied = env::var_os("RAFU_TEST_CURSOR_CMD").map(PathBuf::from);
+        let real = supplied.is_some();
+        let marker = supplied.unwrap_or_else(|| {
+            let prefix = temp.dir("Cursor Ω & Test");
+            let marker = prefix.join("cursor-agent.cmd");
+            fs::write(&marker, "exit /b 1").unwrap();
+            fs::write(prefix.join("cursor-agent.ps1"), "throw 'must not run'").unwrap();
+            fs::write(prefix.join("index.js"), "fixture").unwrap();
+            fs::copy(
+                env::var_os("RAFU_CLI_PROBE_EXE").unwrap(),
+                prefix.join("node.exe"),
+            )
+            .unwrap();
+            marker
+        });
+        let mut settings = Settings::default();
+        settings.binaries.insert(Tool::CursorCli, marker);
+        let choice = settings.choice(Tool::CursorCli);
+        let ctx = egui::Context::default();
+        let start = |action| {
+            let launch = launcher(&settings, &choice, &project, action).unwrap();
+            assert_eq!(launch.program.file_name().unwrap(), "node.exe");
+            assert_eq!(Path::new(&launch.args[0]).file_name().unwrap(), "index.js");
+            let expected = launch.args.join("\n");
+            let terminal = Terminal::agent(&project, launch, &ctx, None).unwrap();
+            assert_eq!(terminal.wait_for_exit(), "Shell exited (0)");
+            if !real {
+                let text = fs::read_to_string(project.join("probe-parent.txt")).unwrap();
+                assert_eq!(text.split_once('\n').unwrap().1, expected);
+                for name in ["probe-parent.txt", "probe-child.txt"] {
+                    fs::remove_file(project.join(name)).unwrap();
+                }
+            }
+            terminal.text()
+        };
+        let version = start(Action::Version);
+        if real {
+            assert!(
+                version.contains("2026.12.29"),
+                "Expected the pinned Cursor version in ConPTY"
+            );
+        }
+        start(Action::Help);
+        if !real {
+            for action in [Action::Start, Action::SignIn, Action::Models] {
+                start(action);
+            }
+        }
+    }
+
     /// Requires a user-built test executable. Never look on PATH for these
     /// tools or run an installed provider, even when discovery fails.
     #[cfg(windows)]
@@ -724,6 +791,7 @@ mod tests {
         let settings = Settings::default();
         let cases = Tool::ALL
             .into_iter()
+            .filter(|t| *t != Tool::CursorCli)
             .map(|tool| (tool, tool == Tool::Gemini))
             .chain([(Tool::Codex, true), (Tool::Claude, true)]);
         for (tool, node) in cases {

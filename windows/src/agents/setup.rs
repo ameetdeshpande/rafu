@@ -11,7 +11,8 @@ impl Tool {
             Self::Gemini => "https://geminicli.com/docs/get-started/installation/",
             Self::Cline => "https://docs.cline.bot/",
             Self::Kimi => "https://github.com/MoonshotAI/kimi-cli",
-            Self::Grok | Self::Cursor => {
+            Self::CursorCli | Self::Cursor => "https://cursor.com/cli",
+            Self::Grok => {
                 "https://docs.grok.com/build/agents-window/enterprise/deployment-patterns"
             }
             Self::Antigravity => "https://antigravity.google/",
@@ -40,7 +41,10 @@ impl Tool {
             Self::Grok => {
                 r"Install the native Grok Build CLI from xAI. Select Refresh to check %USERPROFILE%\.grok\bin\grok.exe even if your PATH has not updated."
             }
-            Self::Cursor => "Select Grok Build for a new session.",
+            Self::Cursor => "Select Cursor CLI for a new session.",
+            Self::CursorCli => {
+                r"Install Cursor CLI for Windows. Refresh to check %LOCALAPPDATA%\cursor-agent. For a custom location select cursor-agent.cmd. The Cursor editor is a separate program."
+            }
             Self::Antigravity => {
                 "Install Antigravity CLI for Windows. The editor alone does not provide the agy command."
             }
@@ -56,7 +60,9 @@ pub(super) fn guidance(ui: &mut Ui, tool: Tool, custom: bool) {
     ui.horizontal_wrapped(|ui| {
         ui.hyperlink_to("Installation guide", tool.docs());
         ui.label("Expected program");
-        if tool == Tool::Gemini {
+        if tool == Tool::CursorCli {
+            ui.monospace("cursor-agent.cmd · bundled Node.js");
+        } else if tool == Tool::Gemini {
             ui.monospace("node.exe + @google/gemini-cli");
         } else {
             ui.monospace(format!("{}.exe", tool.exe()));

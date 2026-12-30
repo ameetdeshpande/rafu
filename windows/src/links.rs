@@ -59,6 +59,7 @@ struct Broker {
     // Only explicitly opted-in Claude sessions have a channel. The writer
     // receives envelope IDs only, with at most one signal per record.
     channels: BTreeMap<u64, std::sync::mpsc::Sender<u64>>,
+    discovered: BTreeSet<u64>,
     armed: BTreeSet<u64>,
 }
 fn pair(a: u64, b: u64) -> (u64, u64) {
@@ -72,6 +73,7 @@ impl Broker {
     }
     fn remove(&mut self, id: u64) {
         self.channels.remove(&id);
+        self.discovered.remove(&id);
         self.armed.remove(&id);
         self.peers.remove(&id);
         self.edges.retain(|(a, b)| *a != id && *b != id);
@@ -345,14 +347,14 @@ impl Hub {
     }
     pub fn readiness(&self, id: u64) -> &'static str {
         let b = self.0.lock().unwrap();
-        if b.armed.contains(&id) {
-            "Wake armed"
-        } else if b.channels.contains_key(&id) {
-            "Wake requested"
-        } else if b.peers.contains_key(&id) {
-            "Inbox only"
-        } else {
+        if !b.peers.contains_key(&id) {
             "Offline"
+        } else if !b.discovered.contains(&id) {
+            "MCP connecting"
+        } else if b.armed.contains(&id) {
+            "MCP · wake requested"
+        } else {
+            "MCP · inbox only"
         }
     }
     pub fn connected(&self, a: u64, b: u64) -> bool {
@@ -372,7 +374,10 @@ impl Hub {
             }
         });
         b.expire(Instant::now());
-        ui.label("Prepare links in Agents before launch. Connect two ready terminals here. Allow permits a request and a direct reply. After a wake, further sends need review.");
+        ui.label("Rafu MCP · Prepare links in Agents before starting Claude Code or Codex. Connect two ready terminals here. Allow permits a request and a direct reply. After a wake, further sends need review.");
+        if !b.channels.is_empty() {
+            ui.label("Wake requested means Claude listed Rafu’s tools. It does not confirm channel consent. If Claude reports no server named rafu, check /mcp and ask it to call list_connections. Delivered confirms receipt.");
+        }
         if peers.len() >= 2 {
             for &(i, a) in peers {
                 ui.menu_button(
