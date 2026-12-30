@@ -1,0 +1,35 @@
+name: Verify the Cursor CLI Windows distribution
+on:
+  push:
+    branches: [windows]
+    paths: [.github/workflows/cursor-windows-check.yml]
+permissions: {}
+jobs:
+  cursor:
+    if: github.repository == 'ameetdeshpande/rafu' && github.event.before == '6d05b20b904abe31b657caff759e508dbb325b05'
+    runs-on: windows-2022
+    timeout-minutes: 6
+    steps:
+      - name: Check the pinned CLI archive and its public command interface
+        shell: pwsh
+        run: |
+          Set-Location $env:RUNNER_TEMP
+          $pkg = '2026.12.29-c9d2c23'
+          $sha = '6d4736d951af8862bb473a6cc1301a845c7b3f73a48a7f4dc284088cba429989'
+          Invoke-WebRequest "https://downloads.cursor.com/lab/$pkg/windows/x64/agent-cli-package.zip" -OutFile agent.zip
+          if ((Get-FileHash agent.zip).Hash -ne $sha) { throw 'Unexpected Cursor package' }
+          Expand-Archive agent.zip -DestinationPath cli
+          Set-Location cli/dist-package
+          foreach ($name in 'cursor-agent.cmd','cursor-agent.ps1','node.exe','index.js','agent.cmd','cursor-agent.exe') {
+            Write-Output "::notice::$name present $(Test-Path -LiteralPath $name -PathType Leaf)"
+          }
+          $env:CURSOR_INVOKED_AS = 'cursor-agent'
+          $version = & .\node.exe .\index.js --version
+          if ($LASTEXITCODE -or "$version" -notmatch '2026\.12\.29') { throw 'Unexpected CLI version' }
+          Write-Output "::notice::Verified Cursor $pkg x64, SHA-256 $sha. Direct bundled --version passed."
+          $usage = (& .\node.exe .\index.js --help) -join [Environment]::NewLine
+          if ($LASTEXITCODE) { throw 'Help failed' }
+          foreach ($arg in 'login','status','models','--model','--version','--help') {
+            $listed = $usage -match "(?m)^\s+$arg(\s|$)"
+            Write-Output "::notice::Help lists $arg $listed"
+          }
