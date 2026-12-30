@@ -228,13 +228,24 @@ impl Broker {
 #[derive(Default)]
 pub struct Hub(Arc<Mutex<Broker>>);
 impl Hub {
-    pub fn pending(&self) -> usize {
+    /// Count active envelopes without exposing message text on other pages.
+    pub fn waiting(&self) -> (usize, usize) {
         let mut b = self.0.lock().unwrap();
         b.expire(Instant::now());
-        b.messages
-            .iter()
-            .filter(|m| m.state == State::Pending)
-            .count()
+        let mut review = 0;
+        let mut pickup = 0;
+        for m in &b.messages {
+            match m.state {
+                State::Pending => review += 1,
+                State::Approved => pickup += 1,
+                _ => {}
+            }
+        }
+        (review, pickup)
+    }
+    #[cfg(test)]
+    pub fn pending(&self) -> usize {
+        self.waiting().0
     }
     pub fn connected(&self, a: u64, b: u64) -> bool {
         self.0.lock().unwrap().edges.contains(&pair(a, b))
@@ -289,7 +300,7 @@ impl Hub {
             }
         }
         if !b.messages.is_empty() {
-            ui.label("Approved waits for pickup. Delivered means the receiving client acknowledged the ID. It does not confirm that a model read it.");
+            ui.label("Ask the recipient to check its Rafu inbox. Approved messages do not wake a model. Delivered means the client acknowledged the ID.");
         }
         let mut decision = None;
         for m in b.messages.iter().rev() {
@@ -316,6 +327,18 @@ impl Hub {
                     ui.group(|ui| {
                         ui.monospace(&m.text);
                     });
+                    if m.state == State::Approved {
+                        let step = if m.fetched {
+                            "Waiting for acknowledgement"
+                        } else {
+                            "Waiting for pickup"
+                        };
+                        let remaining = m
+                            .expires
+                            .saturating_duration_since(Instant::now())
+                            .as_secs();
+                        ui.label(format!("{step} · {remaining} s left"));
+                    }
                     if m.state == State::Pending {
                         ui.horizontal(|ui| {
                             if ui.button("Deny").clicked() {

@@ -15,6 +15,8 @@ def collect(output, target):
         "cargo", "metadata", "--locked", "--format-version=1", "--filter-platform", target
     ))
     output.mkdir(parents=True, exist_ok=True)
+    font_notice = Path(__file__).resolve().parents[1] / "assets" / "RafuCJK-OFL.txt"
+    copyfile(font_notice, output / font_notice.name)
     entries = [
         "Rust packages in the Windows dependency graph, including build and optional dependencies.",
         "Some packages use the common license texts in the Rust directory.",

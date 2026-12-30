@@ -13,7 +13,26 @@ pub enum Pane {
         children: Box<[Pane; 2]>,
     },
 }
+// Logical points, independent of display scale. Leave space for a title,
+// at least six rows of text, and the active cursor after each split.
+const PANE_MIN: Vec2 = Vec2::new(260., 150.);
+const DIVIDER: f32 = 6.;
+
 impl Pane {
+    fn minimum(&self) -> Vec2 {
+        match self {
+            Self::Leaf(_) => PANE_MIN,
+            Self::Split { down, children, .. } => {
+                let axis = usize::from(*down);
+                let a = children[0].minimum();
+                let b = children[1].minimum();
+                let mut size = a.max(b);
+                size[axis] = a[axis] + DIVIDER + b[axis];
+                size
+            }
+        }
+    }
+
     pub fn contains(&self, id: usize) -> bool {
         match self {
             Self::Leaf(i) => *i == id,
@@ -92,9 +111,13 @@ impl Pane {
                 let axis = usize::from(*down);
                 let mut a = rect;
                 let mut b = rect;
-                let center = rect.min[axis] + rect.size()[axis] * *ratio;
-                a.max[axis] = center - 3.;
-                b.min[axis] = center + 3.;
+                // Preserve the saved ratio when the window shrinks. Reserve
+                // the minimum for the *entire* nested tree on each side.
+                let min = rect.min[axis] + children[0].minimum()[axis] + DIVIDER / 2.;
+                let max = rect.max[axis] - children[1].minimum()[axis] - DIVIDER / 2.;
+                let center = (rect.min[axis] + rect.size()[axis] * *ratio).clamp(min, max.max(min));
+                a.max[axis] = center - DIVIDER / 2.;
+                b.min[axis] = center + DIVIDER / 2.;
                 let mut handle = rect;
                 handle.min[axis] = a.max[axis];
                 handle.max[axis] = b.min[axis];
@@ -189,10 +212,45 @@ impl App {
                 self.confirm = Some(Close::Terminal(i));
             }
         });
+        // Splitting or leaving above can change the target in this very frame.
+        let Some(mut i) = self.expanded_terminal else {
+            return;
+        };
         let rect = ui.available_rect_before_wrap();
         let mut areas = vec![];
-        if let Some(group) = self.board.groups.iter_mut().find(|p| p.contains(i)) {
-            group.place(ui, rect, &mut areas, &mut self.board_dirty);
+        let sheet = &mut self.board.sheet;
+        if let Some(group) = sheet.groups.iter_mut().find(|p| p.contains(i)) {
+            let min = group.minimum();
+            if rect.width() >= min.x && rect.height() >= min.y {
+                group.place(ui, rect, &mut areas, &mut self.board_dirty);
+            } else {
+                // Keep the group and its running sessions intact. When the
+                // splits cannot fit, switch panes in place at full width.
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Show pane");
+                    for (n, card) in sheet.cards.iter_mut().enumerate() {
+                        if !group.contains(n) {
+                            continue;
+                        }
+                        let Content::Terminal(shell) = card.content else {
+                            continue;
+                        };
+                        let name = format!("Terminal {} · {}", n + 1, card.terminal_title(shell));
+                        let r = button(ui, &(n + 1).to_string(), n == i).on_hover_text(&name);
+                        r.widget_info(|| {
+                            WidgetInfo::selected(WidgetType::SelectableLabel, true, n == i, &name)
+                        });
+                        if r.clicked() {
+                            i = n;
+                            self.expanded_terminal = Some(n);
+                            if let Some(t) = &mut card.terminal {
+                                t.request_focus();
+                            }
+                        }
+                    }
+                });
+                areas.push((i, ui.available_rect_before_wrap()));
+            }
         } else {
             areas.push((i, rect));
         }
@@ -222,7 +280,7 @@ impl App {
             p.text(
                 header.left_center() + vec2(8., 0.),
                 Align2::LEFT_CENTER,
-                format!("{}   {}   {}", n + 1, title, state),
+                format!("Terminal {} · {}   {}", n + 1, title, state),
                 FontId::proportional(13.),
                 if n == i {
                     accent_color()
@@ -242,6 +300,7 @@ impl App {
                         )
                         .clicked()
                 {
+                    self.expanded_terminal = Some(n);
                     fresh = Some(n);
                 }
                 if ui
@@ -251,6 +310,8 @@ impl App {
                     )
                     .clicked()
                 {
+                    self.expanded_terminal = Some(n);
+                    i = n;
                     self.board_dirty |= c.identity.take().is_some();
                     c.terminal = Some(Terminal::start(
                         self.root.as_ref().unwrap(),
@@ -258,15 +319,26 @@ impl App {
                         ui.ctx(),
                     ));
                 }
-            } else if ui
-                .interact(header, id.with("title"), Sense::click())
-                .clicked()
-                && let Some(t) = &mut c.terminal
-            {
-                t.request_focus();
+            } else {
+                let title_response = ui.interact(header, id.with("title"), Sense::click());
+                title_response.widget_info(|| {
+                    WidgetInfo::selected(
+                        WidgetType::SelectableLabel,
+                        true,
+                        n == i,
+                        format!("Terminal {} · {}", n + 1, title),
+                    )
+                });
+                if title_response.clicked()
+                    && let Some(t) = &mut c.terminal
+                {
+                    self.expanded_terminal = Some(n);
+                    i = n;
+                    t.request_focus();
+                }
             }
             if let Some(t) = &mut c.terminal
-                && t.show(ui, id, rect.with_min_y(header.bottom()), rect, 1.)
+                && t.show(ui, id, rect.with_min_y(header.bottom()), rect, 1., n == i)
             {
                 self.expanded_terminal = Some(n);
             }
@@ -292,5 +364,191 @@ mod tests {
         tree.remove(1);
         assert_eq!(tree.first(), 3);
         assert_eq!(tree.count(), 1);
+    }
+
+    #[test]
+    fn nested_splits_reserve_space_without_changing_the_saved_layout() {
+        let ctx = Context::default();
+        let mut tree = Pane::Leaf(8);
+        for n in 9..18 {
+            tree.split(n - 1, n, n % 3 == 0);
+        }
+        let saved = serde_json::to_string(&tree).unwrap();
+        let mut dirty = false;
+        let size = tree.minimum();
+        let _ = ctx.run(RawInput::default(), |ctx| {
+            CentralPanel::default().show(ctx, |ui| {
+                let mut areas = Vec::new();
+                let rect = Rect::from_min_size(pos2(15., 33.), size);
+                tree.place(ui, rect, &mut areas, &mut dirty);
+                assert_eq!(areas.len(), 10);
+                for (n, area) in &areas {
+                    assert!(rect.contains_rect(*area));
+                    assert!(area.width() >= PANE_MIN.x && area.height() >= PANE_MIN.y);
+                    assert!(
+                        areas
+                            .iter()
+                            .all(|(j, other)| j == n || !area.intersects(*other))
+                    );
+                }
+            });
+        });
+        assert!(!dirty);
+        assert_eq!(serde_json::to_string(&tree).unwrap(), saved);
+    }
+
+    #[test]
+    fn terminal_14_alone_receives_markers_in_compact_and_wide_groups() {
+        use eframe::egui::Event as Input;
+        use std::fs;
+        let folder = std::env::temp_dir().join(format!("Rafu group {}", std::process::id()));
+        let ctx = Context::default();
+        theme(&ctx);
+        let mut app = App {
+            root: Some(folder.clone()),
+            board: Board::empty(folder.clone()),
+            viewport: vec2(510., 360.),
+            ..Default::default()
+        };
+        for _ in 0..8 {
+            app.add(Content::Terminal(Shell::Command), String::new());
+        }
+        let key = |key, modifiers| Input::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        };
+        let frame = |app: &mut App,
+                     width: f32,
+                     scale: f32,
+                     target: usize,
+                     events: Vec<Input>,
+                     focused: bool| {
+            let mut input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 440.))),
+                focused,
+                events,
+                ..Default::default()
+            };
+            input
+                .viewports
+                .get_mut(&ViewportId::ROOT)
+                .unwrap()
+                .native_pixels_per_point = Some(scale);
+            let _ = ctx.run(input, |ctx| {
+                app.keys(ctx);
+                CentralPanel::default().show(ctx, |ui| {
+                    app.tabs(ui);
+                    app.canvas(ui);
+                    let id = ui.id().with(("terminal-tab", app.board_generation, target));
+                    if focused {
+                        assert_eq!(ctx.memory(|m| m.focused()), Some(id));
+                    }
+                    let rect = ctx.read_response(id).unwrap().interact_rect;
+                    assert!(
+                        rect.width() >= PANE_MIN.x && rect.height() >= PANE_MIN.y - 32.,
+                        "{rect:?}"
+                    );
+                    assert!(rect.left() >= 0. && rect.right() <= width && rect.bottom() <= 440.);
+                });
+            });
+            assert_eq!(app.expanded_terminal, Some(target));
+            assert_eq!(ctx.pixels_per_point(), scale);
+        };
+
+        // Repeat Ctrl+T six times. Start in distinct directories to detect
+        // even duplicate input to another pane by its on-disk side effects.
+        let path = |i: usize| folder.join((i + 1).to_string());
+        for i in 8..14 {
+            fs::create_dir_all(path(i)).unwrap();
+            app.root = Some(path(i));
+            frame(
+                &mut app,
+                510.,
+                2.,
+                i,
+                vec![key(Key::T, Modifiers::COMMAND | Modifiers::CTRL)],
+                true,
+            );
+        }
+        assert_eq!(app.board.groups.len(), 1);
+        assert_eq!(app.board.groups[0].count(), 6);
+        let saved = app.board.encode().unwrap();
+        let line = |text: &str| vec![Input::Text(text.into()), key(Key::Enter, Modifiers::NONE)];
+        frame(
+            &mut app,
+            510.,
+            2.,
+            13,
+            line("echo first > group14.txt"),
+            true,
+        );
+        frame(
+            &mut app,
+            510.,
+            2.,
+            13,
+            line("echo wrong > unfocused.txt"),
+            false,
+        );
+        // A hidden peer's pending focus request must not take input when
+        // widening the window brings the other five panes back into view.
+        app.board.cards[8]
+            .terminal
+            .as_mut()
+            .unwrap()
+            .request_focus();
+        frame(
+            &mut app,
+            1700.,
+            2.,
+            13,
+            line("echo second > second14.txt"),
+            true,
+        );
+
+        // Re-select each shell, including an earlier pane while a later
+        // one still has keyboard focus. Check every working directory.
+        for i in 8..14 {
+            app.expanded_terminal = Some(i);
+            app.board.cards[i]
+                .terminal
+                .as_mut()
+                .unwrap()
+                .request_focus();
+            frame(
+                &mut app,
+                1700.,
+                1.,
+                i,
+                line(&format!("echo {i} > selected.txt")),
+                true,
+            );
+            frame(&mut app, 740., 1., i, line("exit"), true);
+        }
+        for i in 8..14 {
+            let t = app.board.cards[i].terminal.as_ref().unwrap();
+            let status = t.wait_for_exit();
+            assert!(status.starts_with("Shell exited"), "{status}");
+            assert_eq!(
+                fs::read_to_string(path(i).join("selected.txt"))
+                    .unwrap()
+                    .trim(),
+                i.to_string()
+            );
+            assert!(!path(i).join("unfocused.txt").exists());
+            for (file, expected) in [("group14.txt", "first"), ("second14.txt", "second")] {
+                let marker = path(i).join(file);
+                if i == 13 {
+                    assert_eq!(fs::read_to_string(marker).unwrap().trim(), expected);
+                } else {
+                    assert!(!marker.exists());
+                }
+            }
+        }
+        assert_eq!(app.board.encode().unwrap(), saved);
+        fs::remove_dir_all(folder).unwrap();
     }
 }

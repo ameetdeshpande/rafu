@@ -239,6 +239,18 @@ fn grid_origin(screen: &vt100::Screen, rows: u16, cols: u16) -> (u16, u16) {
     }
 }
 
+fn visible_output(screen: &vt100::Screen, top: u16, left: u16, rows: u16, cols: u16) -> String {
+    let mut lines = screen
+        .rows(left, cols.min(screen.size().1 - left))
+        .skip(top.into())
+        .take(rows.into())
+        .collect::<Vec<_>>();
+    while lines.last().is_some_and(String::is_empty) {
+        lines.pop();
+    }
+    lines.join("\n")
+}
+
 impl Terminal {
     pub fn start(root: &Path, shell: Shell, ctx: &Context) -> Self {
         Self::spawn(shell.command(root), shell.label().into(), ctx, false)
@@ -260,8 +272,7 @@ impl Terminal {
             None
         };
         // OpenCode can start a shared server. Scope termination to its frontend.
-        let owned = launch.interactive && launch.identity.agent() != "OpenCode"
-            || launch.args.iter().any(|a| a == "--standalone");
+        let owned = launch.owns_tree();
         let mut terminal = Self::spawn(command, launch.name, ctx, owned);
         terminal.endpoint = endpoint;
         Ok(terminal)
@@ -326,17 +337,25 @@ impl Terminal {
         }
     }
 
-    #[cfg(all(test, windows))]
+    #[cfg(test)]
     pub(crate) fn wait_for_exit(&self) -> String {
         self.done
             .recv_timeout(Duration::from_secs(25))
-            .expect("Agent fixture timed out")
+            .expect("Terminal fixture timed out")
     }
     pub fn peer(&self) -> Option<u64> {
         self.endpoint.as_ref()?.id()
     }
 
-    pub fn show(&mut self, ui: &mut Ui, id: Id, rect: Rect, clip: Rect, z: f32) -> bool {
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        id: Id,
+        rect: Rect,
+        clip: Rect,
+        z: f32,
+        selected: bool,
+    ) -> bool {
         let response = ui.interact(rect.intersect(clip), id, Sense::click());
         response.widget_info(|| {
             WidgetInfo::labeled(
@@ -345,11 +364,14 @@ impl Terminal {
                 format!("Terminal · {}", self.name),
             )
         });
-        if self.focus || response.clicked() {
+        // A hidden pane may still have a pending focus request. Only
+        // the selected pane may claim it or forward this frame's keys.
+        let clicked = response.clicked_by(PointerButton::Primary);
+        if (self.focus && selected) || clicked {
             response.request_focus();
-            self.focus = false;
         }
-        let focused = response.has_focus() && ui.is_enabled() && ui.ctx().input(|i| i.focused);
+        self.focus = false;
+        let focused = response.has_focus() && ui.is_enabled() && (selected || clicked);
         if focused {
             ui.memory_mut(|m| {
                 m.set_focus_lock_filter(
@@ -391,7 +413,7 @@ impl Terminal {
                 screen.set_scrollback(screen.scrollback().saturating_add_signed(delta));
             }
         }
-        if focused && self.end.is_none() {
+        if focused && selected && self.end.is_none() {
             let mut data = Vec::new();
             ui.input(|input| {
                 for event in &input.events {
@@ -406,6 +428,13 @@ impl Terminal {
         }
         let (height, width) = screen.size();
         let (top, left) = grid_origin(screen, rows, cols);
+        // Only build text while an accessibility client is active. Exclude
+        // scrollback and the grid area outside a short pane.
+        ui.ctx().accesskit_node_builder(id, |node| {
+            node.set_role(accesskit::Role::Terminal);
+            node.set_read_only();
+            node.set_value(visible_output(screen, top, left, rows, cols));
+        });
         for row in 0..rows.min(height - top) {
             let mut line = String::new();
             let mut last = text_color();
@@ -603,6 +632,17 @@ fn color(c: vt100::Color, default: Color32) -> Color32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accessible_output_only_contains_the_visible_terminal_region() {
+        let mut parser = vt100::Parser::new(6, 32, 100);
+        parser.process("hidden\r\n01origin hidden\r\n02ready>".as_bytes());
+        assert_eq!(
+            visible_output(parser.screen(), 1, 2, 5, 6),
+            "origin\nready>"
+        );
+        assert_eq!(visible_output(parser.screen(), 2, 2, 1, 200), "ready>");
+    }
 
     #[test]
     fn small_split_keeps_prompt_in_view_if_console_cannot_resize() {

@@ -78,6 +78,24 @@ jobs:
       - name: Build the desktop executable
         run: cargo build --locked --release --bin rafu
 
+      - name: Check portable runtime and guard tests
+        run: |
+          $exe = (Resolve-Path "target\$env:CARGO_BUILD_TARGET\release\rafu.exe").Path
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $dumpbin = & $vswhere -latest -products '*' -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe' | Select-Object -First 1
+          if (-not $dumpbin) { throw 'Missing Windows import inspector' }
+          $imports = & $dumpbin /dependents $exe
+          if ($LASTEXITCODE -or -not ($imports -match 'KERNEL32\.dll')) { throw 'Cannot read executable imports' }
+          $dlls = $imports | Where-Object { $_ -match '^\s*[\w.-]+\.dll\s*$' } | ForEach-Object { $_.Trim() }
+          Write-Output "::notice::Rafu imports $($dlls -join ', ')"
+          if ($dlls -match '^(vcruntime|msvcp\d|msvcr\d|concrt|vcomp|vccorlib|mfc\d)') {
+            throw 'This executable imports a Visual C++ redistributable DLL.'
+          }
+          foreach ($shell in @('powershell.exe','pwsh.exe')) {
+            & $shell -NoProfile -File tests\TestWindowsScripts.ps1
+            if ($LASTEXITCODE) { throw "$shell script regression failed." }
+          }
+
       # The foreground keyboard test requires an interactive Windows desktop.
       # Parse and ship the script so it can run beside the extracted executable.
       - name: Prepare the portable package
@@ -91,7 +109,7 @@ jobs:
           New-Item -ItemType Directory -Path $dir | Out-Null
           $exe = Join-Path $dir 'Rafu.exe'
           Copy-Item -LiteralPath "target\$env:CARGO_BUILD_TARGET\release\rafu.exe" -Destination $exe
-          Copy-Item -LiteralPath 'README.md','PARITY.md','AGENTS-TESTS.md','tests\Accessibility.ps1','..\LICENSE',$scriptPath -Destination $dir
+          Copy-Item -LiteralPath 'README.md','PARITY.md','AGENTS-TESTS.md','tests\Accessibility.ps1','tests\RafuWindow.ps1','tests\CheckPackage.ps1','..\LICENSE',$scriptPath -Destination $dir
           foreach ($shell in @('powershell.exe', 'pwsh.exe')) {
             Push-Location -LiteralPath $dir
             try {
@@ -101,13 +119,49 @@ jobs:
           }
           python ./tools/notices.py (Join-Path $dir 'licenses') $env:CARGO_BUILD_TARGET
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Get-FileHash -Algorithm SHA256 -LiteralPath $exe
+          $version = (Get-Item $exe).VersionInfo.ProductVersion
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Missing package version.' }
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $exe).Hash.ToLowerInvariant()
+          @{version=$version; source=$env:GITHUB_SHA; exe_sha256=$hash} |
+            ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $dir 'BUILD.json')
+          "PACKAGE=Rafu-$version-Windows-x64" >> $env:GITHUB_ENV
+          "RAFU_HASH=$hash" >> $env:GITHUB_ENV
+          Write-Output "::notice::Rafu $version EXE SHA-256 $hash"
 
       # GitHub archives the directory contents directly at the ZIP root.
       - name: Upload the portable ZIP
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        id: upload
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: Rafu-Windows-x64
+          name: ${{ env.PACKAGE }}
           path: ${{ runner.temp }}/Rafu-Windows-x64/
           if-no-files-found: error
           retention-days: 14
+
+      - name: Download the published archive for verification
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: ${{ env.PACKAGE }}
+          path: ${{ runner.temp }}/Extracted Rafu
+
+      - name: Verify downloaded package and loader in both shells
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'Extracted Rafu'
+          if (-not (Test-Path (Join-Path $dir 'licenses\RafuCJK-OFL.txt'))) { throw 'Missing CJK license' }
+          $manifest = Get-Content -Raw (Join-Path $dir BUILD.json) | ConvertFrom-Json
+          if ($manifest.source -ne $env:GITHUB_SHA -or $manifest.exe_sha256 -ne $env:RAFU_HASH) {
+            throw 'The archive does not match this build.'
+          }
+          foreach ($file in Get-ChildItem (Join-Path $env:RUNNER_TEMP 'Rafu-Windows-x64') -File -Recurse) {
+            $rel = [IO.Path]::GetRelativePath((Join-Path $env:RUNNER_TEMP 'Rafu-Windows-x64'), $file.FullName)
+            if ((Get-FileHash -LiteralPath $file.FullName).Hash -ne (Get-FileHash -LiteralPath (Join-Path $dir $rel)).Hash) {
+              throw "Archive changed file $rel"
+            }
+          }
+          foreach ($shell in @('powershell.exe','pwsh.exe')) {
+            & $shell -NoProfile -File (Join-Path $dir 'CheckPackage.ps1')
+            if ($LASTEXITCODE) { throw "$shell loader check failed" }
+            & $shell -NoProfile -File (Join-Path $dir 'WindowsSmoke.ps1') -CheckOnly
+            if ($LASTEXITCODE) { throw "$shell smoke path check failed" }
+          }
+          Write-Output '::notice::Downloaded package verified. ZIP SHA-256 ${{ steps.upload.outputs.artifact-digest }}'

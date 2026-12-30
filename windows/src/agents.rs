@@ -167,6 +167,20 @@ pub(super) struct Launch {
 }
 
 impl Launch {
+    // Base job ownership on the launch type, never the display name, a
+    // user-supplied argument, or a process discovered by image name.
+    pub(super) fn owns_tree(&self) -> bool {
+        self.interactive
+            && (self.tool != Tool::OpenCode
+                || self.args.last().is_some_and(|a| a == "--standalone"))
+    }
+
+    fn private_opencode(&mut self) {
+        debug_assert!(self.tool == Tool::OpenCode && self.interactive);
+        self.args.push("--standalone".into());
+        self.name.push_str(" · private");
+    }
+
     pub(super) fn set_role(&mut self, role: &str) {
         self.identity.role = role.trim().to_owned();
         self.name = self.identity.label();
@@ -857,7 +871,7 @@ impl Agents {
                             secondary_color()
                         },
                         if tool.unsupported() {
-                            "Unsupported on Windows"
+                            "Native launch unavailable in Rafu"
                         } else if available {
                             "Terminal ready"
                         } else {
@@ -967,7 +981,7 @@ impl Agents {
                             .on_hover_text("Requires OpenCode with --standalone support. Closing this terminal also stops its private server.")
                             .clicked(){
                             match launcher(&self.settings,&self.choice,root,Action::Start){
-                                Ok(mut launch)=>{launch.args.push("--standalone".into());launches.push(launch);}
+                                Ok(mut launch)=>{launch.private_opencode();launches.push(launch);}
                                 Err(msg)=>self.notice=msg,
                             }
                         }
@@ -986,7 +1000,7 @@ impl Agents {
                     });
                 });
                 if tool==Tool::OpenCode {
-                    ui.label("OpenCode can share a background service between clients. Closing a normal terminal leaves that service running. Use a private session for isolated work.");
+                    ui.label("OpenCode can share a background service between clients. Rafu stops only the normal client. Use Start private session to close its server with the terminal. Fresh agent starts a normal client.");
                 }
                 if available {
                     ui.small("Sign in using the CLI in its visible terminal.");

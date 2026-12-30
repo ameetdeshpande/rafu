@@ -1,16 +1,17 @@
-# Rafu for Windows 0.2.1 · test build
+# Rafu for Windows 0.2.2 · test build
 
 Rafu is a Rust desktop application for local workspaces. It uses egui, the system graphics driver and the Windows pseudo console. The portable package contains an unsigned x64 executable. It does not install a service or run commands when it restores the workspace.
 
-Extract this version beside 0.2.0 in a different directory. Both versions use the same local data. Before a migration test, close Rafu and back up the Rafu folder under %LOCALAPPDATA%. Use disposable files. Open only one version at a time. To roll back, close Rafu, keep a separate copy of the new data, restore the backup and run the old executable. Older builds can drop new card metadata on save.
+Extract this version beside 0.2.1 in a different directory. Both versions use the same local data. Before a migration test, close Rafu and back up the Rafu folder under %LOCALAPPDATA%. Use disposable files. Open only one version at a time. To roll back, close Rafu, keep a separate copy of the new data, restore the backup and run the old executable. Older builds can drop new card metadata on save.
 
 ## Start here
 
-1. Extract the ZIP to a local folder. Start **Rafu.exe**.
-2. Select **Open folder**, drop a folder onto the window, or pass its path at launch. For example, run `.\Rafu.exe "C:\Projects\demo"`.
-3. Select **New terminal** in the empty workspace or **+ Terminal** above the board. **Ctrl+T** works in an open workspace. **Terminals** lists the sessions on the current board.
-4. Use Command Prompt or choose Windows PowerShell in the board toolbar. Double-click a terminal header to use a full tab. Select **Split right** or **Split down** to work in several shells. Each pane and its card share a live process.
-5. Select **Canvas** to return to the board. Save the layout with **Ctrl+S**. After a restart, use **Start shell** to start a new process in a saved pane.
+1. Extract all files to a new local folder. The x64 MSVC package links the Visual C++ runtime statically. In the extracted folder, run `powershell.exe -NoProfile -File .\CheckPackage.ps1` for a version, hash and loader check. Compare the ZIP digest with the build record before running code. The loader check uses the local bridge entry point with no session. It does not test the graphics driver.
+2. Start **Rafu.exe**. If the loader check reports an error, keep the error code. Extract a fresh copy and check the system architecture. Do not download loose DLL files.
+3. Select **Open folder**, drop a folder onto the window, or pass its path at launch. For example, run `.\Rafu.exe "C:\Projects\demo"`.
+4. Select **New terminal** in the empty workspace or **+ Terminal** above the board. **Ctrl+T** works in an open workspace. **Terminals** lists the sessions on the current board.
+5. Use Command Prompt or choose Windows PowerShell in the board toolbar. Double-click a terminal header to use a full tab. Select **Split right** or **Split down** to work in several shells. Each pane and its card share a live process. When the splits no longer fit, **Show pane** lets you choose a numbered terminal at full width. Widen the window to see the saved splits again.
+6. Select **Canvas** to return to the board. Save the layout with **Ctrl+S**. After a restart, use **Start shell** to start a new process in a saved pane.
 
 Use a current Windows graphics driver with OpenGL support. The x64 build may require emulation on Windows 11 Arm. If Git for Windows is on PATH, the **Git** page can inspect and change a repository. GitHub publishing also requires the GitHub CLI and a signed-in account. Agent commands require separate CLI installations.
 
@@ -50,14 +51,14 @@ Use **Ctrl+5** to set up agents. Check **Prepare Codex and Claude Code for live 
 1. Open **Terminals** with **Ctrl+4**. Wait for both ready IDs. If the client does not support or approve the server, no live route exists.
 2. Choose **Links** for one terminal and **Connect** for its peer, or create a new board link between two ready cards. Only lines marked **Live** can carry messages. Restored lines are visual until you connect the new sessions.
 3. Use **Ask** to review each message here. This is the default for each Ensemble. **Off** blocks messages and cancels outstanding work. **Allow** skips review for future messages on connected routes. It grants no CLI permissions.
-4. The sending client calls `list_connections`, then `send_message` with a recipient ID, unique retry key and plain text. Reuse the same key only to retry the same message. Use `message_status` to check the result. The peer must call `receive_message` and then `ack_message` before replying with `reply_to`. Clients must check the inbox themselves. Acknowledgement confirms client receipt only.
+4. The sending client calls `list_connections`, then `send_message` with a recipient ID, unique retry key and plain text. Reuse the same key only to retry the same message. Use `message_status` to check the result. The peer must call `receive_message` and then `ack_message` before replying with `reply_to`. The status bar shows messages awaiting receipt. The client must check its inbox. If needed, ask the recipient to call `receive_message` and acknowledge the ID. Rafu does not type a prompt or wake a model. Acknowledgement confirms client receipt only.
 5. Disconnect to revoke the route. Pending or uncollected messages expire after two minutes. Rafu keeps up to 256 records per open Ensemble, 16 active per recipient and 4 KiB per message in memory. Closing the workspace clears this history. The CLI may log what it receives.
 
 Each route identifies a terminal client. Disconnect before switching conversations inside a CLI. For a different conversation, start a fresh terminal. Do not send credentials or sensitive text. Use the bridge only with trusted CLI installations, projects and local accounts. Processes under the same account may access the CLI environment. No authenticated CLI interoperability test has run for this build.
 
-**Restore** leaves every session stopped. Choose **Fresh agent** to use the saved role and current settings for that profile, or **Start shell** to replace its identity with a regular shell. Old cards that never saved an identity cannot recover it. Launch from the saved lineup. Terminals require a local drive path shorter than 260 UTF-16 units.
+**Restore** leaves every session stopped. Choose **Fresh agent** to use the saved role and current settings for that profile, or **Start shell** to replace its identity with a regular shell. Old cards that never saved an identity cannot recover it. Launch from the saved lineup. Terminals require a local drive path shorter than 260 UTF-16 units. Network drives and UNC folders are unsupported.
 
-OpenCode can start a shared background service. A normal launch leaves that service running after the frontend closes. With OpenCode 2.7.0, use **Start private session** for a per-client server. Check `opencode service status` before manual shutdown. Use `opencode service stop` only if all clients can stop. See [installation and synthetic CLI checks](AGENTS-TESTS.md).
+OpenCode can start a shared background service. Rafu only stops the normal frontend. The service controls its own lifetime. **Fresh agent** starts a normal client. With OpenCode 2.7.0, use **Start private session** for a per-client server. Check `opencode service status` before manual shutdown. Use `opencode service stop` only if all clients can stop. See [installation and synthetic CLI checks](AGENTS-TESTS.md).
 
 ## Workspace changes
 
@@ -101,7 +102,7 @@ If running from the source tree, pass the executable explicitly.
 
 The script checks two terminal-created files. It prints the test directory and leaves the window open for inspection. The JSON report records the executable hash, architecture, input-idle time and process memory. Input-idle time does not measure the first rendered frame. Compare memory on the same machine and workspace. Close the test window when finished.
 
-In a separate synthetic workspace, run `.\Accessibility.ps1 -ProcessId <Rafu process ID>` to inspect Windows UI Automation. It excludes text values and hides unknown names. Repeat for the editor, search, tabs, board, Agents, approvals, dialogs and Meetings. With Narrator on, use Tab, Shift+Tab, arrows, Space, Enter and Escape. Check focus, control names, selected and disabled states, alerts and keyboard reachability. Record blank or inaccessible controls.
+In a separate synthetic workspace, run `.\Accessibility.ps1 -ProcessId <Rafu process ID>` to inspect Windows UI Automation. Add `-ObserveFocusSeconds 30` and move between controls for a focus trace. The report excludes text values and hides unknown names. Repeat for the editor, search, tabs, board, Agents, approvals, dialogs and Meetings. With Narrator on, use Tab, Shift+Tab, arrows, Space, Enter and Escape. Check focus, control names, selected and disabled states, alerts and keyboard reachability. Record blank or inaccessible controls.
 
 ## Build from source
 
@@ -113,4 +114,4 @@ cargo build --locked --release
 .\target\release\rafu.exe ..
 ```
 
-The Windows workflow builds on Windows Server and packages a portable artifact. Its script syntax check does not exercise an interactive Windows 11 desktop.
+The Windows workflow builds on Windows Server and packages a portable artifact. It checks DLL imports and tests the downloaded package in both PowerShell versions. Foreground typing needs an interactive desktop.

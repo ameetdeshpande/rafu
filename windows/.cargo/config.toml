@@ -1,0 +1,4 @@
+# Keep the portable executable usable on Windows installations without
+# Microsoft's redistributable. Cargo passes this to native cc builds too.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

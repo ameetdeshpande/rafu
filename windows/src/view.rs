@@ -1,26 +1,9 @@
 use super::*;
 pub use crate::appearance::*;
+mod fonts;
+
 pub fn theme(ctx: &Context) {
-    #[cfg(windows)]
-    if let Some(base) = std::env::var_os("WINDIR") {
-        let mut fonts = FontDefinitions::default();
-        for (name, family) in [
-            ("segoeui.ttf", FontFamily::Proportional),
-            ("consola.ttf", FontFamily::Monospace),
-        ] {
-            if let Ok(data) = std::fs::read(PathBuf::from(&base).join("Fonts").join(name)) {
-                fonts
-                    .font_data
-                    .insert(name.into(), FontData::from_owned(data).into());
-                fonts
-                    .families
-                    .entry(family)
-                    .or_default()
-                    .insert(0, name.into());
-            }
-        }
-        ctx.set_fonts(fonts);
-    }
+    fonts::install(ctx);
     apply_colors(ctx);
 }
 pub fn apply_colors(ctx: &Context) {
@@ -148,7 +131,7 @@ fn folder_icon(p: &Painter, c: Pos2, open: bool) {
 }
 
 impl App {
-    fn keys(&mut self, ctx: &Context) {
+    pub(super) fn keys(&mut self, ctx: &Context) {
         let key = |k| ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, k));
         if self.root.is_some() {
             if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::P)) {
@@ -350,7 +333,15 @@ impl App {
                     if ui.small_button("AI providers").clicked() {
                         self.providers = Some(git::draft::Session::settings());
                     }
-                    let pending = self.board.links.pending();
+                    let (pending, pickup) = self.board.links.waiting();
+                    if pending + pickup > 0 {
+                        ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
+                    }
+                    if pickup > 0 && ui.button(format!("{pickup} awaiting receipt"))
+                        .on_hover_text("Ask the receiving agent to check its Rafu inbox and acknowledge the message.")
+                        .clicked(){
+                        self.page = Page::Terminals;
+                    }
                     if pending > 0 && ui.button(format!("{pending} pending")).clicked() {
                         self.page = Page::Terminals;
                     }

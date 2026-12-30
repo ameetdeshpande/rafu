@@ -36,7 +36,7 @@ impl Tool {
                 "Install the Kimi CLI and add its executable folder to PATH. Choose a model from the CLI."
             }
             Self::Cursor => {
-                "Rafu cannot verify a supported native Cursor Agent installer for Windows x64 or Arm64. The desktop editor and WSL are separate products. Use a supported CLI in Rafu."
+                "Rafu has no verified native Cursor Agent installer or command for Windows x64 or Arm64. WinGet Anysphere.Cursor installs the editor. A Linux CLI inside WSL cannot start from this launcher."
             }
             Self::Antigravity => {
                 "Install Antigravity CLI for Windows. The editor alone does not provide the agy command."

@@ -552,9 +552,11 @@ impl App {
                 Content::Terminal(shell) => {
                     if drag.double_clicked() {
                         self.expanded_terminal = Some(i);
-                    }
-                    if let Some(t) = &mut card.terminal
-                        && t.show(ui, id.with("terminal"), body, r, z)
+                        if let Some(t) = &mut card.terminal {
+                            t.request_focus();
+                        }
+                    } else if let Some(t) = &mut card.terminal
+                        && t.show(ui, id.with("terminal"), body, r, z, true)
                     {
                         self.selected = Some(i);
                     }

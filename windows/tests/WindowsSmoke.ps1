@@ -19,17 +19,24 @@ $report = [ordered]@{
     Result = 'FAIL'
 }
 
-function Assert-RafuForeground {
-    $app.Refresh()
-    if ($app.HasExited -or $app.MainWindowHandle -eq [IntPtr]::Zero -or
-        [RafuForeground]::GetForegroundWindow() -ne $app.MainWindowHandle) {
-        throw 'Rafu lost focus. Run again and leave the test window in front.'
-    }
-}
-
-function Send-RafuKeys([string]$Keys) {
-    Assert-RafuForeground
-    $keyboard.SendKeys($Keys)
+function Wait-RafuWindow {
+    # Wait only before the first input. Never activate a process or refocus
+    # the test window if the user switches to a different application.
+    $startup = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        if ($app.HasExited) {
+            $code = $app.ExitCode.ToString('X8')
+            $report.StartupExitCode = "0x$code"
+            if ($code -eq 'C0000135') {
+                throw 'The Windows loader could not find a required DLL. Check the ZIP hash and extract the full package.'
+            }
+            throw "Rafu exited before it showed a window (0x$code)."
+        }
+        $handle = Get-RafuActiveWindow $app.Id
+        if ($handle -ne [IntPtr]::Zero) { return $handle }
+        if ($app.WaitForExit(100)) { continue }
+    } until ($startup.Elapsed.TotalSeconds -ge 20)
+    throw 'No visible Rafu test window in the foreground. Check the desktop and leave the window in front.'
 }
 
 function Test-RafuShell([int]$Number) {
@@ -76,24 +83,24 @@ try {
     $report.Stage = 'Prepare interactive desktop'
     Set-Content -LiteralPath (Join-Path $folder 'sample.txt') -Value 'Rafu test document' -Encoding UTF8
     Set-Content -LiteralPath (Join-Path $folder 'desktop.ini') -Value '[Rafu test]' -Encoding Unicode
-    if (-not ('RafuForeground' -as [type])) {
-        Add-Type -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-public static class RafuForeground {
-    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-}
-'@
-    }
+    . (Join-Path $PSScriptRoot 'RafuWindow.ps1')
     $keyboard = New-Object -ComObject WScript.Shell
     $report.Stage = 'Start Rafu'
     $timer = [Diagnostics.Stopwatch]::StartNew()
     $app = Start-Process -FilePath $exe -ArgumentList ('"' + $folder + '"') -PassThru
-    if (-not $app.WaitForInputIdle(30000)) { throw 'No input-ready window after 30 seconds.' }
-    $app.Refresh()
-    $report.InputIdleMilliseconds = $timer.ElapsedMilliseconds
-    $null = $keyboard.AppActivate($app.Id)
-    Start-Sleep -Milliseconds 2000
+    $report.ProcessId = $app.Id
+    # Input-idle is a timing metric. It may refer to the event window.
+    try {
+        if ($app.WaitForInputIdle(30000)) { $report.InputIdleMilliseconds = $timer.ElapsedMilliseconds }
+    } catch [InvalidOperationException] {
+        if (-not $app.HasExited) { throw }
+    }
+    $report.Stage = 'Find visible Rafu window'
+    $target = Wait-RafuWindow
+    $report.ForegroundHandle = $target.ToInt64()
+    $report.VisibleWindowMilliseconds = $timer.ElapsedMilliseconds
+    # Allow the first frame to complete. Keep the exact handle for both tests.
+    Start-Sleep -Milliseconds 1000
     Assert-RafuForeground
     $report.InitialWorkingSetMiB = [math]::Round($app.WorkingSet64 / 1MB, 1)
     $report.Stage = 'First terminal'

@@ -1,6 +1,6 @@
 # Windows agent checks
 
-This note covers the 0.2.1 test build. See the [Windows QA register](../docs/issues/windows-0.2.0-qa.md) for the original Windows 11 observations.
+This note covers the 0.2.2 test build. See the [Windows QA register](../docs/issues/windows-0.2.0-qa.md) for the original Windows 11 observations.
 
 ## Discovery and readiness
 
@@ -17,7 +17,7 @@ The following layouts come from the published npm package metadata and launcher 
 
 Rafu checks the Windows PE header and machine type. It queries the host with `IsWow64Process2`. On Arm64 with x64 Rafu running under emulation, it prefers the Arm64 package and permits x64. These checks do not verify publisher signatures, installed versions or sign-in. Use trusted installations outside the workspace. Meeting text requires native Codex or Claude Code. Rafu checks the program before review and again before send.
 
-The [Cursor Agent installation page](https://cursor.com/docs/cli/installation) returned HTTP 403 from the cloud network. The previous Windows check found no supported native command. Cursor Agent stays disabled until the vendor confirms the Windows command, installer and supported architectures. Then check version and interactive startup on each supported architecture.
+On 30 December 2026, the [WinGet manifest](https://github.com/microsoft/winget-pkgs/tree/master/manifests/a/Anysphere/Cursor/3.37.7) identified Anysphere.Cursor as the editor. It did not verify a native agent CLI. The [Cursor Agent installation page](https://cursor.com/docs/cli/installation) returned HTTP 403 from the cloud network. The previous Windows check found no supported native command. Cursor Agent stays disabled until the vendor confirms the Windows command, installer and supported architectures. Then check version and interactive startup on each supported architecture.
 
 ## Account and data boundaries
 
@@ -38,7 +38,9 @@ if ($LASTEXITCODE) { throw 'Probe compilation failed' }
 cargo test --release --locked windows_synthetic_roster_launch -- --ignored --nocapture
 ```
 
-The opt-in test copies only the probe to isolated program paths. It uses the terminal launcher and ConPTY to run version and start arguments in local paths with spaces and Unicode. The probe and its child each create a relative marker. The test checks both files and the argument vector.
+The opt-in test copies only the probe to isolated program paths. It uses the terminal launcher and ConPTY to run version and start arguments in local paths with spaces and Unicode. The probe and its child each create a relative marker. The Cline and Kimi fixtures also start the system CMD with an inherited working directory and check a third marker. The nested command is fixed. No project data enters its arguments.
+
+With the same probe, run `cargo test --release --locked opencode_close_distinguishes_shared_and_private_helpers -- --ignored`. A synthetic frontend and detached helper report readiness through loopback sockets. Closing a normal terminal must leave its helper responsive. Closing a private terminal must stop both processes in its private job. The test then asks its surviving synthetic helper to exit. It does not query or stop a real service. The test checks both files and the argument vector.
 
 An isolated Windows-target test harness passed with Rust 1.94.0, x86_64-pc-windows-gnu and Wine 10.0 on Debian 13. It exercised 18 launches using six native fixtures and three Node fixtures for Codex, Claude Code and Gemini. Cursor stayed disabled. The Node fixtures check arguments without running JavaScript. Real CLI installation, trust prompts, native Windows 11 on Arm, authentication, live quotas, hooks, notification delivery and voice control still need separate checks. No provider received a request.
 

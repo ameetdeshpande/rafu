@@ -278,7 +278,10 @@ mod tests {
             "Approved"
         );
         assert_eq!(b.tool("ack_message", json!({"id":id})), "error");
+        assert_eq!(hub.waiting(), (0, 1));
         let got = b.tool("receive_message", json!({}));
+        assert_eq!(hub.waiting(), (0, 1));
+        assert_eq!(b.tool("receive_message", json!({})), got);
         assert_eq!(got["from"], a.id);
         assert_eq!(got["to"], b.id);
         assert_eq!(got["text"], "Synthetic review");
@@ -287,6 +290,7 @@ mod tests {
             "Delivered"
         );
         assert!(b.tool("receive_message", json!({})).is_null());
+        assert_eq!(hub.waiting(), (0, 0));
         hub.0.lock().unwrap().control = Control::Allow;
         let reply = b.tool(
             "send_message",

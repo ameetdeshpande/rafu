@@ -624,6 +624,11 @@ mod tests {
                     "{}",
                     tool.title()
                 );
+                if matches!(tool, Tool::Cline | Tool::Kimi) {
+                    let nested = project.join("probe-cmd.txt");
+                    assert_eq!(fs::read_to_string(&nested).unwrap().trim(), "nested");
+                    fs::remove_file(nested).unwrap();
+                }
                 let marker = project.join("probe-parent.txt");
                 assert_eq!(fs::read_to_string(&marker).unwrap(), expected);
                 fs::remove_file(marker).unwrap();
@@ -635,5 +640,102 @@ mod tests {
                 if node { "Node" } else { "native" }
             );
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "Requires a synthetic cli_probe.exe. See AGENTS-TESTS.md"]
+    fn opencode_close_distinguishes_shared_and_private_helpers() {
+        use crate::terminal::Terminal;
+        use std::{
+            io::{Read, Write},
+            net::{TcpListener, TcpStream},
+            sync::mpsc,
+            time::Duration,
+        };
+        fn ended(stream: &mut TcpStream) {
+            match stream.read(&mut [0u8]) {
+                Ok(0) => (),
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted
+                    ) =>
+                {
+                    ()
+                }
+                other => panic!("Expected the owned process to exit, got {other:?}"),
+            }
+        }
+        let fixture = Fixture::new("owned");
+        let prefix = fixture.dir("program");
+        let root = fixture.dir("client");
+        let probe = PathBuf::from(env::var_os("RAFU_CLI_PROBE_EXE").unwrap());
+        assert!(local_path(&probe) && probe.is_file());
+        fs::copy(probe, prefix.join("opencode.exe")).unwrap();
+        let settings = Settings::default();
+        let dirs = vec![prefix];
+        let tool = Tool::OpenCode;
+        let ctx = egui::Context::default();
+        let start = |private| {
+            let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let exe = find_executable(tool, &settings, &dirs, &root).unwrap();
+            let mut launch = prepare(
+                &settings,
+                &settings.choice(tool),
+                &root,
+                Action::Start,
+                exe,
+                &dirs,
+            )
+            .unwrap();
+            launch.args.push(format!("--fixture-port={port}"));
+            if private {
+                launch.private_opencode();
+            }
+            assert_eq!(launch.owns_tree(), private);
+            let terminal = Terminal::agent(&root, launch, &ctx, None).unwrap();
+            let (tx, rx) = mpsc::channel();
+            std::thread::spawn(move || {
+                for socket in listener.incoming().take(2) {
+                    if tx.send(socket).is_err() {
+                        break;
+                    }
+                }
+            });
+            let accept = |tag| {
+                let mut socket = rx
+                    .recv_timeout(Duration::from_secs(15))
+                    .expect("Probe connection")
+                    .unwrap();
+                socket
+                    .set_read_timeout(Some(Duration::from_secs(8)))
+                    .unwrap();
+                let mut byte = [0];
+                socket.read_exact(&mut byte).unwrap();
+                assert_eq!(byte, [tag]);
+                socket
+            };
+            (terminal, accept(b'C'), accept(b'S'))
+        };
+        let (shared, mut frontend, mut service) = start(false);
+        let (private, mut other, mut helper) = start(true);
+        drop(shared);
+        ended(&mut frontend);
+        let ping = |socket: &mut TcpStream| {
+            socket.write_all(&[1]).unwrap();
+            let mut byte = [0];
+            socket.read_exact(&mut byte).unwrap();
+            assert_eq!(byte, [1]);
+        };
+        ping(&mut service);
+        ping(&mut other);
+        drop(private);
+        ended(&mut other);
+        ended(&mut helper);
+        ping(&mut service);
+        service.write_all(&[0]).unwrap();
+        ended(&mut service);
     }
 }
