@@ -1,7 +1,7 @@
 //! Workspace find and reviewed replacement. The scanner never writes to disk.
 //! Approved edits use normal editor buffers, encoding and save conflict checks.
 use super::{
-    App, Event,
+    App,
     view::*,
     workspace::{Document, LIMIT},
 };
@@ -56,9 +56,153 @@ pub(super) struct Search {
     replacement: String,
     replacing: bool,
     filter: bool,
-    pending: Option<mpsc::Receiver<Result<Option<Review>, String>>>,
+    include_links: bool,
+    pending: Option<mpsc::Receiver<Result<Outcome, String>>>,
     review: Option<Review>,
+    linked: Vec<(PathBuf, Rows)>,
+    snapshot: Option<Snapshot>,
     error: String,
+}
+
+enum Outcome {
+    Found(Rows, Option<Review>, Vec<(PathBuf, Rows)>),
+    Verified(Review),
+}
+
+// Keep a separate channel for each search, including repeated searches with
+// identical text. Dropping the receiver also discards any late worker result.
+struct Snapshot {
+    revisions: Vec<(PathBuf, u64)>,
+    roots: Vec<PathBuf>,
+    watches: Vec<Watch>,
+}
+
+impl Snapshot {
+    fn new(root: &Path, roots: Vec<PathBuf>, docs: &[Document]) -> Result<Self, String> {
+        let watches = std::iter::once(root)
+            .chain(roots.iter().map(PathBuf::as_path))
+            .map(Watch::new)
+            .collect::<Result<_, _>>()?;
+        Ok(Self {
+            revisions: Self::revisions(docs)
+                .map(|(p, r)| (p.to_owned(), r))
+                .collect(),
+            roots,
+            watches,
+        })
+    }
+
+    fn revisions(docs: &[Document]) -> impl Iterator<Item = (&Path, u64)> {
+        docs.iter()
+            .filter(|d| d.dirty || d.saving || d.revision != 0)
+            .map(|d| (d.path.as_path(), d.revision))
+    }
+
+    fn stale(&self, docs: &[Document], links: &[PathBuf]) -> bool {
+        self.roots != links
+            || docs.iter().any(|d| d.saving)
+            || Self::revisions(docs).ne(self.revisions.iter().map(|(p, r)| (p.as_path(), *r)))
+            || self.watches.iter().any(Watch::changed)
+    }
+}
+
+#[cfg(windows)]
+struct Watch(windows_sys::Win32::Foundation::HANDLE);
+
+#[cfg(windows)]
+impl Watch {
+    fn new(root: &Path) -> Result<Self, String> {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::{
+            Foundation::INVALID_HANDLE_VALUE,
+            Storage::FileSystem::{
+                FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME,
+                FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_NOTIFY_CHANGE_SIZE,
+                FindFirstChangeNotificationW,
+            },
+        };
+        let path: Vec<u16> = root.as_os_str().encode_wide().chain([0]).collect();
+        // Arm *before* the scan. Even an edit to a file with no previous
+        // matches can change the count. The first signal expires the query.
+        let handle = unsafe {
+            FindFirstChangeNotificationW(
+                path.as_ptr(),
+                1,
+                FILE_NOTIFY_CHANGE_DIR_NAME
+                    | FILE_NOTIFY_CHANGE_FILE_NAME
+                    | FILE_NOTIFY_CHANGE_LAST_WRITE
+                    | FILE_NOTIFY_CHANGE_SIZE,
+            )
+        };
+        if handle == INVALID_HANDLE_VALUE {
+            Err(format!(
+                "Cannot watch the workspace for changes. {}",
+                std::io::Error::last_os_error()
+            ))
+        } else {
+            Ok(Self(handle))
+        }
+    }
+
+    fn changed(&self) -> bool {
+        use windows_sys::Win32::{
+            Foundation::WAIT_TIMEOUT, System::Threading::WaitForSingleObject,
+        };
+        // Non-blocking. A failed handle check also expires the results.
+        unsafe { WaitForSingleObject(self.0, 0) != WAIT_TIMEOUT }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for Watch {
+    fn drop(&mut self) {
+        // Only this instance owns the notification handle.
+        unsafe {
+            windows_sys::Win32::Storage::FileSystem::FindCloseChangeNotification(self.0);
+        }
+    }
+}
+
+// Non-Windows development builds use metadata checks on matched paths.
+#[cfg(not(windows))]
+struct Watch {
+    root: PathBuf,
+    paths: Vec<(PathBuf, Option<(std::time::SystemTime, u64)>)>,
+    next: std::cell::Cell<std::time::Instant>,
+}
+
+#[cfg(not(windows))]
+impl Watch {
+    fn new(root: &Path) -> Result<Self, String> {
+        Ok(Self {
+            root: root.to_owned(),
+            paths: vec![(PathBuf::new(), Self::stamp(root))],
+            next: std::cell::Cell::new(std::time::Instant::now()),
+        })
+    }
+
+    fn stamp(path: &Path) -> Option<(std::time::SystemTime, u64)> {
+        let meta = path.symlink_metadata().ok()?;
+        Some((meta.modified().ok()?, meta.len()))
+    }
+
+    fn track(&mut self, rows: &Rows) {
+        self.paths.extend(
+            rows.iter()
+                .map(|(p, _)| (p.clone(), Self::stamp(&self.root.join(p)))),
+        );
+    }
+
+    fn changed(&self) -> bool {
+        let now = std::time::Instant::now();
+        if now < self.next.get() {
+            return false;
+        }
+        self.next.set(now + std::time::Duration::from_millis(500));
+        self.paths
+            .iter()
+            .any(|(p, old)| Self::stamp(&self.root.join(p)) != *old)
+    }
 }
 
 struct Review {
@@ -69,14 +213,25 @@ struct Review {
 }
 
 enum Source {
-    Buffer(String),
+    Buffer(String, Document),
     File(Document),
 }
 
 impl Source {
+    fn disk(&self) -> &Document {
+        match self {
+            Source::Buffer(_, doc) | Source::File(doc) => doc,
+        }
+    }
+
+    fn same_disk(&self, current: &Document) -> bool {
+        let disk = self.disk();
+        disk.encoding == current.encoding && disk.baseline() == current.baseline()
+    }
+
     fn text(&self) -> &str {
         match self {
-            Source::Buffer(text) => text,
+            Source::Buffer(text, _) => text,
             Source::File(doc) => &doc.text,
         }
     }
@@ -163,11 +318,27 @@ impl Review {
         Ok(())
     }
 
+    fn verify_disk(&self, root: &Path) -> Result<(), String> {
+        for file in self.files.iter().filter(|f| f.selected) {
+            if !Document::load(root, file.path.clone())
+                .is_ok_and(|disk| file.source.same_disk(&disk))
+            {
+                return Err(format!(
+                    "{} changed on disk or is unavailable. Preview again.",
+                    file.path.display()
+                ));
+            }
+        }
+        Ok(())
+    }
+
     fn validate(&self, docs: &[Document]) -> Result<(), String> {
         for file in self.files.iter().filter(|f| f.selected) {
             let stale = match docs.iter().find(|d| d.path == file.path) {
-                Some(doc) => doc.saving || doc.text != file.source.text(),
-                None => matches!(file.source, Source::Buffer(_)),
+                Some(doc) => {
+                    doc.saving || doc.text != file.source.text() || !file.source.same_disk(doc)
+                }
+                None => matches!(file.source, Source::Buffer(..)),
             };
             if stale {
                 return Err(format!(
@@ -229,15 +400,15 @@ fn scan(
         if path.components().any(|c| c.as_os_str() == ".git") {
             continue;
         }
+        let Ok(doc) = Document::load(root, path.to_owned()) else {
+            if let Some(r) = &mut review {
+                r.skipped += 1;
+            }
+            continue;
+        };
         let source = if let Some(text) = buffers.remove(path) {
-            Source::Buffer(text)
+            Source::Buffer(text, doc)
         } else {
-            let Ok(doc) = Document::load(root, path.to_owned()) else {
-                if let Some(r) = &mut review {
-                    r.skipped += 1;
-                }
-                continue;
-            };
             Source::File(doc)
         };
         let text = source.text();
@@ -263,21 +434,115 @@ impl App {
         self.run_search(ctx, false);
     }
 
+    pub(super) fn invalidate_search(&mut self, reason: &str) {
+        let panel = &mut self.search_panel;
+        if panel.snapshot.is_none()
+            && panel.review.is_none()
+            && panel.pending.is_none()
+            && self.results.is_empty()
+        {
+            return;
+        }
+        self.cancel.store(true, Ordering::Relaxed);
+        panel.pending = None;
+        panel.snapshot = None;
+        panel.review = None;
+        panel.linked.clear();
+        panel.error = reason.into();
+        self.results = Arc::new(vec![]);
+        if self.status.starts_with("Searching")
+            || self.status.contains(" files found")
+            || self.status.starts_with("Checking replacements")
+        {
+            self.status = reason.into();
+        }
+    }
+
+    pub(super) fn check_search(&mut self, ctx: &Context) {
+        let panel = &mut self.search_panel;
+        let Some(snapshot) = panel.snapshot.as_mut() else {
+            return;
+        };
+        ctx.request_repaint_after(std::time::Duration::from_millis(500));
+        let links = if panel.include_links {
+            self.folders.links()
+        } else {
+            &[]
+        };
+        if snapshot.stale(&self.docs, links) {
+            self.invalidate_search("Files or tabs changed. Run Find or Preview again.");
+            return;
+        }
+        let Some(rx) = &panel.pending else {
+            return;
+        };
+        let result = match rx.try_recv() {
+            Ok(result) => result,
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                Err("Search interrupted. Run Find again.".into())
+            }
+        };
+        panel.pending = None;
+        match result {
+            Ok(Outcome::Found(rows, review, linked)) => {
+                #[cfg(not(windows))]
+                {
+                    snapshot.watches[0].track(&rows);
+                    for (watch, (_, hits)) in snapshot.watches.iter_mut().skip(1).zip(&linked) {
+                        watch.track(hits);
+                    }
+                }
+                let total = rows.len() + linked.iter().map(|(_, rows)| rows.len()).sum::<usize>();
+                self.status = format!("{total} files found (max 200)");
+                self.results = Arc::new(rows);
+                panel.linked = linked;
+                match review {
+                    Some(review) if review.files.is_empty() => {
+                        panel.error = "No matching changes.".into()
+                    }
+                    review => panel.review = review,
+                }
+            }
+            Ok(Outcome::Verified(review)) => {
+                if let Err(msg) = self.apply_review(ctx, review) {
+                    self.invalidate_search(&msg);
+                }
+            }
+            Err(msg) => self.invalidate_search(&msg),
+        }
+    }
+
+    fn search_job(
+        &mut self,
+        ctx: &Context,
+        job: impl FnOnce() -> Result<Outcome, String> + Send + 'static,
+    ) {
+        let (tx, rx) = mpsc::channel();
+        self.search_panel.pending = Some(rx);
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(job());
+            ctx.request_repaint();
+        });
+    }
+
     fn run_search(&mut self, ctx: &Context, preview: bool) {
         let Some(root) = self.root.clone() else {
             return;
         };
-        self.cancel.store(true, Ordering::Relaxed);
+        self.invalidate_search("");
         self.cancel = Arc::new(AtomicBool::new(false));
         let cancel = self.cancel.clone();
         let query = self.query.clone();
-        self.results = Arc::new(vec![]);
         let panel = &mut self.search_panel;
-        panel.review = None;
-        panel.pending = None;
         panel.error.clear();
         if query.is_empty() {
             panel.error = "Enter text to find.".into();
+            return;
+        }
+        if self.docs.iter().any(|d| d.saving) {
+            panel.error = "Wait for the save to finish.".into();
             return;
         }
         let options = panel.options.clone();
@@ -296,36 +561,67 @@ impl App {
             }
             buffers.insert(doc.path.clone(), doc.text.clone());
         }
-        let (tx, rx) = mpsc::channel();
-        panel.pending = Some(rx);
+        let roots = if panel.include_links {
+            if preview {
+                panel.error = "Turn off linked folders to replace in this workspace.".into();
+                return;
+            }
+            match self.folders.search_roots() {
+                Ok(roots) => roots,
+                Err(msg) => {
+                    panel.error = msg;
+                    return;
+                }
+            }
+        } else {
+            vec![]
+        };
+        match Snapshot::new(&root, roots.clone(), &self.docs) {
+            Ok(snapshot) => panel.snapshot = Some(snapshot),
+            Err(msg) => {
+                panel.error = msg;
+                return;
+            }
+        }
         self.status = "Searching…".into();
-        self.job(ctx, move || {
-            let result = scan(
+        self.search_job(ctx, move || {
+            let (rows, review) = scan(
                 &root,
                 &options,
                 &query,
                 replacement.as_deref(),
                 buffers,
                 &cancel,
-            );
-            if cancel.load(Ordering::Relaxed) {
-                return Ok(Event::Results(String::new(), vec![]));
-            }
-            match result {
-                Ok((rows, review)) => {
-                    let _ = tx.send(Ok(review));
-                    Ok(Event::Results(query, rows))
+            )?;
+            let mut remaining = 200 - rows.len();
+            let mut linked = vec![];
+            for folder in roots {
+                if remaining == 0 || cancel.load(Ordering::Relaxed) {
+                    break;
                 }
-                Err(e) => {
-                    let _ = tx.send(Err(e));
-                    Ok(Event::Results(query, vec![]))
-                }
+                let (mut hits, _) = scan(&folder, &options, &query, None, HashMap::new(), &cancel)?;
+                hits.truncate(remaining);
+                remaining -= hits.len();
+                linked.push((folder, hits));
             }
+            Ok(Outcome::Found(rows, review, linked))
+        });
+    }
+
+    fn verify_review(&mut self, ctx: &Context, review: Review) {
+        let Some(root) = self.root.clone() else {
+            return;
+        };
+        self.status = "Checking replacements…".into();
+        self.search_job(ctx, move || {
+            review.verify_disk(&root)?;
+            Ok(Outcome::Verified(review))
         });
     }
 
     fn apply_review(&mut self, ctx: &Context, review: Review) -> Result<(), String> {
         review.validate(&self.docs)?;
+        self.invalidate_search("Replacements applied. Run Find again.");
         let mut first = None;
         let mut n = 0;
         for change in review.files.into_iter().filter(|f| f.selected) {
@@ -361,6 +657,7 @@ impl App {
                 .hint_text("Find text in files…")
                 .margin(8),
         );
+        ctx.accesskit_node_builder(field.id, |node| node.set_label("Find text in files"));
         if self.focus_search && self.find.is_none() {
             field.request_focus();
             self.focus_search = false;
@@ -375,7 +672,14 @@ impl App {
             ui.toggle_value(&mut panel.options.regex, ".*")
                 .on_hover_text("Regular expression");
             ui.toggle_value(&mut panel.filter, "Filter");
-            ui.toggle_value(&mut panel.replacing, "Replace");
+            changed |= ui.toggle_value(&mut panel.replacing, "Replace").changed();
+            if !self.folders.links().is_empty() {
+                changed |= ui
+                    .checkbox(&mut panel.include_links, "Include linked folders")
+                    .changed();
+            } else {
+                panel.include_links = false;
+            }
         });
         if panel.filter {
             ui.add(TextEdit::singleline(&mut panel.options.globs).hint_text("*.rs, !tests/**"))
@@ -384,6 +688,11 @@ impl App {
             panel.options.globs.clear();
         }
         changed |= before != panel.options;
+        if panel.include_links {
+            ui.weak(
+                "Linked folders use saved files. Turn this off to replace in the current folder.",
+            );
+        }
         let mut preview = false;
         if panel.replacing {
             changed |= ui
@@ -399,7 +708,9 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             run |= button(ui, "Find", false).clicked();
             if panel.replacing {
-                preview = button(ui, "Preview", false).clicked();
+                preview = ui
+                    .add_enabled(!panel.include_links, Button::new("Preview"))
+                    .clicked();
             }
             if panel.pending.is_some() {
                 ui.spinner();
@@ -410,28 +721,41 @@ impl App {
             }
         });
         if changed {
-            self.cancel.store(true, Ordering::Relaxed);
-            panel.pending = None;
-            panel.review = None;
-            panel.error.clear();
-            self.results = Arc::new(vec![]);
+            self.invalidate_search("");
+            self.search_panel.error.clear();
         }
-        if let Some(rx) = &panel.pending {
-            match rx.try_recv() {
-                Ok(out) => {
-                    panel.pending = None;
-                    match out {
-                        Ok(Some(review)) if review.files.is_empty() => {
-                            panel.error = "No matching changes.".into()
+        let panel = &mut self.search_panel;
+        if panel.linked.iter().any(|(_, hits)| !hits.is_empty()) {
+            let mut selected = None;
+            ui.collapsing("Linked results · open in new window", |ui| {
+                ScrollArea::vertical()
+                    .id_salt("linked-results")
+                    .max_height(165.)
+                    .show(ui, |ui| {
+                        for (root, hits) in &panel.linked {
+                            if hits.is_empty() {
+                                continue;
+                            }
+                            ui.strong(root.display().to_string());
+                            for (path, detail) in hits {
+                                if ui
+                                    .add(
+                                        Button::new(format!("{} · {}", path.display(), detail))
+                                            .truncate()
+                                            .frame(false),
+                                    )
+                                    .on_hover_text(detail)
+                                    .clicked()
+                                {
+                                    selected = Some((root.clone(), path.clone()));
+                                }
+                            }
                         }
-                        Ok(review) => panel.review = review,
-                        Err(msg) => panel.error = msg,
-                    }
-                }
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    panel.pending = None;
-                }
-                Err(mpsc::TryRecvError::Empty) => {}
+                    });
+            });
+            if let Some((root, path)) = selected {
+                self.open_saved_window(&root, &path);
+                return;
             }
         }
         if !panel.error.is_empty() {
@@ -491,9 +815,7 @@ impl App {
         }
         if apply {
             let review = panel.review.take().unwrap();
-            if let Err(msg) = self.apply_review(ctx, review) {
-                self.search_panel.error = msg;
-            }
+            self.verify_review(ctx, review);
         }
         if preview {
             self.run_search(ctx, true);
@@ -507,6 +829,178 @@ impl App {
 mod tests {
     use super::*;
     use std::fs;
+    struct Fixture(PathBuf);
+    impl Fixture {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("rafu Ω {name} {}", std::process::id()));
+            fs::create_dir(&dir).unwrap();
+            fs::write(dir.join("first.md"), b"# Alpha\r\n").unwrap();
+            fs::write(
+                dir.join("second.txt"),
+                "\u{feff}Alpha Ω\r\n"
+                    .encode_utf16()
+                    .flat_map(u16::to_le_bytes)
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap();
+            Self(dir.canonicalize().unwrap())
+        }
+        fn app(&self) -> App {
+            let mut app = App {
+                root: Some(self.0.clone()),
+                query: "Alpha".into(),
+                ..Default::default()
+            };
+            app.search_panel.replacement = "Bravo".into();
+            app
+        }
+    }
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    // Wait for just the worker, then exercise the real UI result handler.
+    fn finish(ctx: &Context, app: &mut App) {
+        let rx = app.search_panel.pending.take().unwrap();
+        let result = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+        let (tx, rx) = mpsc::channel();
+        tx.send(result).unwrap();
+        app.search_panel.pending = Some(rx);
+        app.check_search(ctx);
+    }
+
+    #[test]
+    fn alpha_to_bravo_clears_rows_count_and_preview_and_preserves_utf16_crlf() {
+        let folder = Fixture::new("replace");
+        let mut app = folder.app();
+        let ctx = Context::default();
+        app.run_search(&ctx, true);
+        finish(&ctx, &mut app);
+        assert_eq!(app.results.len(), 2, "{}", app.search_panel.error);
+        let review = app.search_panel.review.take().unwrap();
+        assert_eq!(review.count, 2);
+        app.verify_review(&ctx, review);
+        finish(&ctx, &mut app);
+        assert_eq!(app.docs.len(), 2, "{}", app.search_panel.error);
+        assert!(app.results.is_empty() && app.search_panel.review.is_none());
+        assert!(!app.status.contains("files found"));
+        for doc in &app.docs {
+            assert!(doc.dirty && doc.text.contains("Bravo"));
+            assert!(
+                Document::load(&folder.0, doc.path.clone())
+                    .unwrap()
+                    .text
+                    .contains("Alpha")
+            );
+        }
+        app.query = "Bravo".into();
+        app.search(&ctx);
+        finish(&ctx, &mut app);
+        assert_eq!(app.results.len(), 2);
+        for i in 0..2 {
+            app.active = Some(i);
+            app.save(&ctx);
+            app.check_search(&ctx);
+            assert!(app.results.is_empty());
+            let event = app
+                .tasks
+                .pop()
+                .unwrap()
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .unwrap();
+            let (tx, rx) = mpsc::channel();
+            tx.send(event).unwrap();
+            app.tasks.push(rx);
+            app.process(&ctx);
+            assert!(!app.docs[i].dirty, "{}", app.status);
+        }
+        assert_eq!(fs::read(folder.0.join("first.md")).unwrap(), b"# Bravo\r\n");
+        assert_eq!(
+            fs::read(folder.0.join("second.txt")).unwrap(),
+            "\u{feff}Bravo Ω\r\n"
+                .encode_utf16()
+                .flat_map(u16::to_le_bytes)
+                .collect::<Vec<_>>()
+        );
+        app.query = "Alpha".into();
+        app.search(&ctx);
+        finish(&ctx, &mut app);
+        assert!(app.results.is_empty());
+    }
+
+    #[test]
+    fn external_change_aborts_whole_review_even_before_any_watcher_signal() {
+        let folder = Fixture::new("external");
+        let mut app = folder.app();
+        let ctx = Context::default();
+        app.run_search(&ctx, true);
+        finish(&ctx, &mut app);
+        let review = app.search_panel.review.take().unwrap();
+        fs::write(folder.0.join("first.md"), "# Omega\r\n").unwrap();
+        assert!(review.verify_disk(&folder.0).is_err());
+        app.verify_review(&ctx, review);
+        finish(&ctx, &mut app);
+        assert!(app.results.is_empty() && app.docs.is_empty());
+        assert!(app.search_panel.pending.is_none() && app.search_panel.snapshot.is_none());
+        assert!(
+            Document::load(&folder.0, "second.txt".into())
+                .unwrap()
+                .text
+                .contains("Alpha")
+        );
+    }
+
+    #[test]
+    fn late_same_query_and_superseded_dirty_snapshots_cannot_restore_rows() {
+        let folder = Fixture::new("cancel");
+        let mut app = folder.app();
+        let ctx = Context::default();
+        app.docs
+            .push(Document::load(&folder.0, "first.md".into()).unwrap());
+        app.editing
+            .replace_buffer(&ctx, &mut app.docs[0], "Alpha more".into())
+            .unwrap();
+        app.run_search(&ctx, true);
+        let (old, rx) = mpsc::channel();
+        app.search_panel.pending = Some(rx);
+        app.run_search(&ctx, true);
+        assert!(old.send(Ok(Outcome::Found(vec![], None, vec![]))).is_err());
+        finish(&ctx, &mut app);
+        assert_eq!(app.results.len(), 2);
+        app.editing
+            .replace_buffer(&ctx, &mut app.docs[0], "Alpha once more".into())
+            .unwrap();
+        app.check_search(&ctx);
+        assert!(app.results.is_empty() && app.search_panel.review.is_none());
+        app.search(&ctx);
+        app.docs.clear();
+        finish(&ctx, &mut app);
+        assert!(app.results.is_empty());
+    }
+
+    #[test]
+    fn linked_find_keeps_identical_filenames_separate_and_never_offers_linked_writes() {
+        let primary = Fixture::new("primary");
+        let linked = Fixture::new("linked");
+        let mut app = primary.app();
+        app.folders = crate::folders::Folders::with_link(linked.0.clone());
+        app.search_panel.include_links = true;
+        let ctx = Context::default();
+        app.search(&ctx);
+        finish(&ctx, &mut app);
+        assert_eq!(app.results.len(), 2);
+        assert_eq!(app.search_panel.linked.len(), 1);
+        assert_eq!(app.search_panel.linked[0].0, linked.0);
+        assert_eq!(app.search_panel.linked[0].1.len(), 2);
+        app.run_search(&ctx, true);
+        assert!(app.search_panel.pending.is_none());
+        assert!(app.search_panel.review.is_none());
+        assert!(app.search_panel.error.contains("linked folders"));
+        assert!(app.docs.is_empty());
+    }
+
     #[test]
     fn preview_filters_files_and_applies_only_to_unsaved_tabs() {
         let root = std::env::temp_dir().join(format!("rafu-review-{}", std::process::id()));
@@ -569,7 +1063,10 @@ mod tests {
             review
                 .add(
                     name.into(),
-                    Source::Buffer(text.into()),
+                    Source::Buffer(
+                        text.into(),
+                        Document::new(name.into(), text.into()).unwrap(),
+                    ),
                     &regex,
                     "$1",
                     false,
@@ -603,7 +1100,10 @@ mod tests {
             review
                 .add(
                     "a.txt".into(),
-                    Source::Buffer("a".repeat(MAX_MATCHES + 1)),
+                    Source::Buffer(
+                        "a".repeat(MAX_MATCHES + 1),
+                        Document::new("a.txt".into(), String::new()).unwrap()
+                    ),
                     &regex,
                     "b",
                     false

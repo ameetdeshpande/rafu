@@ -5,6 +5,7 @@ mod appearance;
 mod card_source;
 mod explorer;
 mod folders;
+mod links;
 mod media;
 mod meetings;
 mod palette;
@@ -35,13 +36,28 @@ use std::{
 use workspace::{Document, LIMIT};
 
 fn main() -> eframe::Result {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--ensemble-mcp")) {
+        links::stdio();
+        return Ok(());
+    }
+    // Keep the existing portable rustls provider for the GNU and MSVC builds.
+    // It lacks hybrid post-quantum key exchange. See the Windows coverage notes.
+    #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
-    let root = std::env::args_os()
-        .nth(1)
+    let mut args = std::env::args_os().skip(1);
+    let first = args.next();
+    let open_file = first.as_deref() == Some(std::ffi::OsStr::new("--open-file"));
+    let root = if open_file { args.next() } else { first }
         .map(PathBuf::from)
         .filter(|p| p.is_dir());
+    let file = open_file.then(|| args.next().map(PathBuf::from)).flatten();
     let session = session::Session::load();
-    let root = root.or_else(|| session.startup_root());
+    // Invalid arguments must never target the previously opened workspace.
+    let root = if open_file {
+        root
+    } else {
+        root.or_else(|| session.startup_root())
+    };
     let icon =
         eframe::icon_data::from_png_bytes(include_bytes!("../../site/public/apple-touch-icon.png"))
             .unwrap();
@@ -66,6 +82,9 @@ fn main() -> eframe::Result {
             };
             if let Some(root) = root {
                 app.open_workspace(&cc.egui_ctx, root);
+                if let Some(file) = file {
+                    app.open_requested_file(&cc.egui_ctx, file);
+                }
             }
             Ok(Box::new(app))
         }),
@@ -89,7 +108,6 @@ enum Event {
     Pin(PathBuf, String),
     Previews(Vec<(PathBuf, String)>),
     Git(Vec<(PathBuf, String)>),
-    Results(String, Vec<(PathBuf, String)>),
     Saved(PathBuf, io::Result<String>),
     BoardSaved(io::Result<String>),
 }
@@ -118,6 +136,9 @@ struct App {
     shell: Shell,
     expanded_terminal: Option<usize>,
     board_generation: u64,
+    rename: Option<(String, bool)>,
+    prepare_links: bool,
+    revealed_tab: Option<(u64, Option<usize>, Option<usize>)>,
     docs: Vec<Document>,
     active: Option<usize>,
     mode: Mode,
@@ -262,13 +283,8 @@ impl App {
                     self.status = format!("{} changes", rows.len());
                     self.changes = Arc::new(rows);
                 }
-                Event::Results(q, rows) => {
-                    if q == self.query {
-                        self.status = format!("{} files found (max 200)", rows.len());
-                        self.results = Arc::new(rows);
-                    }
-                }
                 Event::Saved(p, result) => {
+                    self.invalidate_search("File saved or changed. Run Find again.");
                     if let Some(doc) = self.docs.iter_mut().find(|d| d.path == p) {
                         doc.saving = false;
                         match result {
@@ -453,7 +469,7 @@ impl App {
         if self.board.cards.len() == before {
             return;
         }
-        self.expanded_terminal = None;
+        self.expanded_terminal = (self.board.zoom < 0.45).then_some(before);
         self.status.clear();
         self.board.cards[before].terminal = Some(Terminal::start(&root, self.shell, ctx));
     }
@@ -465,10 +481,38 @@ impl App {
         let count = self.board.cards.len();
         self.add(Content::Terminal(self.shell), String::new());
         if self.board.cards.len() > count {
-            self.board.cards[count].terminal = Some(Terminal::agent(&root, launch, ctx));
+            self.expanded_terminal = (self.board.zoom < 0.45).then_some(count);
+            self.start_agent(count, launch, &root, ctx);
         }
     }
 
+    fn start_agent(&mut self, i: usize, launch: agents::Launch, root: &Path, ctx: &Context) {
+        if launch.interactive {
+            self.board.cards[i].identity = Some(launch.identity.clone());
+            self.board_dirty = true;
+        }
+        let links = self.prepare_links.then_some(&self.board.links);
+        match Terminal::agent(root, launch, ctx, links) {
+            Ok(t) => self.board.cards[i].terminal = Some(t),
+            Err(e) => self.status = e,
+        }
+    }
+
+    fn fresh_agent(&mut self, i: usize, ctx: &Context) {
+        let Some(root) = self.root.clone() else {
+            return;
+        };
+        let c = &self.board.cards[i];
+        if c.terminal.as_ref().is_some_and(|t| t.end.is_none()) {
+            return;
+        }
+        if let Some(id) = &c.identity {
+            match id.fresh(&root) {
+                Ok(launch) => self.start_agent(i, launch, &root, ctx),
+                Err(e) => self.status = e,
+            }
+        }
+    }
     fn git(&mut self, ctx: &Context) {
         if let Some(root) = self.root.clone() {
             self.status = "Reading Git status…".into();

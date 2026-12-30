@@ -10,7 +10,7 @@ use std::{
     },
     ptr::{null, null_mut},
 };
-use windows_sys::Win32::System::{Console::*, Threading::*};
+use windows_sys::Win32::System::{Console::*, JobObjects::*, Threading::*};
 
 pub struct Console(HPCON);
 impl Drop for Console {
@@ -53,7 +53,7 @@ impl Console {
         // SAFETY: handle lives for the duration of this borrow.
         success(unsafe { ResizePseudoConsole(self.0, coord(size)) })
     }
-    pub fn spawn(&self, cmd: CommandBuilder) -> io::Result<Child> {
+    pub fn spawn(&self, cmd: CommandBuilder, owned_tree: bool) -> io::Result<Child> {
         let mut line = Vec::new();
         for arg in cmd.get_argv() {
             if !line.is_empty() {
@@ -75,10 +75,15 @@ impl Console {
         }
         line.push(0);
         let exe = wide(&cmd.get_argv()[0]);
-        let folder = wide(
+        let folder = local_folder(
             cmd.get_cwd()
                 .ok_or_else(|| io::Error::other("Missing working folder"))?,
-        );
+        )?;
+        let job = if owned_tree {
+            Some(own_children()?)
+        } else {
+            None
+        };
         let mut env = Vec::new();
         for (k, v) in cmd.iter_full_env_as_str() {
             env.extend(k.encode_utf16());
@@ -119,7 +124,9 @@ impl Console {
                     null(),
                     null(),
                     0,
-                    EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
+                    EXTENDED_STARTUPINFO_PRESENT
+                        | CREATE_UNICODE_ENVIRONMENT
+                        | if job.is_some() { CREATE_SUSPENDED } else { 0 },
                     env.as_ptr().cast(),
                     folder.as_ptr(),
                     &info.StartupInfo,
@@ -130,8 +137,17 @@ impl Console {
             if !ok {
                 return Err(error);
             }
-            drop(OwnedHandle::from_raw_handle(child.hThread));
-            Ok(Child(OwnedHandle::from_raw_handle(child.hProcess)))
+            let thread = OwnedHandle::from_raw_handle(child.hThread);
+            let process = OwnedHandle::from_raw_handle(child.hProcess);
+            if let Some(handle) = &job
+                && (AssignProcessToJobObject(handle.as_raw_handle(), child.hProcess) == 0
+                    || ResumeThread(thread.as_raw_handle()) == u32::MAX)
+            {
+                let err = io::Error::last_os_error();
+                TerminateProcess(child.hProcess, 1);
+                return Err(err);
+            }
+            Ok(Child(process, job))
         }
     }
 }
@@ -163,7 +179,59 @@ fn quote(arg: &OsStr, out: &mut Vec<u16>) {
     out.extend(std::iter::repeat_n(92, slashes * 2));
     out.push(34);
 }
-pub struct Child(OwnedHandle);
+fn local_folder(path: &OsStr) -> io::Result<Vec<u16>> {
+    use std::path::{Component, Path, Prefix};
+    let original = Path::new(path);
+    let invalid = || {
+        io::Error::other(
+            "Choose a local drive folder under 260 characters. UNC and device paths cannot safely start a terminal.",
+        )
+    };
+    let Some(Component::Prefix(p)) = original.components().next() else {
+        return Err(invalid());
+    };
+    let skip = match p.kind() {
+        Prefix::Disk(_) => 0,
+        Prefix::VerbatimDisk(_) => 4,
+        _ => return Err(invalid()),
+    };
+    let units: Vec<u16> = path.encode_wide().skip(skip).collect();
+    if !original.is_absolute() || units.len() >= 260 || units.contains(&0) {
+        return Err(invalid());
+    }
+    let normal = <std::ffi::OsString as std::os::windows::ffi::OsStringExt>::from_wide(&units);
+    let dir = Path::new(&normal);
+    // Removing a verbatim prefix can change trailing-dot/space semantics.
+    if !dir.is_dir() || dir.canonicalize()? != original.canonicalize()? {
+        return Err(invalid());
+    }
+    Ok(wide(&normal))
+}
+
+fn own_children() -> io::Result<OwnedHandle> {
+    // SAFETY: the unnamed job is private and non-inheritable. Only the
+    // suspended child enters it before its initial thread can start.
+    unsafe {
+        let raw = CreateJobObjectW(null(), null());
+        if raw.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        let handle = OwnedHandle::from_raw_handle(raw);
+        let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if SetInformationJobObject(
+            raw,
+            JobObjectExtendedLimitInformation,
+            (&info as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+            size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        ) == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(handle)
+    }
+}
+pub struct Child(OwnedHandle, Option<OwnedHandle>);
 impl Child {
     pub fn try_wait(&self) -> io::Result<Option<u32>> {
         let mut code = 0;
@@ -176,16 +244,75 @@ impl Child {
             }
         }
     }
-    pub fn stop(&self) {
+    pub fn terminate(&self) {
         // SAFETY: only terminate this session's own child on explicit close.
         unsafe {
-            TerminateProcess(self.0.as_raw_handle(), 1);
+            if let Some(job) = &self.1 {
+                TerminateJobObject(job.as_raw_handle(), 1);
+            } else {
+                TerminateProcess(self.0.as_raw_handle(), 1);
+            }
+        }
+    }
+    pub fn stop(&self) {
+        self.terminate();
+        // SAFETY: only the worker waits for the live child handle.
+        unsafe {
+            WaitForSingleObject(self.0.as_raw_handle(), 1500);
         }
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn stopping_owned_console_preserves_independent_client() {
+        let size = PtySize {
+            rows: 24,
+            cols: 80,
+            ..Default::default()
+        };
+        let (console, reader, _input) = Console::open(size).unwrap();
+        let (other, other_reader, _other_input) = Console::open(size).unwrap();
+        for mut pipe in [reader, other_reader] {
+            std::thread::spawn(move || {
+                let _ = io::copy(&mut pipe, &mut io::sink());
+            });
+        }
+        let dir = std::env::temp_dir();
+        let first = console
+            .spawn(crate::Shell::Command.command(&dir), true)
+            .unwrap();
+        let second = other
+            .spawn(crate::Shell::Command.command(&dir), true)
+            .unwrap();
+        assert!(first.try_wait().unwrap().is_none() && second.try_wait().unwrap().is_none());
+        first.stop();
+        assert!(first.try_wait().unwrap().is_some());
+        assert!(second.try_wait().unwrap().is_none());
+        second.stop();
+        assert!(second.try_wait().unwrap().is_some());
+    }
+    #[test]
+    fn folders_are_local_and_preserve_unicode() {
+        for invalid in [
+            r"\\server\share",
+            r"\\?\UNC\server\share",
+            r"C:relative",
+            r"\\.\pipe\test",
+        ] {
+            assert!(local_folder(OsStr::new(invalid)).is_err());
+        }
+        let dir = std::env::temp_dir().join(format!("Rafu Ω 工作 {}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let plain = local_folder(dir.as_os_str()).unwrap();
+        assert_eq!(
+            local_folder(dir.canonicalize().unwrap().as_os_str()).unwrap(),
+            plain
+        );
+        assert!(!String::from_utf16(&plain).unwrap().starts_with(r"\\"));
+        std::fs::remove_dir(&dir).unwrap();
+    }
     #[test]
     fn quote_windows_arguments() {
         let mut out = vec![];

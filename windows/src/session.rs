@@ -22,6 +22,7 @@ const MAX_PINNED: usize = 12;
 struct Layout {
     tabs: Vec<PathBuf>,
     active: Option<PathBuf>,
+    terminal: Option<(String, usize)>,
     expanded: Vec<PathBuf>,
     side_hidden: bool,
     side_width: f32,
@@ -33,6 +34,7 @@ impl Default for Layout {
         Self {
             tabs: vec![],
             active: None,
+            terminal: None,
             expanded: vec![],
             side_hidden: false,
             side_width: 250.,
@@ -67,6 +69,7 @@ struct Restored {
     docs: Vec<Document>,
     folders: Vec<(PathBuf, Rows)>,
     active: Option<PathBuf>,
+    terminal: Option<(String, usize)>,
 }
 
 impl Layout {
@@ -92,6 +95,7 @@ impl Layout {
             docs,
             folders,
             active: self.active,
+            terminal: self.terminal,
         }
     }
 }
@@ -372,7 +376,7 @@ impl App {
             _ => Mode::Files,
         };
         self.session.layout = layout.clone();
-        if layout.tabs.is_empty() && layout.expanded.is_empty() {
+        if layout.terminal.is_none() && layout.tabs.is_empty() && layout.expanded.is_empty() {
             return;
         }
         let (tx, rx) = mpsc::channel();
@@ -416,6 +420,7 @@ impl App {
         Layout {
             tabs,
             active,
+            terminal: self.expanded_terminal.map(|i| (self.board.name.clone(), i)),
             expanded,
             side_hidden: self.side_hidden,
             side_width: egui::containers::panel::PanelState::load(ctx, Id::new("side"))
@@ -450,7 +455,10 @@ impl App {
                     self.session.restore = None;
                     // A user may have already opened a file while this loaded.
                     // Never replace a live editor or steal its focus.
-                    let untouched = self.docs.is_empty() && self.active.is_none();
+                    let untouched = self.docs.is_empty()
+                        && self.active.is_none()
+                        && self.expanded_terminal.is_none()
+                        && !self.board_dirty;
                     for doc in state.docs {
                         if self.docs.len() >= MAX_TABS {
                             break;
@@ -461,6 +469,18 @@ impl App {
                     }
                     if untouched && let Some(active) = state.active {
                         self.active = self.docs.iter().position(|d| d.path == active);
+                    }
+                    if untouched
+                        && self.active.is_none()
+                        && let Some((name, i)) = state.terminal
+                        && name == self.board.name
+                        && self
+                            .board
+                            .cards
+                            .get(i)
+                            .is_some_and(|c| matches!(c.content, crate::Content::Terminal(_)))
+                    {
+                        self.expanded_terminal = Some(i);
                     }
                     for (dir, rows) in state.folders {
                         self.expanded.insert(dir.clone());

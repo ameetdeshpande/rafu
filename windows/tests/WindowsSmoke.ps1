@@ -1,30 +1,37 @@
 # Run beside Rafu.exe in an interactive Windows 11 session.
+# -CheckOnly resolves and hashes the executable. It never starts a process.
 [CmdletBinding()]
-param([string]$Executable = (Join-Path $PSScriptRoot 'Rafu.exe'))
+param(
+    [string]$Executable,
+    [switch]$CheckOnly
+)
+
 $ErrorActionPreference = 'Stop'
-$exe = (Resolve-Path -LiteralPath $Executable).Path
 $folder = Join-Path ([System.IO.Path]::GetTempPath()) ("Rafu test " + [guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Path $folder
-Set-Content -LiteralPath (Join-Path $folder 'sample.txt') -Value 'Rafu test document' -Encoding UTF8
-Set-Content -LiteralPath (Join-Path $folder 'desktop.ini') -Value '[Rafu test]' -Encoding Unicode
-if (-not ('RafuForeground' -as [type])) {
-    Add-Type -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-public static class RafuForeground {
-    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+$report = [ordered]@{
+    DateUTC = [DateTime]::UtcNow.ToString('o')
+    PowerShell = $PSVersionTable.PSVersion.ToString()
+    Windows = [System.Environment]::OSVersion.VersionString
+    Architecture = $env:PROCESSOR_ARCHITECTURE
+    Mode = if ($CheckOnly) { 'Path and hash only' } else { 'Foreground' }
+    Stage = 'Resolve executable'
+    Result = 'FAIL'
 }
-'@
-}
-$keyboard = New-Object -ComObject WScript.Shell
-function Send-RafuKeys([string]$Keys) {
+
+function Assert-RafuForeground {
     $app.Refresh()
     if ($app.HasExited -or $app.MainWindowHandle -eq [IntPtr]::Zero -or
         [RafuForeground]::GetForegroundWindow() -ne $app.MainWindowHandle) {
         throw 'Rafu lost focus. Run again and leave the test window in front.'
     }
+}
+
+function Send-RafuKeys([string]$Keys) {
+    Assert-RafuForeground
     $keyboard.SendKeys($Keys)
 }
+
 function Test-RafuShell([int]$Number) {
     $marker = Join-Path $folder "terminal-$Number.txt"
     Send-RafuKeys '^t'
@@ -37,6 +44,7 @@ function Test-RafuShell([int]$Number) {
     Send-RafuKeys '{ENTER}'
     $timer = [Diagnostics.Stopwatch]::StartNew()
     while ($timer.Elapsed.TotalSeconds -lt 25) {
+        Assert-RafuForeground
         if (Test-Path -LiteralPath $marker) {
             $value = Get-Content -LiteralPath $marker -Raw -ErrorAction SilentlyContinue
             if ($value -and $value.Trim() -eq "RafuTerminalOK$Number") { return 'PASS' }
@@ -45,30 +53,60 @@ function Test-RafuShell([int]$Number) {
     }
     throw "Terminal $Number failed to write the expected result in $folder"
 }
-$report = [ordered]@{
-    DateUTC = [DateTime]::UtcNow.ToString('o')
-    Windows = [System.Environment]::OSVersion.VersionString
-    Architecture = $env:PROCESSOR_ARCHITECTURE
-    ExecutableSHA256 = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
-    Result = 'FAIL'
-}
-$timer = [Diagnostics.Stopwatch]::StartNew()
+
 try {
+    # Windows PowerShell can leave PSScriptRoot empty during parameter binding.
+    # Resolve the package directory here. Never guess from the current directory.
+    if (-not $PSBoundParameters.ContainsKey('Executable')) {
+        $base = $PSScriptRoot
+        if (-not $base) { $base = [IO.Path]::GetDirectoryName($PSCommandPath) }
+        if (-not $base) { $base = [IO.Path]::GetDirectoryName($MyInvocation.MyCommand.Path) }
+        if (-not $base) { throw 'Cannot find the script directory. Supply -Executable with the full path to Rafu.exe.' }
+        $Executable = Join-Path $base 'Rafu.exe'
+    }
+    $exe = (Resolve-Path -LiteralPath $Executable).ProviderPath
+    if ([IO.Path]::GetExtension($exe) -ne '.exe' -or -not [IO.File]::Exists($exe)) {
+        throw 'Supply a path to a Rafu executable file (.exe).'
+    }
+    $report.ExecutableSHA256 = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+    if ($CheckOnly) {
+        $report.Result = 'RESOLVED'
+        return
+    }
+    $report.Stage = 'Prepare interactive desktop'
+    Set-Content -LiteralPath (Join-Path $folder 'sample.txt') -Value 'Rafu test document' -Encoding UTF8
+    Set-Content -LiteralPath (Join-Path $folder 'desktop.ini') -Value '[Rafu test]' -Encoding Unicode
+    if (-not ('RafuForeground' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class RafuForeground {
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+}
+'@
+    }
+    $keyboard = New-Object -ComObject WScript.Shell
+    $report.Stage = 'Start Rafu'
+    $timer = [Diagnostics.Stopwatch]::StartNew()
     $app = Start-Process -FilePath $exe -ArgumentList ('"' + $folder + '"') -PassThru
     if (-not $app.WaitForInputIdle(30000)) { throw 'No input-ready window after 30 seconds.' }
     $app.Refresh()
     $report.InputIdleMilliseconds = $timer.ElapsedMilliseconds
     $null = $keyboard.AppActivate($app.Id)
     Start-Sleep -Milliseconds 2000
-    $app.Refresh()
+    Assert-RafuForeground
     $report.InitialWorkingSetMiB = [math]::Round($app.WorkingSet64 / 1MB, 1)
+    $report.Stage = 'First terminal'
     $report.FirstTerminal = Test-RafuShell 1
+    $report.Stage = 'Second terminal'
     $report.SecondTerminal = Test-RafuShell 2
+    $report.Stage = 'Save layout'
     Send-RafuKeys '^s'
     Start-Sleep -Seconds 1
-    $app.Refresh()
+    Assert-RafuForeground
     $report.WithTerminalsWorkingSetMiB = [math]::Round($app.WorkingSet64 / 1MB, 1)
     $report.PrivateBytesMiB = [math]::Round($app.PrivateMemorySize64 / 1MB, 1)
+    $report.Stage = 'Complete'
     $report.Result = 'PASS'
 } catch {
     $report.Failure = $_.Exception.Message

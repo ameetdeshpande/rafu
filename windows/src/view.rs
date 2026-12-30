@@ -59,6 +59,7 @@ pub fn apply_colors(ctx: &Context) {
 pub fn button(ui: &mut Ui, label: &str, on: bool) -> Response {
     ui.add(
         Button::new(RichText::new(label).color(if on { accent_color() } else { text_color() }))
+            .selected(on)
             .fill(if on { accent_fill() } else { tile_color() })
             .corner_radius(6),
     )
@@ -135,6 +136,11 @@ impl App {
             } else if key(Key::P) {
                 self.action(ctx, Action::Files);
             }
+            if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Tab)) {
+                self.cycle_tab(true);
+            } else if key(Key::Tab) {
+                self.cycle_tab(false);
+            }
             if key(Key::Num1) {
                 self.mode = Mode::Files;
                 self.side_hidden = false;
@@ -154,11 +160,11 @@ impl App {
                 self.page = Page::Terminals;
             }
             if key(Key::Num5) {
-                self.agents.ensembles();
+                self.agents.profiles();
                 self.page = Page::Agents;
             }
             if key(Key::Num6) {
-                self.agents.profiles();
+                self.agents.ensembles();
                 self.page = Page::Agents;
             }
             if key(Key::Num7) {
@@ -184,11 +190,12 @@ impl App {
         if key(Key::B) {
             self.side_hidden = !self.side_hidden;
         }
-        if key(Key::W)
-            && self.page == Page::Workbench
-            && let Some(i) = self.active
-        {
-            self.close(ctx, self.focused_doc(i));
+        if key(Key::W) && self.page == Page::Workbench {
+            if let Some(i) = self.active {
+                self.close(ctx, self.focused_doc(i));
+            } else if let Some(i) = self.expanded_terminal {
+                self.confirm = Some(Close::Terminal(i));
+            }
         }
         if key(Key::F) && self.page == Page::Workbench {
             self.focus_search = true;
@@ -245,10 +252,11 @@ impl App {
                     ui.label(RichText::new("Rafu").size(20.).strong())
                         .on_hover_text(concat!("Rafu ", env!("CARGO_PKG_VERSION")));
                     ui.add_space(12.);
-                    if button(ui, "☰", false)
-                        .on_hover_text("Toggle sidebar   Ctrl+B")
-                        .clicked()
-                    {
+                    let sidebar = button(ui, "☰", false).on_hover_text("Toggle sidebar   Ctrl+B");
+                    sidebar.widget_info(|| {
+                        WidgetInfo::labeled(WidgetType::Button, true, "Toggle sidebar")
+                    });
+                    if sidebar.clicked() {
                         self.side_hidden = !self.side_hidden;
                     }
                     if self.root.is_some() {
@@ -321,6 +329,10 @@ impl App {
                     self.appearance.menu(ui);
                     if ui.small_button("AI providers").clicked() {
                         self.providers = Some(git::draft::Session::settings());
+                    }
+                    let pending = self.board.links.pending();
+                    if pending > 0 && ui.button(format!("{pending} pending")).clicked() {
+                        self.page = Page::Terminals;
                     }
                     self.meetings.status(ui);
                     self.playing.show(ui);
@@ -562,11 +574,60 @@ impl App {
             });
     }
 
+    fn cycle_tab(&mut self, reverse: bool) {
+        let mut tabs = vec![(None, None)];
+        for (i, c) in self.board.cards.iter().enumerate() {
+            if matches!(c.content, Content::Terminal(_))
+                && self
+                    .board
+                    .groups
+                    .iter()
+                    .all(|g| !g.contains(i) || g.first() == i)
+            {
+                tabs.push((Some(i), None));
+            }
+        }
+        tabs.extend((0..self.docs.len()).map(|i| (None, Some(i))));
+        let terminal = self.expanded_terminal.map(|i| {
+            self.board
+                .groups
+                .iter()
+                .find(|g| g.contains(i))
+                .map_or(i, |g| g.first())
+        });
+        let at = tabs
+            .iter()
+            .position(|v| *v == (terminal, self.active))
+            .unwrap_or(0);
+        (self.expanded_terminal, self.active) =
+            tabs[(at + if reverse { tabs.len() - 1 } else { 1 }) % tabs.len()];
+        self.page = Page::Workbench;
+        self.find = None;
+        if let Some(i) = self.expanded_terminal
+            && let Some(t) = &mut self.board.cards[i].terminal
+        {
+            t.request_focus();
+        }
+    }
+
     pub(super) fn tabs(&mut self, ui: &mut Ui) {
+        let current = (self.board_generation, self.expanded_terminal, self.active);
+        let reveal = self.revealed_tab != Some(current);
+        self.revealed_tab = Some(current);
+        let tab = |ui: &mut Ui, label: &str, selected: bool| {
+            let r = button(ui, label, selected);
+            r.widget_info(|| {
+                WidgetInfo::selected(WidgetType::SelectableLabel, true, selected, label)
+            });
+            if selected && reveal {
+                r.scroll_to_me(Some(Align::Center));
+            }
+            r
+        };
         let mut close = None;
         ScrollArea::horizontal().id_salt("tabs").show(ui, |ui| {
             ui.horizontal(|ui| {
-                if button(
+                if tab(
                     ui,
                     if self.board_dirty {
                         "Canvas  •"
@@ -589,12 +650,16 @@ impl App {
                         continue;
                     }
                     if let Content::Terminal(_) = c.content
-                        && button(
+                        && tab(
                             ui,
                             &format!(
-                                ">_  {} {}",
+                                "{} {}{}",
                                 if group.is_some() { "Group" } else { "Terminal" },
-                                i + 1
+                                i + 1,
+                                c.identity.as_ref().map_or_else(String::new, |id| format!(
+                                    " · {}",
+                                    id.label().chars().take(36).collect::<String>()
+                                ))
                             ),
                             self.expanded_terminal == Some(i)
                                 || group.is_some_and(|g| {
@@ -617,7 +682,7 @@ impl App {
                         file_name(&doc.path),
                         if doc.dirty { "  •" } else { "" }
                     );
-                    let response = button(ui, &label, self.active == Some(i))
+                    let response = tab(ui, &label, self.active == Some(i))
                         .on_hover_text(doc.path.display().to_string());
                     if response.clicked() {
                         self.expanded_terminal = None;
@@ -646,11 +711,15 @@ impl App {
 impl eframe::App for App {
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         self.process(ctx);
+        self.check_search(ctx);
         self.track_session(ctx);
         self.next_picture(ctx);
         for card in self.board.all_cards_mut() {
             if let Some(terminal) = &mut card.terminal {
                 terminal.poll();
+                if terminal.end.is_some() {
+                    terminal.endpoint = None;
+                }
             }
         }
         let running = self
@@ -668,6 +737,7 @@ impl eframe::App for App {
             self.confirm = Some(Close::Window);
         }
         if ctx.memory(|m| m.top_modal_layer().is_none())
+            && self.rename.is_none()
             && self.providers.is_none()
             && self.source.is_none()
             && self.media.viewer.is_none()
@@ -685,6 +755,7 @@ impl eframe::App for App {
             .frame(Frame::new().fill(background_color()).inner_margin(12))
             .show(ctx, |ui| {
                 if self.providers.is_some()
+                    || self.rename.is_some()
                     || self.source.is_some()
                     || self.media.viewer.is_some()
                     || self.explorer.visible()
@@ -694,7 +765,7 @@ impl eframe::App for App {
                     ui.disable();
                 }
                 if self.page == Page::Meetings {
-                    self.meetings.show(ui);
+                    self.meetings.show(ui, self.root.as_deref());
                 } else if self.root.is_none() {
                     ui.add_space(ui.available_height() * 0.28);
                     ui.vertical_centered(|ui| {
@@ -724,6 +795,7 @@ impl eframe::App for App {
                         self.open(ctx, path, false);
                     }
                 } else if self.page == Page::Agents {
+                    ui.checkbox(&mut self.prepare_links,"Prepare Codex and Claude Code for live links (MCP)").on_hover_text("Applies to new interactive launches in this window. Connect peers and review requests in Terminals. CLI consent may be required.");
                     for launch in self.agents.show(ui, self.root.as_ref().unwrap()) {
                         self.run_agent(ctx, launch);
                     }
@@ -744,6 +816,7 @@ impl eframe::App for App {
             {
                 self.providers = None;
             }
+            self.rename_ui(ctx);
             self.explorer_ui(ctx);
             self.palette_ui(ctx);
             self.source_ui(ctx);
@@ -823,6 +896,76 @@ mod tests {
             repeat: false,
             modifiers,
         }
+    }
+    #[test]
+    fn overflow_tab_reveal_and_accessible_stopped_cards() {
+        let ctx = Context::default();
+        ctx.enable_accesskit();
+        theme(&ctx);
+        let mut app = App {
+            root: Some("repo".into()),
+            viewport: vec2(500., 250.),
+            ..Default::default()
+        };
+        for n in 0..14 {
+            app.add(Content::Terminal(Shell::Command), String::new());
+            app.board.cards[n].identity = Some(
+                serde_json::from_value(
+                    serde_json::json!({"tool":"Claude","role":"Reviewer","profile":"QA"}),
+                )
+                .unwrap(),
+            );
+        }
+        let saved = app.board.encode().unwrap();
+        app.board = serde_json::from_str(&saved).unwrap();
+        assert!(app.board.all_cards().all(|c| c.terminal.is_none()));
+        app.cycle_tab(true);
+        assert_eq!(app.expanded_terminal, Some(13));
+        let frame = |app: &mut App, time: f64| {
+            ctx.run(
+                RawInput {
+                    time: Some(time),
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(510., 320.))),
+                    ..Default::default()
+                },
+                |ctx| {
+                    CentralPanel::default().show(ctx, |ui| {
+                        app.tabs(ui);
+                        app.canvas(ui);
+                    });
+                },
+            )
+            .platform_output
+            .accesskit_update
+            .unwrap()
+        };
+        for n in 0..20 {
+            frame(&mut app, n as f64 * 0.1);
+        }
+        let tree = frame(&mut app, 3.);
+        let names: Vec<_> = tree
+            .nodes
+            .iter()
+            .filter_map(|(_, node)| node.label())
+            .collect();
+        assert!(
+            names.contains(&"Fresh agent") && names.contains(&"Start shell"),
+            "{names:?}"
+        );
+        let tab = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| {
+                node.label()
+                    .is_some_and(|s| s.starts_with("Terminal 14 · Reviewer"))
+            })
+            .expect("active tab in accessibility tree");
+        let rect = tab.1.bounds().unwrap();
+        assert!(rect.x0 >= 0. && rect.x1 <= 510., "{rect:?}");
+        app.cycle_tab(false);
+        assert_eq!(app.expanded_terminal, None);
+        app.remove_card(4);
+        assert_eq!(app.board.cards.len(), 13);
     }
     #[test]
     fn shortcut_opens_and_types_into_workspace_terminal() {

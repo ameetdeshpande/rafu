@@ -1,0 +1,43 @@
+# Windows agent checks
+
+This note covers the 0.2.1 test build. See the [Windows QA register](../docs/issues/windows-0.2.0-qa.md) for the original Windows 11 observations.
+
+## Discovery and readiness
+
+**Agents → Refresh** checks the local installation again. **Executable location → Apply** saves a manual choice. Clear it and apply to restore automatic discovery. A missing manual choice stops launch. For an npm installation, the matching global `.cmd` file identifies the installation directory. Rafu never executes that script. It reads a bounded package manifest and selects a known native executable or a known JavaScript entry with Node.js.
+
+The following layouts come from the published npm package metadata and launcher files. Rafu supports nested and hoisted platform dependencies.
+
+| Package | Windows layout checked |
+| --- | --- |
+| [Gemini CLI 0.74.1](https://registry.npmjs.org/@google/gemini-cli/0.74.1) | `bundle/gemini.js` via Node.js. Older manifests can select `dist/index.js`. |
+| [Codex 0.180.0](https://registry.npmjs.org/@openai/codex/0.180.0) | `@openai/codex-win32-{x64,arm64}/vendor/<target>/bin/codex.exe`. Earlier layouts can use the `codex` subdirectory. |
+| [Cline 3.0.77](https://registry.npmjs.org/cline/3.0.77) | `@cline/cli-windows-{x64,arm64}/bin/cline.exe` |
+| [Claude Code 2.1.356](https://registry.npmjs.org/@anthropic-ai/claude-code/2.1.356) | `@anthropic-ai/claude-code-win32-{x64,arm64}/claude.exe` or the installed native `bin/claude.exe` |
+
+Rafu checks the Windows PE header and machine type. It queries the host with `IsWow64Process2`. On Arm64 with x64 Rafu running under emulation, it prefers the Arm64 package and permits x64. These checks do not verify publisher signatures, installed versions or sign-in. Use trusted installations outside the workspace. Meeting text requires native Codex or Claude Code. Rafu checks the program before review and again before send.
+
+The [Cursor Agent installation page](https://cursor.com/docs/cli/installation) returned HTTP 403 from the cloud network. The previous Windows check found no supported native command. Cursor Agent stays disabled until the vendor confirms the Windows command, installer and supported architectures. Then check version and interactive startup on each supported architecture.
+
+## Account and data boundaries
+
+- Codex and Claude Code support named account folders. A saved terminal card keeps its role, CLI and profile name. A fresh start looks up that name and uses current defaults. Missing profiles block startup.
+- Each CLI handles sign-in. The launcher clears inherited API keys and shell initialization variables. Sign-in, model lists and interactive sessions can contact the provider when the user starts them.
+- Model IDs are available for the supported tools except Kimi, which uses its own selector. Codex can read a local model cache. OpenCode and Antigravity have explicit model-list commands.
+- History imports local, workspace-matched Codex, Claude Code and Antigravity sessions. Usage reads those records and can show local OpenCode costs across projects. A saved Codex limit snapshot may be stale. The app makes no live quota check. Other tools need their own history and usage views.
+
+## Synthetic process check
+
+Run from the Windows crate directory with a Rust toolchain in PowerShell.
+
+```powershell
+$dir = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ([guid]::NewGuid().ToString()))
+$env:RAFU_CLI_PROBE_EXE = Join-Path $dir.FullName 'cli_probe.exe'
+rustc --edition 2024 src/agents/cli_probe.rs -o $env:RAFU_CLI_PROBE_EXE
+if ($LASTEXITCODE) { throw 'Probe compilation failed' }
+cargo test --release --locked windows_synthetic_roster_launch -- --ignored --nocapture
+```
+
+The opt-in test copies only the probe to isolated program paths. It uses the terminal launcher and ConPTY to run version and start arguments in local paths with spaces and Unicode. The probe and its child each create a relative marker. The test checks both files and the argument vector.
+
+An isolated Windows-target test harness passed with Rust 1.94.0, x86_64-pc-windows-gnu and Wine 10.0 on Debian 13. It exercised 18 launches using six native fixtures and three Node fixtures for Codex, Claude Code and Gemini. Cursor stayed disabled. The Node fixtures check arguments without running JavaScript. Real CLI installation, trust prompts, native Windows 11 on Arm, authentication, live quotas, hooks, notification delivery and voice control still need separate checks. No provider received a request.

@@ -1,6 +1,8 @@
-# Rafu for Windows
+# Rafu for Windows 0.2.1 · test build
 
 Rafu is a Rust desktop application for local workspaces. It uses egui, the system graphics driver and the Windows pseudo console. The portable package contains an unsigned x64 executable. It does not install a service or run commands when it restores the workspace.
+
+Extract this version beside 0.2.0 in a different directory. Both versions use the same local data. Before a migration test, close Rafu and back up the Rafu folder under %LOCALAPPDATA%. Use disposable files. Open only one version at a time. To roll back, close Rafu, keep a separate copy of the new data, restore the backup and run the old executable. Older builds can drop new card metadata on save.
 
 ## Start here
 
@@ -20,13 +22,14 @@ Use a current Windows graphics driver with OpenGL support. The x64 build may req
 | Show or hide sidebar | Ctrl+B |
 | Commands and quick open | Ctrl+Shift+P, Ctrl+P |
 | Files, project search, Git, terminals | Ctrl+1 through Ctrl+4 |
-| Agent launcher, profiles, history | Ctrl+5 through Ctrl+7 |
+| Agent launcher and profiles, saved lineups, history | Ctrl+5 through Ctrl+7 |
+| Next tab or previous tab | Ctrl+Tab or Ctrl+Shift+Tab |
 | Return to board | Ctrl+0 |
 | Add a note | Ctrl+N |
 | Create an Ensemble, drawing, diagram, generated view or web link | Menu with the current Ensemble name |
 | Add a workspace file or image | Select + beside its name, or drop it onto the board |
 | Move, resize, pan, zoom | Drag the header, corner or background. Use the wheel over the background |
-| Connect or disconnect cards | Select Link and then another header |
+| Connect or disconnect cards | Select Link and then another header. Read the live link rules below |
 | Edit a diagram or generated view | Select the card body, edit the source, check the preview, then Apply |
 | Edit a whiteboard | Drag to draw. Right-click to undo the last stroke |
 | Create, duplicate, move or rename | Right-click in Files |
@@ -40,13 +43,35 @@ Use a current Windows graphics driver with OpenGL support. The x64 build may req
 
 A dot on a tab indicates unsaved data. Files support UTF-8 and BOM-marked UTF-16 with consistent LF or CRLF line endings up to 4 MiB. A save checks the original content. If a different application changed the file, keep a copy of your edits before reloading it. Project search replaces text in editor buffers. Review those buffers and save the changes you want.
 
+## Terminals and live links
+
+Use **Ctrl+5** to set up agents. Check **Prepare Codex and Claude Code for live links** before a fresh launch if you want MCP messaging. The setting applies to new interactive launches in this window. It adds a local MCP server to each launch. Approve only trusted tools in the CLI. **Ctrl+6** opens saved lineups. Start all launches each role separately. Rafu never auto-connects them.
+
+1. Open **Terminals** with **Ctrl+4**. Wait for both ready IDs. If the client does not support or approve the server, no live route exists.
+2. Choose **Links** for one terminal and **Connect** for its peer, or create a new board link between two ready cards. Only lines marked **Live** can carry messages. Restored lines are visual until you connect the new sessions.
+3. Use **Ask** to review each message here. This is the default for each Ensemble. **Off** blocks messages and cancels outstanding work. **Allow** skips review for future messages on connected routes. It grants no CLI permissions.
+4. The sending client calls `list_connections`, then `send_message` with a recipient ID, unique retry key and plain text. Reuse the same key only to retry the same message. Use `message_status` to check the result. The peer must call `receive_message` and then `ack_message` before replying with `reply_to`. Clients must check the inbox themselves. Acknowledgement confirms client receipt only.
+5. Disconnect to revoke the route. Pending or uncollected messages expire after two minutes. Rafu keeps up to 256 records per open Ensemble, 16 active per recipient and 4 KiB per message in memory. Closing the workspace clears this history. The CLI may log what it receives.
+
+Each route identifies a terminal client. Disconnect before switching conversations inside a CLI. For a different conversation, start a fresh terminal. Do not send credentials or sensitive text. Use the bridge only with trusted CLI installations, projects and local accounts. Processes under the same account may access the CLI environment. No authenticated CLI interoperability test has run for this build.
+
+**Restore** leaves every session stopped. Choose **Fresh agent** to use the saved role and current settings for that profile, or **Start shell** to replace its identity with a regular shell. Old cards that never saved an identity cannot recover it. Launch from the saved lineup. Terminals require a local drive path shorter than 260 UTF-16 units.
+
+OpenCode can start a shared background service. A normal launch leaves that service running after the frontend closes. With OpenCode 2.7.0, use **Start private session** for a per-client server. Check `opencode service status` before manual shutdown. Use `opencode service stop` only if all clients can stop. See [installation and synthetic CLI checks](AGENTS-TESTS.md).
+
+## Workspace changes
+
+Select the Ensemble name to rename it, tidy cards or undo the layout. Enter saves a name and Escape cancels. Fit all switches to an overview on a crowded board. Select a card to zoom in. Use Ctrl+4 if a terminal is too small to operate.
+
+Project search can include linked folders. Those hits use saved files. Replacement is limited to the current folder. Repeat Find or Preview if results expire. In the editor, compare with disk before reload. Opening a saved file in a new window reads the last saved version. Recycle Bin operations can fail if Windows cannot recycle a file.
+
 ## AI providers
 
 Select **AI providers** on the status bar. Choose OpenAI, Anthropic, Google Gemini or a compatible Responses or Chat Completions endpoint. Enter the exact model ID allowed by your account. The prefilled values come from the macOS app. Each provider decides which models your account can use.
 
 Save a named configuration to reuse the model, endpoint and token limit. Use a URL without credentials, query parameters or secrets in the path. Use HTTPS for remote servers. HTTP is accepted for loopback endpoints. Keys go in the password box after preview. They are used for one request and are excluded from the saved configuration. The compatible endpoints permit an empty key.
 
-**Preview connection test** shows a fixed request for the reply “Rafu live!”. **Send test** contacts the displayed provider and may incur charges. A different reply, malformed JSON, refused redirects and HTTP errors fail the check. The test contains no workspace content. In **Git**, **Draft with AI** uses a separate request with a staged patch. Review and redact it before sending. A draft never commits or publishes by itself.
+**Preview connection test** shows a fixed request for the reply “Rafu live!”. **Send test** contacts the displayed provider and may incur charges. A different reply, malformed JSON, refused redirects and HTTP errors fail the check. The test contains no workspace content. In **Git**, **Draft with AI** uses a separate request with a staged patch. Review and redact it before sending. A draft never commits or publishes by itself. Optional streaming shows partial draft text. Cancel discards that text and stops processing at the next read. The connection can take up to 60 seconds to finish. Charges can still apply.
 
 An agent terminal uses the CLI account you choose in **Agents**. It does not use these provider settings. Meeting questions use a separate process and an explicit review.
 
@@ -59,6 +84,8 @@ Select **Meetings** to manage local recordings. Obtain consent before recording.
 See [Windows coverage](PARITY.md) for the remaining differences and test requirements.
 
 ## Test on Windows 11
+
+Run `powershell.exe -NoProfile -File WindowsSmoke.ps1 -CheckOnly` to check the package path and hash. This mode does not start Rafu.
 
 The optional interactive test opens a fresh temporary folder and sends keystrokes to the window it starts. Keep it in front. Do not type during the test. From the extracted directory run this command in PowerShell.
 
@@ -73,6 +100,8 @@ If running from the source tree, pass the executable explicitly.
 ```
 
 The script checks two terminal-created files. It prints the test directory and leaves the window open for inspection. The JSON report records the executable hash, architecture, input-idle time and process memory. Input-idle time does not measure the first rendered frame. Compare memory on the same machine and workspace. Close the test window when finished.
+
+In a separate synthetic workspace, run `.\Accessibility.ps1 -ProcessId <Rafu process ID>` to inspect Windows UI Automation. It excludes text values and hides unknown names. Repeat for the editor, search, tabs, board, Agents, approvals, dialogs and Meetings. With Narrator on, use Tab, Shift+Tab, arrows, Space, Enter and Escape. Check focus, control names, selected and disabled states, alerts and keyboard reachability. Record blank or inaccessible controls.
 
 ## Build from source
 

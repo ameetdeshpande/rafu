@@ -11,32 +11,32 @@ impl Tool {
             Self::Gemini => "https://geminicli.com/docs/get-started/installation/",
             Self::Cline => "https://docs.cline.bot/",
             Self::Kimi => "https://github.com/MoonshotAI/kimi-cli",
-            Self::Cursor => "https://cursor.com/docs/cli/installation",
+            Self::Cursor => unreachable!("No verified native installation guide"),
             Self::Antigravity => "https://antigravity.google/",
         }
     }
     fn hint(self) -> &'static str {
         match self {
             Self::Codex => {
-                "Use the Windows CLI. A global Node.js installation also works. For meeting requests select the native executable."
+                "Install Codex for Windows or its global npm package. Only a native executable supports meeting requests."
             }
             Self::Claude => {
                 "Choose the Windows native installer for Claude Code. Sign in from a visible terminal after setup."
             }
             Self::Gemini => {
-                "Install the Gemini CLI with Node.js. Start a terminal to choose your authentication method."
+                "Install Node.js and the global @google/gemini-cli package. Select gemini.cmd if npm uses a custom prefix."
             }
             Self::OpenCode => {
                 "Choose OpenCode for Windows. Run /connect in its terminal to connect a provider."
             }
             Self::Cline => {
-                "Install the standalone Cline CLI. Rafu starts the interactive interface with --tui."
+                "Install Cline for Windows or the global cline package with its optional native dependencies. Rafu starts the interactive interface with --tui."
             }
             Self::Kimi => {
                 "Install the Kimi CLI and add its executable folder to PATH. Choose a model from the CLI."
             }
             Self::Cursor => {
-                "Select the Cursor Agent CLI. The desktop editor and a WSL-only installation cannot start this Windows terminal."
+                "Rafu cannot verify a supported native Cursor Agent installer for Windows x64 or Arm64. The desktop editor and WSL are separate products. Use a supported CLI in Rafu."
             }
             Self::Antigravity => {
                 "Install Antigravity CLI for Windows. The editor alone does not provide the agy command."
@@ -47,44 +47,22 @@ impl Tool {
 
 pub(super) fn guidance(ui: &mut Ui, tool: Tool, custom: bool) {
     ui.label(tool.hint());
+    if tool.unsupported() {
+        return;
+    }
     ui.horizontal_wrapped(|ui| {
         ui.hyperlink_to("Installation guide", tool.docs());
         ui.label("Expected program");
-        ui.monospace(format!("{}.exe", tool.exe()));
+        if tool == Tool::Gemini {
+            ui.monospace("node.exe + @google/gemini-cli");
+        } else {
+            ui.monospace(format!("{}.exe", tool.exe()));
+        }
     });
     if custom {
         ui.small("A manual path is set. Clear it and apply to retry automatic discovery.");
     } else {
         ui.small("After installing, refresh this page. Restart Rafu if the installer changed PATH. You can also set the executable location below.");
-    }
-}
-
-/// Prefer the npm bundle's native binary, especially for direct meeting
-/// launches. Fall back to the JS entry point when the bundle layout differs.
-#[cfg(windows)]
-pub(super) fn bundled_program(tool: Tool, dir: &Path) -> Option<PathBuf> {
-    let (arch, triple) = match std::env::consts::ARCH {
-        "x86_64" => ("x64", "x86_64-pc-windows-msvc"),
-        "aarch64" => ("arm64", "aarch64-pc-windows-msvc"),
-        _ => return None,
-    };
-    let modules = dir.join("node_modules");
-    match tool {
-        Tool::Codex => Some(
-            modules
-                .join("@openai/codex/node_modules/@openai")
-                .join(format!("codex-win32-{arch}"))
-                .join("vendor")
-                .join(triple)
-                .join("codex/codex.exe"),
-        ),
-        Tool::OpenCode => Some(
-            modules
-                .join("opencode-ai/node_modules")
-                .join(format!("opencode-windows-{arch}"))
-                .join("bin/opencode.exe"),
-        ),
-        _ => None,
     }
 }
 

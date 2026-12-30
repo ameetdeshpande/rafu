@@ -93,6 +93,31 @@ fn profile() -> io::Result<PathBuf> {
 }
 
 impl Folders {
+    #[cfg(test)]
+    pub(super) fn with_link(path: PathBuf) -> Self {
+        Self {
+            links: vec![path],
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn links(&self) -> &[PathBuf] {
+        &self.links
+    }
+
+    pub(super) fn search_roots(&self) -> Result<Vec<PathBuf>, String> {
+        self.links
+            .iter()
+            .map(|path| match resolve(path) {
+                Ok(target) if same_path(path, &target) => Ok(target),
+                _ => Err(format!(
+                    "Linked folder unavailable or changed. Check {} in Files.",
+                    display_path(path)
+                )),
+            })
+            .collect()
+    }
+
     pub(super) fn load(&mut self, root: &Path) {
         *self = Self::default();
         if let Err(e) = profile().and_then(|dir| self.read(root, dir)) {

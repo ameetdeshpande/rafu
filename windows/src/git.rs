@@ -23,6 +23,67 @@ pub(crate) mod draft;
 type Result<T> = std::result::Result<T, String>;
 const LIMIT: usize = 8 * 1024 * 1024;
 
+const GIT_MISSING: &str = "Git was not found outside this workspace. Install Git for Windows and select Refresh. If you changed PATH, restart Rafu.";
+const OUTSIDE_REPO: &str =
+    "This folder is outside a Git repository. Open a repository or initialize this folder.";
+const FOLDER_MISSING: &str =
+    "The workspace folder is unavailable. Reconnect the drive or open the folder again.";
+
+// On Windows a bare executable can resolve beside the app or in the working
+// directory. Search only absolute PATH entries and standard install locations.
+// Recheck on Refresh so an installation can be found without restarting Rafu.
+fn find_tool(
+    folder: &Path,
+    tool: &str,
+    dirs: impl IntoIterator<Item = PathBuf>,
+) -> Result<PathBuf> {
+    let workspace = folder.canonicalize().map_err(|_| FOLDER_MISSING)?;
+    if !workspace.is_dir() {
+        return Err(FOLDER_MISSING.into());
+    }
+    let filename = format!("{tool}{}", std::env::consts::EXE_SUFFIX);
+    for dir in dirs {
+        if !dir.is_absolute() {
+            continue;
+        }
+        let candidate = dir.join(&filename);
+        if let Ok(target) = candidate.canonicalize()
+            && target.is_file()
+            && crate::agents::outside(&target, &workspace)
+        {
+            return Ok(target);
+        }
+    }
+    Err(if tool == "gh" {
+        "Install GitHub CLI outside this workspace and run gh auth login in a terminal."
+    } else {
+        GIT_MISSING
+    }
+    .into())
+}
+
+fn tool_path(folder: &Path, tool: &str) -> Result<PathBuf> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let dirs = std::env::split_paths(&path);
+    #[cfg(windows)]
+    let dirs = dirs.chain(
+        ["ProgramW6432", "ProgramFiles", "LOCALAPPDATA"]
+            .into_iter()
+            .filter_map(|key| {
+                let mut base = PathBuf::from(std::env::var_os(key)?);
+                if key == "LOCALAPPDATA" {
+                    base.push("Programs");
+                }
+                Some(base.join(if tool == "gh" {
+                    "GitHub CLI"
+                } else {
+                    "Git/cmd"
+                }))
+            }),
+    );
+    find_tool(folder, tool, dirs)
+}
+
 struct Repo {
     dir: PathBuf,
     cancel: Arc<AtomicBool>,
@@ -34,7 +95,7 @@ impl Repo {
     }
 
     fn invoke(&self, args: &[&str], stdin: Option<&[u8]>) -> Result<String> {
-        let mut git = Command::new("git");
+        let mut git = Command::new(tool_path(&self.dir, "git")?);
         git.args([
             "--no-pager",
             "--no-optional-locks",
@@ -48,7 +109,7 @@ impl Repo {
     }
 
     fn github(&self, args: &[&str]) -> Result<String> {
-        let mut gh = Command::new("gh");
+        let mut gh = Command::new(tool_path(&self.dir, "gh")?);
         gh.env("GH_HOST", "github.com")
             .env("GH_PROMPT_DISABLED", "1")
             .env("GH_NO_UPDATE_NOTIFIER", "1")
@@ -69,7 +130,9 @@ impl Repo {
         if self.cancel.load(Ordering::Relaxed) {
             return Err("Cancelled".into());
         }
-        let github = command.get_program() == "gh";
+        let github = Path::new(command.get_program())
+            .file_stem()
+            .is_some_and(|s| s.eq_ignore_ascii_case(std::ffi::OsStr::new("gh")));
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -101,8 +164,12 @@ impl Repo {
             .map_err(|e| {
                 if github {
                     "Install GitHub CLI and run gh auth login in a terminal.".into()
+                } else if !self.dir.is_dir() {
+                    FOLDER_MISSING.into()
+                } else if e.kind() == std::io::ErrorKind::NotFound {
+                    GIT_MISSING.into()
                 } else {
-                    format!("Cannot start Git. Check the workspace and Git installation. {e}")
+                    format!("Cannot start Git. Check execute permissions and refresh. {e}")
                 }
             })?;
         let mut stdout = child.stdout.take().unwrap();
@@ -140,6 +207,16 @@ impl Repo {
                 });
             }
             let message = String::from_utf8_lossy(&errors);
+            // LC_ALL=C above makes this Git diagnostic independent of the UI locale.
+            // A malformed .git file or directory must not enable Initialize.
+            if args.first() == Some(&"rev-parse")
+                && message
+                    .lines()
+                    .any(|line| line.starts_with("fatal: not a git repository ("))
+                && !self.dir.join(".git").try_exists().unwrap_or(true)
+            {
+                return Err(OUTSIDE_REPO.into());
+            }
             let safe = message
                 .lines()
                 .find(|s| !s.contains("://") && !s.contains('@') && !s.trim().is_empty());
@@ -162,7 +239,7 @@ impl Repo {
 
     fn initialize(&self) -> Result<()> {
         if self.dir.join(".git").try_exists().unwrap_or(true)
-            || !matches!(self.git(&["rev-parse", "--git-dir"]), Err(e) if e.contains("not a git repository"))
+            || !matches!(self.git(&["rev-parse", "--git-dir"]), Err(e) if e == OUTSIDE_REPO)
         {
             return Err(
                 "Could not verify a new repository location. Refresh and check Git.".into(),
@@ -388,7 +465,21 @@ impl Repo {
                     self.git(&["add", "--", &change.path])?;
                 }
             }
-            Action::Hunk(change, patch) => {
+            Action::Hunk(change, index, patch) => {
+                // A working file can change while still marked M. Applying the
+                // previous bytes to the index would resurrect stale text.
+                if change.code != 'M'
+                    || !current.changes.contains(change)
+                    || self
+                        .preview(&Source::File(change.clone()))?
+                        .hunk(*index)
+                        .as_ref()
+                        != Some(patch)
+                {
+                    return Err(
+                        "The diff changed. Select the file and review the hunk again.".into(),
+                    );
+                }
                 let mut args = vec!["apply", "--cached", "--whitespace=nowarn"];
                 if change.staged {
                     args.push("--reverse");
@@ -847,7 +938,7 @@ enum Action {
     Pop(usize, String),
     Publish(Publication),
     Toggle(Change),
-    Hunk(Change, String),
+    Hunk(Change, usize, String),
     Commit(String),
     Create(String),
     Switch(String),
@@ -869,7 +960,7 @@ impl Action {
                 "Mark {} resolved using the current file contents",
                 change.path
             ),
-            Self::Toggle(change) | Self::Hunk(change, _) => {
+            Self::Toggle(change) | Self::Hunk(change, ..) => {
                 if change.staged {
                     "Unstage changes".into()
                 } else {
@@ -1190,7 +1281,7 @@ fn draw_preview(ui: &mut Ui, source: &Source, preview: &Preview, unified: bool) 
                             .clicked()
                             && let Some(patch) = preview.hunk(hunk)
                         {
-                            action = Some(Action::Hunk(change.clone(), patch));
+                            action = Some(Action::Hunk(change.clone(), hunk, patch));
                         }
                         x = 114.;
                     }
@@ -1247,6 +1338,7 @@ struct Reply {
 }
 
 struct Task {
+    loading: bool,
     cancel: Arc<AtomicBool>,
     rx: mpsc::Receiver<Reply>,
 }
@@ -1306,6 +1398,7 @@ impl Git {
         let ctx = ctx.clone();
         let (tx, rx) = mpsc::channel();
         self.task = Some(Task {
+            loading: matches!(job, Job::Load | Job::Initialize),
             cancel: cancel.clone(),
             rx,
         });
@@ -1409,6 +1502,11 @@ impl Git {
                 return;
             }
         };
+        if task.loading && reply.snapshot.is_none() {
+            self.snapshot = Snapshot::default();
+            self.view = None;
+            self.confirm_init = false;
+        }
         self.task = None;
         self.confirm = reply.confirmation;
         if let Some(patch) = reply.draft {
@@ -1433,6 +1531,10 @@ impl Git {
     }
 
     pub(super) fn show(&mut self, ui: &mut Ui, root: &Path) -> Option<PathBuf> {
+        if root.as_os_str().is_empty() {
+            ui.label("Open a workspace folder to use Git.");
+            return None;
+        }
         if root != self.root {
             *self = Self {
                 root: root.to_owned(),
@@ -1494,8 +1596,7 @@ impl Git {
         });
         ui.separator();
         if self.snapshot.status.branch.is_empty() {
-            if !busy && self.notice.contains("not a git repository") {
-                ui.label("This folder is not under source control.");
+            if !busy && self.notice == OUTSIDE_REPO {
                 if primary(ui, "Initialize repository").clicked() {
                     self.confirm_init = true;
                 }
@@ -1518,8 +1619,8 @@ impl Git {
                         });
                     });
                 }
-            } else if !busy {
-                ui.label("Open a Git workspace and refresh.");
+            } else if !busy && self.notice != GIT_MISSING && self.notice != FOLDER_MISSING {
+                ui.label("Git could not read the repository. Check git status and folder permissions, then select Refresh.");
             }
             if let Some(job) = job {
                 self.start(ui.ctx(), job);
@@ -2064,7 +2165,10 @@ mod tests {
     struct Fixture(Repo);
     impl Fixture {
         fn new(name: &str) -> Self {
-            let dir = std::env::temp_dir().join(format!("rafu-git-{}-{name}", std::process::id()));
+            let dir = std::env::temp_dir().join(format!(
+                "rafu-git-{:016x}-{name}",
+                getrandom::u64().unwrap()
+            ));
             fs::create_dir(&dir).unwrap();
             let repo = Repo {
                 dir,
@@ -2088,13 +2192,13 @@ mod tests {
     }
     impl Drop for Fixture {
         fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0.dir);
+            let _ = crate::workspace::cleanup_fixture(&self.0.dir);
         }
     }
 
     #[test]
     fn git_stage_diff_and_safe_commit() {
-        let fixture = Fixture::new("stage");
+        let fixture = Fixture::new("stage Ω space");
         let repo = &fixture.0;
         let path = "-[1] café.txt";
         let content = (0..30).map(|n| format!("row {n}\n")).collect::<String>();
@@ -2141,13 +2245,27 @@ mod tests {
         let edited = content
             .replace("row 1\n", "modified 1\n")
             .replace("row 22\n", "modified 22\n");
-        fs::write(repo.dir.join(path), edited).unwrap();
+        fs::write(repo.dir.join(path), &edited).unwrap();
         let modified = repo.status().unwrap();
         let change = &modified.changes[0];
         let preview = repo.preview(&Source::File(change.clone())).unwrap();
         assert_eq!(preview.hunks.len(), 2);
+        fs::write(
+            repo.dir.join(path),
+            edited.replace("modified 1", "newer edit"),
+        )
+        .unwrap();
+        assert!(
+            repo.execute(
+                &Action::Hunk(change.clone(), 0, preview.hunk(0).unwrap()),
+                &modified
+            )
+            .is_err()
+        );
+        assert!(repo.status().unwrap().staged.is_empty());
+        fs::write(repo.dir.join(path), &edited).unwrap();
         repo.execute(
-            &Action::Hunk(change.clone(), preview.hunk(0).unwrap()),
+            &Action::Hunk(change.clone(), 0, preview.hunk(0).unwrap()),
             &modified,
         )
         .unwrap();
@@ -2159,7 +2277,7 @@ mod tests {
         assert!(!staged_patch.contains("+modified 22"));
         assert_eq!(repo.draft_patch(&split).unwrap(), staged_patch);
         repo.execute(
-            &Action::Hunk(split.changes[0].clone(), staged_patch),
+            &Action::Hunk(split.changes[0].clone(), 0, staged_patch),
             &split,
         )
         .unwrap();
@@ -2168,6 +2286,150 @@ mod tests {
             repo.execute(&Action::Commit("Stale".into()), &split)
                 .is_err()
         );
+        repo.execute(
+            &Action::Hunk(change.clone(), 0, preview.hunk(0).unwrap()),
+            &repo.status().unwrap(),
+        )
+        .unwrap();
+        let restaged = repo.status().unwrap();
+        repo.execute(&Action::Commit("First hunk only".into()), &restaged)
+            .unwrap();
+        let remaining = repo.status().unwrap();
+        assert!(remaining.staged.is_empty());
+        assert_eq!(remaining.changes.len(), 1);
+        let work = repo.patch(&remaining.changes[0]).unwrap();
+        assert!(work.contains("+modified 22") && !work.contains("+modified 1"));
+        assert_eq!(
+            repo.git(&["show", &format!("HEAD:{path}")]).unwrap(),
+            content.replace("row 1\n", "modified 1\n")
+        );
+    }
+
+    #[test]
+    fn git_setup_distinguishes_missing_tool_folder_and_broken_repository() {
+        let base =
+            std::env::temp_dir().join(format!("rafu-setup-{:016x}", getrandom::u64().unwrap()));
+        fs::create_dir(&base).unwrap();
+        let folder = base.join("workspace");
+        let bin = base.join("git install");
+        assert_eq!(find_tool(&folder, "git", []).unwrap_err(), FOLDER_MISSING);
+        fs::create_dir(&folder).unwrap();
+        let tool = format!("git{}", std::env::consts::EXE_SUFFIX);
+        // Never execute these fixtures. Check lookup with and without installation.
+        fs::write(folder.join(&tool), b"untrusted").unwrap();
+        let dirs = [folder.clone(), bin.clone()];
+        assert_eq!(
+            find_tool(&folder, "git", dirs.clone()).unwrap_err(),
+            GIT_MISSING
+        );
+        fs::create_dir(&bin).unwrap();
+        fs::write(bin.join(&tool), b"fixture").unwrap();
+        assert_eq!(
+            find_tool(&folder, "git", dirs).unwrap(),
+            bin.join(&tool).canonicalize().unwrap()
+        );
+        let repo = Repo {
+            dir: folder,
+            cancel: Arc::new(AtomicBool::new(false)),
+        };
+        assert_eq!(
+            repo.git(&["rev-parse", "--show-prefix"]).unwrap_err(),
+            OUTSIDE_REPO
+        );
+        fs::write(repo.dir.join(".git"), "invalid metadata").unwrap();
+        let failed = repo.git(&["rev-parse", "--show-prefix"]).unwrap_err();
+        assert_ne!(failed, OUTSIDE_REPO);
+        assert!(repo.initialize().is_err());
+        fs::remove_file(repo.dir.join(".git")).unwrap();
+        repo.initialize().unwrap();
+        assert!(repo.load(Page::Changes, 5).unwrap().status.unborn());
+        crate::workspace::cleanup_fixture(&base).unwrap();
+    }
+
+    #[test]
+    fn git_conflict_resolution_and_worktree_removal_guards() {
+        let fixture = Fixture::new("merge");
+        let repo = &fixture.0;
+        let file = repo.dir.join("draft.txt");
+        let commit = |text: &str| {
+            fs::write(&file, text).unwrap();
+            repo.git(&["add", "--", "draft.txt"]).unwrap();
+            repo.execute(&Action::Commit(text.into()), &repo.status().unwrap())
+                .unwrap();
+        };
+        commit("initial");
+        repo.execute(&Action::Create("topic".into()), &repo.status().unwrap())
+            .unwrap();
+        commit("topic");
+        repo.execute(&Action::Switch("trunk".into()), &repo.status().unwrap())
+            .unwrap();
+        commit("trunk");
+        assert!(
+            repo.execute(&Action::Merge("topic".into()), &repo.status().unwrap())
+                .is_err()
+        );
+        let conflict = repo.status().unwrap();
+        assert!(conflict.merging);
+        assert_eq!(conflict.changes[0].code, '!');
+        assert!(repo.execute(&Action::StageAll, &conflict).is_err());
+        fs::write(&file, "resolved").unwrap();
+        repo.execute(&Action::Toggle(conflict.changes[0].clone()), &conflict)
+            .unwrap();
+        repo.execute(
+            &Action::Commit("Resolve merge".into()),
+            &repo.status().unwrap(),
+        )
+        .unwrap();
+        let status = repo.status().unwrap();
+        assert!(!status.merging && status.changes.is_empty());
+
+        let path = repo.dir.join("review tree");
+        repo.execute(
+            &Action::AddWorktree(path.display().to_string(), "topic".into(), true),
+            &status,
+        )
+        .unwrap();
+        let tree = repo
+            .worktrees()
+            .unwrap()
+            .into_iter()
+            .find(|w| w.branch == "topic")
+            .unwrap();
+        assert!(tree.removable());
+        let remove = Action::RemoveWorktree(tree);
+        fs::write(path.join("private"), "keep").unwrap();
+        assert!(repo.execute(&remove, &repo.status().unwrap()).is_err());
+        assert_eq!(fs::read_to_string(path.join("private")).unwrap(), "keep");
+        fs::remove_file(path.join("private")).unwrap();
+        repo.execute(&remove, &repo.status().unwrap()).unwrap();
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn git_does_not_bypass_required_signing_on_failure() {
+        let fixture = Fixture::new("signing");
+        let repo = &fixture.0;
+        // Explicitly unavailable local signer. No keyring, private key or
+        // real signing program is involved.
+        for (key, value) in [
+            ("gpg.format", "openpgp"),
+            ("gpg.openpgp.program", "./.git/no-signer.exe"),
+            ("gpg.program", "./.git/no-signer.exe"),
+            ("user.signingkey", "fixture"),
+            ("commit.gpgSign", "true"),
+        ] {
+            repo.git(&["config", "--local", key, value]).unwrap();
+        }
+        fs::write(repo.dir.join("draft.txt"), "local test").unwrap();
+        repo.git(&["add", "--", "draft.txt"]).unwrap();
+        let staged = repo.status().unwrap();
+        assert!(
+            repo.execute(&Action::Commit("Requires signature".into()), &staged)
+                .is_err()
+        );
+        let after = repo.status().unwrap();
+        assert!(after.unborn());
+        assert_eq!(after.staged, staged.staged);
     }
 
     #[test]

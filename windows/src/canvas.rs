@@ -6,7 +6,14 @@ fn bounds(c: &board::Card, origin: Pos2, z: f32) -> Rect {
 }
 
 fn dots(p: &Painter, r: Rect, origin: Pos2, zoom: f32) {
-    let spacing = 24. * if zoom < 0.65 { zoom * 2. } else { zoom };
+    let spacing = 24.
+        * if zoom < 0.25 {
+            1.
+        } else if zoom < 0.65 {
+            zoom * 2.
+        } else {
+            zoom
+        };
     let start = r.min
         + vec2(
             (origin.x - r.min.x).rem_euclid(spacing),
@@ -23,7 +30,52 @@ fn dots(p: &Painter, r: Rect, origin: Pos2, zoom: f32) {
     }
 }
 
+impl board::Card {
+    pub fn terminal_title(&self, shell: Shell) -> String {
+        self.terminal
+            .as_ref()
+            .map(|t| t.name.clone())
+            .or_else(|| self.identity.as_ref().map(|id| id.label()))
+            .unwrap_or_else(|| shell.label().to_owned())
+    }
+    pub fn peer(&self) -> Option<u64> {
+        self.terminal.as_ref()?.peer()
+    }
+}
 impl App {
+    fn toggle_link(&mut self, a: usize, b: usize, live_menu: bool) {
+        if a == b {
+            return;
+        }
+        let edge = [a.min(b), a.max(b)];
+        let visual = self.board.edges.contains(&edge);
+        let mut change = true;
+        if let (Some(x), Some(y)) = (self.board.cards[a].peer(), self.board.cards[b].peer()) {
+            let live = self.board.links.connected(x, y);
+            if live_menu || live || !visual {
+                if !visual && self.board.edges.len() >= 200 {
+                    self.status = "Remove a link first.".into();
+                    return;
+                }
+                self.board.links.toggle(x, y);
+                change = live || !visual;
+                self.status = if live {
+                    "Live link disconnected."
+                } else {
+                    "Live link connected. Review messages in Terminals."
+                }
+                .into();
+            }
+        } else if !visual {
+            self.status =
+                "Visual link only. For messages, prepare both agents before launch.".into();
+        }
+        if change {
+            self.board.link(a, b);
+            self.board_dirty = true;
+        }
+    }
+
     pub fn terminal_list(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             ui.heading("Terminals");
@@ -37,19 +89,32 @@ impl App {
             }
         });
         ui.separator();
+        let mut fresh = None;
         ScrollArea::vertical().show(ui, |ui| {
+            let peers: Vec<_> = self
+                .board
+                .cards
+                .iter()
+                .enumerate()
+                .filter_map(|(i, c)| Some((i, c.peer()?)))
+                .collect();
+            if let Some((a, b)) = self.board.links.show(ui, &peers) {
+                self.toggle_link(a, b, true);
+            }
+            ui.separator();
             for (i, card) in self.board.cards.iter_mut().enumerate() {
                 if let Content::Terminal(shell) = card.content {
                     ui.horizontal(|ui| {
-                        let name = card
-                            .terminal
-                            .as_ref()
-                            .map_or(shell.label(), |t| t.name.as_str());
+                        let name = card.terminal_title(shell);
                         if button(ui, &format!("Terminal {}   /   {name}", i + 1), false).clicked()
                         {
                             self.active = None;
                             self.expanded_terminal = Some(i);
                             self.page = Page::Workbench;
+                            self.revealed_tab = None;
+                            if let Some(t) = &mut card.terminal {
+                                t.request_focus();
+                            }
                         }
                         if let Some(t) = &card.terminal {
                             ui.colored_label(
@@ -63,6 +128,25 @@ impl App {
                         } else {
                             ui.colored_label(secondary_color(), "Saved");
                         }
+                        if let Some(id) = card.peer() {
+                            ui.label(format!("Ready #{id}"));
+                        } else if card.terminal.as_ref().is_some_and(|t| t.endpoint.is_some()) {
+                            ui.label("Waiting for MCP");
+                        }
+                        if card.terminal.as_ref().is_none_or(|t| t.end.is_some()) {
+                            if card.identity.is_some() && ui.button("Fresh agent").clicked() {
+                                fresh = Some(i);
+                            }
+                            if ui.button("Start shell").clicked() {
+                                card.identity = None;
+                                self.board_dirty = true;
+                                card.terminal = Some(Terminal::start(
+                                    self.root.as_ref().unwrap(),
+                                    shell,
+                                    ui.ctx(),
+                                ));
+                            }
+                        }
                         if button(ui, "Close", false).clicked() {
                             self.confirm = Some(Close::Terminal(i));
                         }
@@ -70,10 +154,17 @@ impl App {
                 }
             }
         });
+        if let Some(i) = fresh {
+            self.fresh_agent(i, ui.ctx());
+        }
     }
 
     pub fn remove_card(&mut self, i: usize) {
-        self.expanded_terminal = None;
+        let replacement = self.expanded_terminal.filter(|&n| n == i).and_then(|_| {
+            let group = self.board.groups.iter().find(|g| g.contains(i))?;
+            (0..self.board.cards.len()).find(|&n| n != i && group.contains(n))
+        });
+        self.expanded_terminal = replacement.map(|n| n - usize::from(n > i));
         self.board.remove(i);
         self.board_dirty = true;
         self.link = None;
@@ -235,6 +326,10 @@ impl App {
         }
 
         for &[a, b] in &self.board.edges {
+            let live = self.board.cards[a]
+                .peer()
+                .zip(self.board.cards[b].peer())
+                .is_some_and(|(x, y)| self.board.links.connected(x, y));
             let a = bounds(&self.board.cards[a], origin, z);
             let b = bounds(&self.board.cards[b], origin, z);
             let (left, right) = if a.center().x < b.center().x {
@@ -250,10 +345,21 @@ impl App {
                 Color32::TRANSPARENT,
                 Stroke::new(2., accent_color()),
             ));
+            if live {
+                p.text(
+                    s.lerp(t, 0.5),
+                    Align2::CENTER_BOTTOM,
+                    "Live",
+                    FontId::proportional(13.),
+                    success_color(),
+                );
+            }
             for point in [s, t] {
                 p.circle_filled(point, 4., accent_color());
             }
         }
+        let mut fresh = None;
+        let mut focus_card = None;
         let mut remove = None;
         let mut open = None;
         let mut edit = None;
@@ -268,6 +374,50 @@ impl App {
             let accent = if note { accent_color() } else { info_color() };
             let painter = p.with_clip_rect(r.intersect(rect));
             let selected = self.selected == Some(i) || self.link == Some(i);
+            if z < 0.45 {
+                let label = format!(
+                    "{} · {}",
+                    i + 1,
+                    match &card.content {
+                        Content::Terminal(shell) => card.terminal_title(*shell),
+                        Content::Note(_) => "Note".into(),
+                        Content::Drawing(_) => "Whiteboard".into(),
+                        Content::File(p) | Content::Image(p) => file_name(p),
+                        Content::Diagram(_) => "Diagram".into(),
+                        Content::Generated(_) => "Generated view".into(),
+                        Content::Web(_) => "Web link".into(),
+                    }
+                );
+                let response = ui
+                    .interact(rect.intersect(r), id, Sense::click())
+                    .on_hover_text(&label);
+                response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &label));
+                painter.rect_filled(rect, 4, tile_color());
+                painter.rect_stroke(
+                    rect,
+                    4,
+                    Stroke::new(
+                        if response.has_focus() || response.hovered() {
+                            3.
+                        } else {
+                            1.
+                        },
+                        accent,
+                    ),
+                    StrokeKind::Inside,
+                );
+                painter.text(
+                    rect.left_center() + vec2(6., 0.),
+                    Align2::LEFT_CENTER,
+                    label,
+                    FontId::proportional(13.),
+                    text_color(),
+                );
+                if response.clicked() {
+                    focus_card = Some(i);
+                }
+                continue;
+            }
             let header = Rect::from_min_size(rect.min, vec2(rect.width(), 38. * z));
             let body = rect
                 .shrink2(vec2(14., 10.) * z)
@@ -328,16 +478,22 @@ impl App {
                 Content::Generated(_) => "Generated view".into(),
                 Content::Diagram(_) => "Diagram".into(),
                 Content::Drawing(_) => "Whiteboard".into(),
-                Content::Terminal(shell) => format!(
-                    "Terminal {}   /   {}",
-                    i + 1,
-                    card.terminal
-                        .as_ref()
-                        .map_or(shell.label(), |t| t.name.as_str())
-                ),
+                Content::Terminal(shell) => {
+                    format!("Terminal {}   /   {}", i + 1, card.terminal_title(*shell))
+                }
                 Content::Note(_) => "Note".to_owned(),
                 Content::File(path) | Content::Image(path) => file_name(path),
             };
+            drag.widget_info(|| {
+                WidgetInfo::labeled(
+                    WidgetType::Button,
+                    true,
+                    format!("Card {} · {title}", i + 1),
+                )
+            });
+            if drag.has_focus() {
+                painter.rect_stroke(header, 2, Stroke::new(2., accent), StrokeKind::Inside);
+            }
             let title_pos = header.left_center() + vec2(15., 0.) * z;
             painter.circle_filled(title_pos, 3.5 * z, accent);
             painter
@@ -359,6 +515,21 @@ impl App {
                     )
                     .on_hover_text(hint)
                     .on_hover_cursor(CursorIcon::PointingHand);
+                response.widget_info(|| {
+                    WidgetInfo::labeled(
+                        WidgetType::Button,
+                        true,
+                        format!("{hint} · card {}", i + 1),
+                    )
+                });
+                if response.has_focus() {
+                    painter.rect_stroke(
+                        response.rect,
+                        2,
+                        Stroke::new(2., accent),
+                        StrokeKind::Inside,
+                    );
+                }
                 painter.text(
                     c,
                     Align2::CENTER_CENTER,
@@ -410,11 +581,21 @@ impl App {
                         if r.contains_rect(start)
                             && ui.put(start, Button::new("Start shell")).clicked()
                         {
+                            card.identity = None;
+                            self.board_dirty = true;
                             card.terminal = Some(Terminal::start(
                                 self.root.as_ref().unwrap(),
                                 *shell,
                                 ui.ctx(),
                             ));
+                        }
+                        let agent = start.translate(vec2(-112., 0.)).expand2(vec2(8., 0.));
+                        if card.identity.is_some()
+                            && body.contains_rect(agent)
+                            && r.contains_rect(agent)
+                            && ui.put(agent, Button::new("Fresh agent")).clicked()
+                        {
+                            fresh = Some(i);
                         }
                     }
                 }
@@ -568,10 +749,21 @@ impl App {
                 self.board_dirty = true;
             }
         }
+        if let Some(i) = fresh {
+            self.fresh_agent(i, ui.ctx());
+        }
+        if let Some(i) = focus_card {
+            let card = &self.board.cards[i];
+            let zoom = (r.size() / Vec2::from(card.size)).min_elem().clamp(0.5, 1.);
+            let center = Vec2::from(card.pos) + Vec2::from(card.size) * 0.5;
+            self.board.zoom = zoom;
+            self.board.offset = (r.size() * 0.5 - center * zoom).into();
+            self.selected = Some(i);
+            self.board_dirty = true;
+        }
         if let Some(i) = connect {
             if let Some(a) = self.link.take() {
-                self.board.link(a, i);
-                self.board_dirty = true;
+                self.toggle_link(a, i, false);
             } else {
                 self.link = Some(i);
             }
@@ -597,7 +789,9 @@ impl App {
         if let Some(path) = open {
             self.open(ui.ctx(), path, false);
         }
-        let hint = if self.link.is_some() {
+        let hint = if z < 0.45 {
+            "Overview   ·   Select a card to zoom in"
+        } else if self.link.is_some() {
             "Select a second card header to toggle a link   •   Esc cancels"
         } else {
             "Drag background to pan    /    Scroll to zoom    /    Drag header to move"

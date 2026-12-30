@@ -19,7 +19,10 @@ impl App {
             return;
         }
         let mut sheet = Board::default().sheet;
-        sheet.name = format!("Ensemble {}", self.board.others.len() + 2);
+        sheet.name = (2..=12)
+            .map(|n| format!("Ensemble {n}"))
+            .find(|n| self.name_error(n).is_none() && !self.board.name.eq_ignore_ascii_case(n))
+            .unwrap();
         self.board.others.push(sheet);
         self.switch_board(self.board.others.len() - 1);
     }
@@ -33,15 +36,78 @@ impl App {
         self.active = None;
         self.expanded_terminal = None;
     }
+    fn name_error(&self, name: &str) -> Option<&'static str> {
+        let name = name.trim();
+        if name.is_empty() || name.contains(char::is_control) {
+            Some("Enter a name.")
+        } else if self
+            .board
+            .others
+            .iter()
+            .any(|s| s.name.trim().to_lowercase() == name.to_lowercase())
+        {
+            Some("An Ensemble already has this name.")
+        } else {
+            None
+        }
+    }
+    pub fn rename_ui(&mut self, ctx: &Context) {
+        let Some((mut draft, focus)) = self.rename.take() else {
+            return;
+        };
+        Modal::new("rename-ensemble".into()).show(ctx, |ui| {
+            ui.set_width(330.);
+            let title = ui.heading("Rename Ensemble");
+            let r = ui
+                .add(
+                    TextEdit::singleline(&mut draft)
+                        .char_limit(38)
+                        .desired_width(f32::INFINITY),
+                )
+                .labelled_by(title.id);
+            if focus {
+                r.request_focus();
+            }
+            let error = self.name_error(&draft);
+            if let Some(text) = error {
+                ui.colored_label(view::accent_color(), text);
+            }
+            ui.horizontal(|ui| {
+                let save = ui
+                    .add_enabled(error.is_none(), Button::new("Save name"))
+                    .clicked()
+                    || (r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)));
+                if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                    return;
+                }
+                if save && error.is_none() {
+                    self.board.name = draft.trim().into();
+                    self.board_dirty = true;
+                } else {
+                    self.rename = Some((draft, save));
+                }
+            });
+        });
+    }
     pub fn sheet_menu(&mut self, ui: &mut Ui) {
         let name = self.board.name.chars().take(12).collect::<String>();
         ui.menu_button(format!("{}  v", name), |ui| {
-            ui.label("Rename current Ensemble");
-            if ui
-                .add(TextEdit::singleline(&mut self.board.name).char_limit(38))
-                .changed()
-            {
+            if ui.button("Rename Ensemble…").clicked() {
+                self.rename = Some((self.board.name.clone(), true));
+                ui.close();
+            }
+            if ui.button("Tidy cards").clicked() {
+                self.board.tidy(self.viewport);
                 self.board_dirty = true;
+                ui.close();
+            }
+            if ui
+                .add_enabled(self.board.can_undo(), Button::new("Undo layout"))
+                .clicked()
+            {
+                self.board.undo_layout(self.viewport);
+                self.board_dirty = true;
+                ui.close();
             }
             ui.separator();
             for i in 0..self.board.others.len() {
@@ -91,6 +157,30 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rename_modal_validates_names_saves_and_cancels() {
+        let mut app = App::default();
+        app.create_board();
+        assert!(app.name_error("   ").is_some());
+        assert!(app.name_error(" ensemble 1 ").is_some());
+        let ctx = Context::default();
+        for (key, name) in [(Key::Enter, "Review"), (Key::Escape, "Discard")] {
+            app.rename = Some((name.into(), true));
+            let _ = ctx.run(RawInput::default(), |ctx| app.rename_ui(ctx));
+            let mut input = RawInput::default();
+            input.events.push(eframe::egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            });
+            let _ = ctx.run(input, |ctx| app.rename_ui(ctx));
+            assert!(app.rename.is_none());
+            let saved: Board = serde_json::from_str(&app.board.encode().unwrap()).unwrap();
+            assert_eq!(saved.name, "Review");
+        }
+    }
     #[test]
     fn boards_keep_cards_separate() {
         let mut app = App::default();

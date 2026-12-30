@@ -291,6 +291,7 @@ pub(super) struct Meetings {
     confirm_record: bool,
     include_system: bool,
     system_only: bool,
+    devices: audio::DevicePicker,
     confirm_delete: bool,
     confirm_erase_audio: bool,
     capture: Option<audio::Capture>,
@@ -384,6 +385,9 @@ impl Meetings {
                 self.confirm_delete = false;
                 self.confirm_erase_audio = false;
                 self.confirm_record = false;
+                self.devices = Default::default();
+                self.include_system = false;
+                self.system_only = false;
                 self.page = 0;
                 self.transcript_filter.clear();
                 self.add_text.clear();
@@ -503,7 +507,7 @@ impl Meetings {
         }
     }
 
-    pub fn show(&mut self, ui: &mut Ui) {
+    pub fn show(&mut self, ui: &mut Ui, workspace: Option<&Path>) {
         self.tick(ui);
         if self.list.is_none() {
             self.refresh();
@@ -550,7 +554,7 @@ impl Meetings {
                 if self.selected.is_none() {
                     self.library(ui);
                 } else {
-                    self.detail(ui);
+                    self.detail(ui, workspace);
                 }
             });
     }
@@ -606,7 +610,7 @@ impl Meetings {
         }
     }
 
-    fn detail(&mut self, ui: &mut Ui) {
+    fn detail(&mut self, ui: &mut Ui, workspace: Option<&Path>) {
         let edit = self.selected.as_mut().unwrap();
         let mut changed = false;
         ui.horizontal_wrapped(|ui| {
@@ -721,9 +725,12 @@ impl Meetings {
                     else{self.system_only=false;}
                 });
                 if self.include_system {ui.colored_label(accent_color(),"This includes playback from other apps and notifications.");}
+                let enabled = [!self.system_only, self.include_system];
+                #[cfg(windows)]
+                self.devices.show(ui, enabled);
                 ui.horizontal_wrapped(|ui|{
                     if primary(ui,"Confirm and record").clicked(){
-                        match audio::Capture::start(&edit.folder,[!self.system_only,self.include_system]){
+                        match audio::Capture::start(&edit.folder, enabled, &self.devices){
                             Ok(capture)=>{self.capture=Some(capture);self.message.clear();self.confirm_record=false;self.confirm_delete=false;}
                             Err(e)=>self.message=e,
                         }
@@ -735,12 +742,16 @@ impl Meetings {
             && edit.data.transcript.is_empty()
             && primary(ui, "Record…").clicked()
         {
+            self.questions.cancel_review();
             self.confirm_record = true;
         }
         ui.separator();
         ui.horizontal_wrapped(|ui| {
             for (idx, label) in ["Notes", "Transcript", "Summary", "Ask"].iter().enumerate() {
                 if button(ui, label, self.page == idx).clicked() {
+                    if idx != self.page {
+                        self.questions.cancel_review();
+                    }
                     self.page = idx;
                 }
             }
@@ -774,7 +785,8 @@ impl Meetings {
                 self.questions.show(
                     ui,
                     edit,
-                    self.capture.is_none() && self.recognition.is_none(),
+                    self.capture.is_none() && self.recognition.is_none() && !self.confirm_record,
+                    workspace,
                 );
             }
             0 => {
@@ -1017,7 +1029,7 @@ mod tests {
         let ctx = egui::Context::default();
         let _ = ctx.run(Default::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                app.show(ui);
+                app.show(ui, None);
                 app.status(ui);
             });
         });

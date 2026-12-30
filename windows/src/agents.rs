@@ -1,7 +1,9 @@
 //! User-initiated agent terminals, local profile settings and read-only transcripts.
 //! The CLI owns authentication. Only the terminal launcher receives the executable
 //! and argument vector, and no command or transcript is saved in the workspace.
+mod discovery;
 mod setup;
+use discovery::find_executable;
 mod usage;
 
 use crate::view::{
@@ -75,15 +77,6 @@ impl Tool {
         }
     }
 
-    fn npm_entry(self) -> Option<&'static str> {
-        match self {
-            Self::Codex => Some("@openai/codex/bin/codex.js"),
-            Self::Claude => Some("@anthropic-ai/claude-code/cli.js"),
-            Self::Gemini => Some("@google/gemini-cli/dist/index.js"),
-            _ => None,
-        }
-    }
-
     fn config(self) -> Option<&'static str> {
         match self {
             Self::Codex => Some("CODEX_HOME"),
@@ -120,8 +113,50 @@ impl Tool {
     }
 }
 
+/// Inert workspace data. Never store arguments, credentials, account folders,
+/// client-specific actions or a resume ID with an agent card.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Identity {
+    tool: Tool,
+    pub role: String,
+    pub profile: String,
+}
+
+impl Identity {
+    pub fn agent(&self) -> &'static str {
+        self.tool.title()
+    }
+
+    pub fn label(&self) -> String {
+        [self.role.trim(), self.agent(), self.profile.trim()]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · ")
+    }
+
+    pub fn fresh(&self, root: &Path) -> Result<Launch, String> {
+        let (settings, _) = Settings::load()?;
+        self.restart(&settings, root)
+    }
+
+    fn restart(&self, settings: &Settings, root: &Path) -> Result<Launch, String> {
+        if self.role.contains(char::is_control) || self.role.chars().count() > 40 {
+            return Err("Choose a valid role name in Agents.".into());
+        }
+        let mut choice = settings.choice(self.tool);
+        choice.profile = self.profile.clone();
+        let mut launch = launcher(settings, &choice, root, Action::Start)?;
+        launch.set_role(&self.role);
+        Ok(launch)
+    }
+}
+
 #[derive(Clone)]
 pub(super) struct Launch {
+    pub identity: Identity,
+    pub interactive: bool,
     pub program: PathBuf,
     pub args: Vec<String>,
     pub name: String,
@@ -131,6 +166,11 @@ pub(super) struct Launch {
 }
 
 impl Launch {
+    fn set_role(&mut self, role: &str) {
+        self.identity.role = role.trim().to_owned();
+        self.name = self.identity.label();
+    }
+
     /// Preserve the OS environment needed to locate the user's CLI account.
     /// API keys, shell initializers and Rafu session variables stay out.
     pub fn configure(&self, cmd: &mut CommandBuilder) {
@@ -165,15 +205,8 @@ impl Launch {
         }
         cmd.env("PATH", &self.path);
         cmd.env("TERM", "xterm-256color");
-        if let Some(key) = self.tool.config() {
-            if let Some(config) = &self.profile {
-                cmd.env(key, config);
-            } else if let Some(config) = env::var_os(key)
-                .map(PathBuf::from)
-                .filter(|p| p.is_absolute())
-            {
-                cmd.env(key, config);
-            }
+        if let (Some(key), Some(config)) = (self.tool.config(), &self.profile) {
+            cmd.env(key, config);
         }
     }
 }
@@ -258,7 +291,7 @@ fn path_key(path: &Path) -> String {
     }
 }
 
-fn outside(path: &Path, root: &Path) -> bool {
+pub(super) fn outside(path: &Path, root: &Path) -> bool {
     !Path::new(&path_key(path)).starts_with(path_key(root))
 }
 
@@ -354,10 +387,11 @@ impl Settings {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 struct Executable {
     program: PathBuf,
     entry: Option<PathBuf>,
+    arch: Option<&'static str>,
 }
 
 fn install_dirs(root: &Path) -> Vec<PathBuf> {
@@ -376,6 +410,12 @@ fn install_dirs(root: &Path) -> Vec<PathBuf> {
         if let Some(roaming) = env::var_os("APPDATA") {
             dirs.push(PathBuf::from(roaming).join("npm"));
         }
+        if let Some(prefix) = env::var_os("NPM_CONFIG_PREFIX") {
+            dirs.push(PathBuf::from(prefix));
+        }
+        if let Some(programs) = env::var_os("ProgramFiles") {
+            dirs.push(PathBuf::from(programs).join("nodejs"));
+        }
         if let Some(local) = env::var_os("LOCALAPPDATA") {
             dirs.push(PathBuf::from(local).join("Microsoft/WinGet/Links"));
         }
@@ -383,7 +423,10 @@ fn install_dirs(root: &Path) -> Vec<PathBuf> {
     let mut seen = HashSet::new();
     dirs.into_iter()
         .filter(|dir| local_path(dir) && seen.insert(path_key(dir)))
-        .filter(|dir| dir.canonicalize().is_ok_and(|p| outside(&p, root)))
+        .filter(|dir| {
+            dir.canonicalize()
+                .is_ok_and(|p| local_path(&p) && outside(&p, root))
+        })
         .collect()
 }
 
@@ -409,71 +452,6 @@ fn trusted_file(path: &Path, root: &Path) -> bool {
             .is_ok_and(|p| local_path(&p) && outside(&p, root))
 }
 
-fn find_executable(
-    tool: Tool,
-    settings: &Settings,
-    dirs: &[PathBuf],
-    root: &Path,
-) -> Option<Executable> {
-    let native = |path: &Path| {
-        #[cfg(windows)]
-        if !path
-            .extension()
-            .is_some_and(|s| s.eq_ignore_ascii_case("exe"))
-        {
-            return false;
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            if !fs::metadata(path).is_ok_and(|m| m.permissions().mode() & 0o111 != 0) {
-                return false;
-            }
-        }
-        trusted_file(path, root)
-    };
-    if let Some(path) = settings.binaries.get(&tool) {
-        return native(path).then(|| Executable {
-            program: path.clone(),
-            entry: None,
-        });
-    }
-    let lookup = |name: &str| {
-        dirs.iter()
-            .map(|dir| dir.join(format!("{}{}", name, env::consts::EXE_SUFFIX)))
-            .find(|p| native(p))
-    };
-    if let Some(program) = lookup(tool.exe()) {
-        return Some(Executable {
-            program,
-            entry: None,
-        });
-    }
-    #[cfg(windows)]
-    if let Some(program) = dirs
-        .iter()
-        .filter_map(|dir| setup::bundled_program(tool, dir))
-        .find(|p| native(p))
-    {
-        return Some(Executable {
-            program,
-            entry: None,
-        });
-    }
-    // npm's .cmd and PowerShell shims pass arguments through a shell. Give the
-    // installed JavaScript entry point directly to the Node executable.
-    let entry = tool.npm_entry()?;
-    let program = lookup("node")?;
-    let script = dirs
-        .iter()
-        .map(|d| d.join("node_modules").join(entry))
-        .find(|p| trusted_file(p, root))?;
-    Some(Executable {
-        program,
-        entry: Some(script),
-    })
-}
-
 fn valid_id(text: &str) -> bool {
     !text.is_empty()
         && text.len() <= 128
@@ -496,18 +474,20 @@ enum Action<'a> {
 fn arguments(choice: &Choice, action: Action<'_>) -> Result<Vec<String>, String> {
     let mut args = Vec::new();
     let tool = choice.tool;
+    if tool.unsupported() {
+        return Err("Cursor Agent has no verified Windows launch command.".into());
+    }
     match action {
         Action::Version => return Ok(vec!["--version".into()]),
         Action::SignIn | Action::Status | Action::Models => {
             let verb = match (tool, action) {
                 (Tool::Claude | Tool::OpenCode, Action::SignIn) => ["auth", "login"].as_slice(),
-                (Tool::Codex | Tool::Kimi | Tool::Cursor, Action::SignIn) => ["login"].as_slice(),
+                (Tool::Codex | Tool::Kimi, Action::SignIn) => ["login"].as_slice(),
                 (Tool::Cline, Action::SignIn) => ["auth"].as_slice(),
                 (Tool::Claude, Action::Status) => ["auth", "status"].as_slice(),
                 (Tool::Codex, Action::Status) => ["login", "status"].as_slice(),
                 (Tool::OpenCode, Action::Status) => ["auth", "list", "--pure"].as_slice(),
-                (Tool::Cursor, Action::Status) => ["status"].as_slice(),
-                (Tool::Cursor | Tool::Antigravity, Action::Models) => ["models"].as_slice(),
+                (Tool::Antigravity, Action::Models) => ["models"].as_slice(),
                 (Tool::OpenCode, Action::Models) => ["models", "--pure"].as_slice(),
                 (_, Action::Models) => return Err("Use the agent's own model selector.".into()),
                 _ => return Err("Use the agent's own sign-in prompt.".into()),
@@ -578,10 +558,14 @@ fn arguments(choice: &Choice, action: Action<'_>) -> Result<Vec<String>, String>
 
 /// Meeting text is only ever sent to a native, directly launched provider.
 /// Never run a shell or a wrapper process that could outlive cancellation.
-pub(super) fn meeting_launch(claude: bool) -> Result<Launch, String> {
+pub(super) fn meeting_in_workspace(claude: bool, root: Option<&Path>) -> Result<Launch, String> {
     let (settings, _) = Settings::load()?;
     let tool = if claude { Tool::Claude } else { Tool::Codex };
-    let root = env::current_dir().map_err(|_| "Cannot verify executable location.")?;
+    let root = match root {
+        Some(root) => root.canonicalize(),
+        None => env::current_dir(),
+    }
+    .map_err(|_| "Cannot verify executable location.")?;
     let launch = launcher(
         &settings,
         &Choice {
@@ -591,9 +575,14 @@ pub(super) fn meeting_launch(claude: bool) -> Result<Launch, String> {
         &root,
         Action::Start,
     )?;
-    if !launch.args.is_empty() {
+    private_launch(launch)
+}
+
+fn private_launch(mut launch: Launch) -> Result<Launch, String> {
+    if !matches!(launch.tool, Tool::Claude | Tool::Codex) || !launch.args.is_empty() {
         return Err("Select the native executable in Agents for private meeting requests.".into());
     }
+    launch.interactive = false;
     Ok(launch)
 }
 
@@ -604,12 +593,37 @@ fn launcher(
     action: Action<'_>,
 ) -> Result<Launch, String> {
     let dirs = install_dirs(root);
-    let installed = find_executable(choice.tool, settings, &dirs, root).ok_or_else(|| {
-        format!(
-            "Select an installed {} executable outside this workspace.",
-            choice.tool.title()
-        )
-    })?;
+    let installed = find_executable(choice.tool, settings, &dirs, root)?;
+    let mut launch = prepare(settings, choice, root, action, installed, &dirs)?;
+    if launch.profile.is_none()
+        && let Some(key) = choice.tool.config()
+        && let Some(folder) = env::var_os(key)
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+    {
+        if !local_path(&folder)
+            || !folder
+                .canonicalize()
+                .is_ok_and(|p| local_path(&p) && outside(&p, root))
+        {
+            return Err(format!(
+                "Set {key} to an existing local account folder outside the workspace."
+            ));
+        }
+        launch.profile = Some(folder);
+    }
+    Ok(launch)
+}
+
+fn prepare(
+    settings: &Settings,
+    choice: &Choice,
+    root: &Path,
+    action: Action<'_>,
+    installed: Executable,
+    dirs: &[PathBuf],
+) -> Result<Launch, String> {
+    let profile = settings.folder(choice, root)?;
     let mut args = arguments(choice, action)?;
     if let Some(script) = installed.entry {
         args.insert(
@@ -629,11 +643,17 @@ fn launcher(
     )
     .map_err(|_| "Cannot prepare the agent search path.")?;
     Ok(Launch {
+        identity: Identity {
+            tool: choice.tool,
+            profile: choice.profile.clone(),
+            role: String::new(),
+        },
+        interactive: matches!(action, Action::Start),
         program: installed.program,
         args,
         name: choice.label(),
         tool: choice.tool,
-        profile: settings.folder(choice, root)?,
+        profile,
         path,
     })
 }
@@ -653,7 +673,7 @@ pub(super) struct Agents {
     page: Page,
     settings: Settings,
     baseline: Option<String>,
-    detected: BTreeMap<Tool, Executable>,
+    detected: BTreeMap<Tool, Result<Executable, String>>,
     choice: Choice,
     binary: String,
     profile_name: String,
@@ -680,9 +700,7 @@ impl Agents {
         let dirs = install_dirs(root);
         self.detected = Tool::ALL
             .into_iter()
-            .filter_map(|tool| {
-                find_executable(tool, &self.settings, &dirs, root).map(|bin| (tool, bin))
-            })
+            .map(|tool| (tool, find_executable(tool, &self.settings, &dirs, root)))
             .collect();
         self.select(self.choice.tool);
     }
@@ -794,7 +812,7 @@ impl Agents {
         ui.add_space(6.);
         ui.horizontal_wrapped(|ui| {
             for tool in Tool::ALL {
-                let label = if self.detected.contains_key(&tool) {
+                let label = if self.detected.get(&tool).is_some_and(Result::is_ok) {
                     format!("•  {}", tool.title())
                 } else {
                     tool.title().into()
@@ -807,7 +825,7 @@ impl Agents {
         });
         ui.add_space(10.);
         let tool = self.choice.tool;
-        let available = self.detected.contains_key(&tool);
+        let available = self.detected.get(&tool).is_some_and(Result::is_ok);
         egui::Frame::new()
             .fill(tile_color())
             .corner_radius(8)
@@ -822,14 +840,20 @@ impl Agents {
                         } else {
                             secondary_color()
                         },
-                        if available {
-                            "Installed"
+                        if tool.unsupported() {
+                            "Unsupported on Windows"
+                        } else if available {
+                            "Terminal ready"
                         } else {
-                            "Executable unavailable"
+                            "Terminal unavailable"
                         },
                     );
                 });
-                if let Some(exe) = self.detected.get(&tool) {
+                if let Some(Ok(exe)) = self.detected.get(&tool) {
+                    if let Some(arch) = exe.arch {
+                        let kind = if exe.entry.is_some() { "Node.js" } else { "Native" };
+                        ui.label(format!("{kind} · {arch}"));
+                    }
                     ui.add(
                         Label::new(
                             RichText::new(exe.program.display().to_string())
@@ -841,7 +865,23 @@ impl Agents {
                         ui.small(script.display().to_string());
                     }
                 } else {
+                    if let Some(Err(reason)) = self.detected.get(&tool) {
+                        ui.label(reason.as_str());
+                    }
                     setup::guidance(ui, tool, self.settings.binaries.contains_key(&tool));
+                }
+                if tool.unsupported() {
+                    return;
+                }
+                if matches!(tool, Tool::Codex | Tool::Claude) {
+                    let native = matches!(self.detected.get(&tool), Some(Ok(exe)) if exe.entry.is_none());
+                    if native {
+                        ui.label("Meetings ready · Native executable for the default account");
+                    } else {
+                        ui.label("Meetings unavailable · Install a native executable for private text.");
+                    }
+                } else {
+                    ui.small("Meeting questions require native Codex or Claude Code.");
                 }
                 ui.add_space(8.);
                 if tool.config().is_some() {
@@ -907,6 +947,14 @@ impl Agents {
                         if primary(ui, "Start terminal").clicked() {
                             self.launch(root, Action::Start, launches);
                         }
+                        if tool==Tool::OpenCode && button(ui, "Start private session",false)
+                            .on_hover_text("Requires OpenCode with --standalone support. Closing this terminal also stops its private server.")
+                            .clicked(){
+                            match launcher(&self.settings,&self.choice,root,Action::Start){
+                                Ok(mut launch)=>{launch.args.push("--standalone".into());launches.push(launch);}
+                                Err(msg)=>self.notice=msg,
+                            }
+                        }
                         if button(ui, "Check version", false)
                             .on_hover_text("Run --version in a visible terminal")
                             .clicked()
@@ -921,6 +969,9 @@ impl Agents {
                         }
                     });
                 });
+                if tool==Tool::OpenCode {
+                    ui.label("OpenCode can share a background service between clients. Closing a normal terminal leaves that service running. Use a private session for isolated work.");
+                }
                 if available {
                     ui.small("Sign in using the CLI in its visible terminal.");
                 }
@@ -964,11 +1015,17 @@ impl Agents {
                     }
                 }
             });
+        if tool.unsupported() {
+            return;
+        }
         ui.add_space(10.);
         ui.collapsing("Executable location", |ui| {
             ui.label(
-                "Set an absolute executable path or leave this blank for automatic discovery.",
+                "Choose the full path to a trusted executable. Clear the path and apply for automatic discovery.",
             );
+            if tool.package().is_some() {
+                ui.small(format!("You can also select {}.cmd from a global npm installation. Rafu uses the package directly and never runs the script.", tool.exe()));
+            }
             ui.horizontal_wrapped(|ui| {
                 ui.add(
                     TextEdit::singleline(&mut self.binary)
@@ -978,7 +1035,7 @@ impl Agents {
                 #[cfg(windows)]
                 if ui.button("Browse").clicked()
                     && let Some(path) = rfd::FileDialog::new()
-                        .add_filter("Executable", &["exe"])
+                        .add_filter("CLI", if tool.package().is_some() { &["exe","cmd"][..] } else { &["exe"][..] })
                         .pick_file()
                 {
                     self.binary = path.display().to_string();
@@ -989,8 +1046,8 @@ impl Agents {
                         settings.binaries.remove(&tool);
                     } else {
                         settings.binaries.insert(tool, self.binary.trim().into());
-                        if find_executable(tool, &settings, &[], root).is_none() {
-                            self.notice = "Use a valid executable outside the workspace.".into();
+                        if let Err(reason) = find_executable(tool, &settings, &install_dirs(root), root) {
+                            self.notice = reason;
                             return;
                         }
                     }
@@ -1133,6 +1190,14 @@ impl Agents {
         if let Some(i) = remove {
             self.team.roles.remove(i);
         }
+        let unsupported = self
+            .team
+            .roles
+            .iter()
+            .any(|role| role.choice.tool.unsupported());
+        if unsupported {
+            ui.label("Cursor Agent has no verified native Windows setup. Choose another CLI or remove the role before starting this lineup.");
+        }
         ui.add_space(10.);
         ui.horizontal_wrapped(|ui| {
             ui.add_enabled_ui(self.team.roles.len() < MAX_TERMINALS, |ui| {
@@ -1144,7 +1209,11 @@ impl Agents {
                 }
             });
             if !self.team.roles.is_empty()
-                && primary(ui, &format!("Start all ({})", self.team.roles.len())).clicked()
+                && ui
+                    .add_enabled_ui(!unsupported, |ui| {
+                        primary(ui, &format!("Start all ({})", self.team.roles.len())).clicked()
+                    })
+                    .inner
             {
                 let pending: Result<Vec<_>, _> = self
                     .team
@@ -1153,9 +1222,7 @@ impl Agents {
                     .map(|role| {
                         let mut launch =
                             launcher(&self.settings, &role.choice, root, Action::Start)?;
-                        if !role.title.trim().is_empty() {
-                            launch.name = format!("{} · {}", role.title.trim(), launch.name);
-                        }
+                        launch.set_role(&role.title);
                         Ok::<_, String>(launch)
                     })
                     .collect();
@@ -1200,6 +1267,9 @@ fn tool_picker(ui: &mut Ui, settings: &Settings, choice: &mut Choice) {
         .selected_text(choice.tool.title())
         .show_ui(ui, |ui| {
             for tool in Tool::ALL {
+                if tool.unsupported() {
+                    continue;
+                }
                 if ui
                     .selectable_label(tool == choice.tool, tool.title())
                     .clicked()
@@ -1891,6 +1961,11 @@ impl History {
         } else {
             "Session history"
         });
+        if usage {
+            ui.small("Local records only. Codex may include a saved limit snapshot. OpenCode reports recorded costs. Rafu does not request live account limits.");
+        } else {
+            ui.small("Codex, Claude Code and Antigravity support local conversation imports. Use the other CLIs for their own history.");
+        }
         if self.choice.tool != Tool::OpenCode {
             ui.label("Read this folder's conversations from the selected CLI account.");
         }
@@ -2203,10 +2278,7 @@ mod tests {
             arguments(&options(Tool::OpenCode), Action::Models).unwrap(),
             ["models", "--pure"]
         );
-        assert_eq!(
-            arguments(&options(Tool::Cursor), Action::Status).unwrap(),
-            ["status"]
-        );
+        assert!(arguments(&options(Tool::Cursor), Action::Status).is_err());
         assert_eq!(
             arguments(&options(Tool::Kimi), Action::SignIn).unwrap(),
             ["login"]
@@ -2239,6 +2311,10 @@ mod tests {
         for tool in Tool::ALL {
             let mut c = options(tool);
             c.model = "vendor/model.test-2".into();
+            if tool == Tool::Cursor {
+                assert!(arguments(&c, Action::Start).is_err());
+                continue;
+            }
             let args = arguments(&c, Action::Start).unwrap();
             match tool {
                 Tool::Kimi => assert!(args.is_empty()),
@@ -2290,6 +2366,8 @@ mod tests {
         let temp = Fixture::new("env");
         let profile = temp.dir("work");
         let launch = Launch {
+            identity: Identity::default(),
+            interactive: false,
             program: temp.0.join("cli"),
             name: "Test".into(),
             profile: Some(profile.clone()),

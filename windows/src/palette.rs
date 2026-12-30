@@ -44,7 +44,7 @@ const COMMANDS: &[(Action, &str, &str)] = &[
     (Terminals, "Show terminal groups", "Ctrl+4"),
     (Git, "Source control", "Ctrl+3"),
     (Agents, "Launch agents", "Ctrl+5"),
-    (Profiles, "Agent profiles", "Ctrl+6"),
+    (Profiles, "Saved agent lineups", "Ctrl+6"),
     (History, "Agent history", "Ctrl+7"),
     (Save, "Save", "Ctrl+S"),
     (Sidebar, "Toggle sidebar", "Ctrl+B"),
@@ -187,9 +187,9 @@ impl App {
             Profiles | History | Agents => {
                 self.page = Page::Agents;
                 match action {
-                    Profiles => self.agents.profiles(),
+                    Profiles => self.agents.ensembles(),
                     History => self.agents.history(),
-                    _ => self.agents.ensembles(),
+                    _ => self.agents.profiles(),
                 }
             }
             Search => {

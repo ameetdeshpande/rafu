@@ -126,6 +126,7 @@ pub struct Document {
     pub text: String,
     pub dirty: bool,
     pub saving: bool,
+    pub revision: u64,
     original: String,
     pub encoding: Encoding,
 }
@@ -154,6 +155,7 @@ impl Document {
             encoding: Encoding::Utf8,
             dirty: false,
             saving: false,
+            revision: 0,
         })
     }
 
@@ -306,6 +308,22 @@ pub fn changes(root: &Path) -> io::Result<Vec<(PathBuf, String)>> {
 }
 
 #[cfg(test)]
+pub(crate) fn cleanup_fixture(root: &Path) -> io::Result<()> {
+    // A Windows Git helper can briefly hold its working directory after
+    // stdout closes. Only retry a sharing violation in this test fixture.
+    for attempt in 0..6 {
+        match fs::remove_dir_all(&root) {
+            Ok(()) => return Ok(()),
+            Err(e) if cfg!(windows) && e.raw_os_error() == Some(32) && attempt < 5 => {
+                std::thread::sleep(std::time::Duration::from_millis(40 << attempt))
+            }
+            Err(e) => return Err(e),
+        }
+    }
+
+    unreachable!()
+}
+#[cfg(test)]
 mod tests {
     use super::*;
     #[test]
@@ -345,7 +363,11 @@ mod tests {
 
     #[test]
     fn git_status_preserves_spaces_and_subfolder_paths() {
-        let root = std::env::temp_dir().join(format!("rafu-git-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!(
+            "rafu-git-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
         fs::create_dir(&root).unwrap();
         fs::write(root.join("with spaces.txt"), "text").unwrap();
         assert!(
@@ -368,6 +390,6 @@ mod tests {
             changes(&sub).unwrap(),
             vec![("test.md".into(), "??".into())]
         );
-        fs::remove_dir_all(root).unwrap();
+        cleanup_fixture(&root).unwrap();
     }
 }

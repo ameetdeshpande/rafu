@@ -196,6 +196,7 @@ impl App {
         } else {
             areas.push((i, rect));
         }
+        let mut fresh = None;
         for (n, rect) in areas {
             if rect.width() < 35. || rect.height() < 40. {
                 continue;
@@ -204,10 +205,7 @@ impl App {
             let Content::Terminal(shell) = c.content else {
                 continue;
             };
-            let title = c
-                .terminal
-                .as_ref()
-                .map_or(shell.label(), |t| t.name.as_str());
+            let title = c.terminal_title(shell);
             let header = rect.with_max_y(rect.top() + 32.);
             let id = ui.id().with(("terminal-tab", self.board_generation, n));
             let p = ui.painter_at(header);
@@ -233,6 +231,19 @@ impl App {
                 },
             );
             if c.terminal.as_ref().is_none_or(|t| t.end.is_some()) {
+                if c.identity.is_some()
+                    && header.width() > 210.
+                    && ui
+                        .put(
+                            header
+                                .with_min_x(header.right() - 205.)
+                                .with_max_x(header.right() - 98.),
+                            Button::new("Fresh agent"),
+                        )
+                        .clicked()
+                {
+                    fresh = Some(n);
+                }
                 if ui
                     .put(
                         header.with_min_x((header.right() - 96.).max(header.left())),
@@ -240,6 +251,8 @@ impl App {
                     )
                     .clicked()
                 {
+                    c.identity = None;
+                    self.board_dirty = true;
                     c.terminal = Some(Terminal::start(
                         self.root.as_ref().unwrap(),
                         shell,
@@ -258,6 +271,9 @@ impl App {
             {
                 self.expanded_terminal = Some(n);
             }
+        }
+        if let Some(n) = fresh {
+            self.fresh_agent(n, ui.ctx());
         }
     }
 }

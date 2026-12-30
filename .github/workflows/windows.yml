@@ -1,6 +1,11 @@
 name: Windows desktop
 
 on:
+  push:
+    branches: [windows]
+    paths:
+      - 'windows/**'
+      - '.github/workflows/windows.yml'
   pull_request:
   workflow_dispatch:
 
@@ -44,8 +49,12 @@ jobs:
           if (-not $rc) { throw 'The Windows SDK resource compiler is missing.' }
           $rc.DirectoryName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
-      - name: Test on Windows
-        run: cargo test --locked --release
+      - name: Test on Windows with synthetic terminal agents
+        run: |
+          $env:RAFU_CLI_PROBE_EXE = Join-Path $env:RUNNER_TEMP 'cli_probe.exe'
+          rustc --edition 2024 src/agents/cli_probe.rs -o $env:RAFU_CLI_PROBE_EXE
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --locked --release -- --include-ignored
 
       - name: Build the desktop executable
         run: cargo build --locked --release --bin rafu
@@ -63,7 +72,14 @@ jobs:
           New-Item -ItemType Directory -Path $dir | Out-Null
           $exe = Join-Path $dir 'Rafu.exe'
           Copy-Item -LiteralPath "target\$env:CARGO_BUILD_TARGET\release\rafu.exe" -Destination $exe
-          Copy-Item -LiteralPath 'README.md','PARITY.md','..\LICENSE',$scriptPath -Destination $dir
+          Copy-Item -LiteralPath 'README.md','PARITY.md','AGENTS-TESTS.md','tests\Accessibility.ps1','..\LICENSE',$scriptPath -Destination $dir
+          foreach ($shell in @('powershell.exe', 'pwsh.exe')) {
+            Push-Location -LiteralPath $dir
+            try {
+              & $shell -NoProfile -File WindowsSmoke.ps1 -CheckOnly
+              if ($LASTEXITCODE) { throw "$shell could not resolve the package." }
+            } finally { Pop-Location }
+          }
           python ./tools/notices.py (Join-Path $dir 'licenses') $env:CARGO_BUILD_TARGET
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-FileHash -Algorithm SHA256 -LiteralPath $exe

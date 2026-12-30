@@ -1,4 +1,4 @@
-//! A terminal belongs to one card. Only its shell choice goes into board JSON.
+//! Terminal state is transient. Cards save the shell and optional agent identity.
 use crate::view::{accent_color, background_color, text_color};
 use eframe::egui::*;
 use portable_pty::{CommandBuilder, PtySize};
@@ -59,14 +59,6 @@ impl Shell {
         };
         #[cfg(not(windows))]
         let mut cmd = CommandBuilder::new("/bin/sh");
-        // cmd.exe rejects the extended-length prefix that canonicalize adds.
-        #[cfg(windows)]
-        let root = root
-            .to_str()
-            .and_then(|p| p.strip_prefix(r"\\?\"))
-            .filter(|s| s.as_bytes().get(1) == Some(&b':'))
-            .map(Path::new)
-            .unwrap_or(root);
         cmd.cwd(root);
         cmd.env("TERM", "xterm-256color");
         cmd
@@ -98,7 +90,22 @@ impl vt100::Callbacks for Replies {
 }
 type Display = Arc<Mutex<vt100::Parser<Replies>>>;
 
+#[cfg(windows)]
+type CloseHandle = Arc<std::sync::OnceLock<std::sync::Weak<windows::Child>>>;
+#[cfg(windows)]
+impl Drop for Terminal {
+    fn drop(&mut self) {
+        // A blocked pipe write must not prevent explicit close. Keep a weak
+        // handle, never a process name or an ID that Windows might recycle.
+        if let Some(child) = self.process.get().and_then(std::sync::Weak::upgrade) {
+            child.terminate();
+        }
+    }
+}
 pub struct Terminal {
+    #[cfg(windows)]
+    process: CloseHandle,
+    pub endpoint: Option<crate::links::Endpoint>,
     display: Display,
     send: mpsc::SyncSender<Input>,
     done: mpsc::Receiver<String>,
@@ -112,10 +119,14 @@ pub struct Terminal {
 
 fn run(
     command: CommandBuilder,
+    owned_tree: bool,
     ctx: &Context,
     display: Display,
     messages: mpsc::Receiver<Input>,
+    #[cfg(windows)] process: CloseHandle,
 ) -> Result<String, String> {
+    #[cfg(not(windows))]
+    let _ = owned_tree;
     let size = PtySize {
         rows: 24,
         cols: 80,
@@ -151,7 +162,13 @@ fn run(
         }
     });
     #[cfg(windows)]
-    let child = master.spawn(command).map_err(|e| e.to_string())?;
+    let child = Arc::new(
+        master
+            .spawn(command, owned_tree)
+            .map_err(|e| e.to_string())?,
+    );
+    #[cfg(windows)]
+    let _ = process.set(Arc::downgrade(&child));
     #[cfg(not(windows))]
     let mut child = pair
         .slave
@@ -206,18 +223,33 @@ fn run(
 
 impl Terminal {
     pub fn start(root: &Path, shell: Shell, ctx: &Context) -> Self {
-        Self::spawn(shell.command(root), shell.label().into(), ctx)
+        Self::spawn(shell.command(root), shell.label().into(), ctx, false)
     }
 
-    pub fn agent(root: &Path, launch: crate::agents::Launch, ctx: &Context) -> Self {
+    pub fn agent(
+        root: &Path,
+        launch: crate::agents::Launch,
+        ctx: &Context,
+        hub: Option<&crate::links::Hub>,
+    ) -> Result<Self, String> {
         let mut command = CommandBuilder::new(&launch.program);
         command.args(&launch.args);
         command.cwd(root);
         launch.configure(&mut command);
-        Self::spawn(command, launch.name, ctx)
+        let endpoint = if let Some(hub) = hub {
+            crate::links::Endpoint::prepare(hub, &launch, &mut command, ctx)?
+        } else {
+            None
+        };
+        // OpenCode can start a shared server. Scope termination to its frontend.
+        let owned = launch.interactive && launch.identity.agent() != "OpenCode"
+            || launch.args.iter().any(|a| a == "--standalone");
+        let mut terminal = Self::spawn(command, launch.name, ctx, owned);
+        terminal.endpoint = endpoint;
+        Ok(terminal)
     }
 
-    fn spawn(command: CommandBuilder, name: String, ctx: &Context) -> Self {
+    fn spawn(command: CommandBuilder, name: String, ctx: &Context, owned_tree: bool) -> Self {
         let display = Arc::new(Mutex::new(vt100::Parser::new_with_callbacks(
             24,
             80,
@@ -227,13 +259,28 @@ impl Terminal {
         let (send, rx) = mpsc::sync_channel(128);
         let (tx, done) = mpsc::channel();
         let (screen, ctx) = (display.clone(), ctx.clone());
+        #[cfg(windows)]
+        let process = CloseHandle::default();
+        #[cfg(windows)]
+        let handle = process.clone();
         thread::spawn(move || {
-            let result =
-                run(command, &ctx, screen, rx).unwrap_or_else(|e| format!("Terminal error: {e}"));
+            let result = run(
+                command,
+                owned_tree,
+                &ctx,
+                screen,
+                rx,
+                #[cfg(windows)]
+                handle,
+            )
+            .unwrap_or_else(|e| format!("Terminal error: {e}"));
             let _ = tx.send(result);
             ctx.request_repaint();
         });
         Self {
+            #[cfg(windows)]
+            process,
+            endpoint: None,
             display,
             send,
             done,
@@ -261,8 +308,25 @@ impl Terminal {
         }
     }
 
+    #[cfg(all(test, windows))]
+    pub(crate) fn wait_for_exit(&self) -> String {
+        self.done
+            .recv_timeout(Duration::from_secs(25))
+            .expect("Agent fixture timed out")
+    }
+    pub fn peer(&self) -> Option<u64> {
+        self.endpoint.as_ref()?.id()
+    }
+
     pub fn show(&mut self, ui: &mut Ui, id: Id, rect: Rect, clip: Rect, z: f32) -> bool {
         let response = ui.interact(rect.intersect(clip), id, Sense::click());
+        response.widget_info(|| {
+            WidgetInfo::labeled(
+                WidgetType::Other,
+                ui.is_enabled(),
+                format!("Terminal · {}", self.name),
+            )
+        });
         if self.focus || response.clicked() {
             response.request_focus();
             self.focus = false;
@@ -374,6 +438,9 @@ impl Terminal {
                 Stroke::new(2., accent_color()),
             );
         }
+        if focused {
+            painter.rect_stroke(rect, 2, Stroke::new(1., accent_color()), StrokeKind::Inside);
+        }
         if self.overflow {
             painter.text(
                 rect.left_bottom(),
@@ -421,6 +488,20 @@ fn encode(event: &Event, screen: &vt100::Screen, bytes: &mut Vec<u8>) {
             }
             let seq = match key {
                 Key::Enter => "\r",
+                Key::Tab if modifiers.shift => "\x1b[Z",
+                Key::Insert => "\x1b[2~",
+                Key::F1 => "\x1bOP",
+                Key::F2 => "\x1bOQ",
+                Key::F3 => "\x1bOR",
+                Key::F4 => "\x1bOS",
+                Key::F5 => "\x1b[15~",
+                Key::F6 => "\x1b[17~",
+                Key::F7 => "\x1b[18~",
+                Key::F8 => "\x1b[19~",
+                Key::F9 => "\x1b[20~",
+                Key::F10 => "\x1b[21~",
+                Key::F11 => "\x1b[23~",
+                Key::F12 => "\x1b[24~",
                 Key::Tab => "\t",
                 Key::Escape => "\x1b",
                 Key::Backspace => {
@@ -441,7 +522,21 @@ fn encode(event: &Event, screen: &vt100::Screen, bytes: &mut Vec<u8>) {
                 Key::ArrowLeft => "\x1b[D",
                 _ => return,
             };
-            if screen.application_cursor()
+            if (modifiers.shift || modifiers.alt || modifiers.ctrl)
+                && matches!(
+                    key,
+                    Key::ArrowUp
+                        | Key::ArrowDown
+                        | Key::ArrowLeft
+                        | Key::ArrowRight
+                        | Key::Home
+                        | Key::End
+                )
+            {
+                let mask =
+                    1 + modifiers.shift as u8 + 2 * modifiers.alt as u8 + 4 * modifiers.ctrl as u8;
+                bytes.extend([27, b'[', b'1', b';', b'0' + mask, seq.as_bytes()[2]]);
+            } else if screen.application_cursor()
                 && matches!(
                     key,
                     Key::ArrowUp | Key::ArrowDown | Key::ArrowRight | Key::ArrowLeft
@@ -482,6 +577,50 @@ mod tests {
     use super::*;
 
     #[test]
+    fn special_keys_paste_ansi_resize_and_bounded_history() {
+        let mut parser = vt100::Parser::new(3, 80, 1500);
+        parser.process(b"\x1b[?2004h\x1b[?1h\x1b[31mred");
+        assert_eq!(
+            parser.screen().cell(0, 0).unwrap().fgcolor(),
+            vt100::Color::Idx(1)
+        );
+        let mut bytes = vec![];
+        encode(
+            &Event::Paste("alpha\r\nbeta".into()),
+            parser.screen(),
+            &mut bytes,
+        );
+        for (key, modifiers) in [
+            (Key::ArrowUp, Modifiers::NONE),
+            (Key::ArrowLeft, Modifiers::CTRL),
+            (Key::F12, Modifiers::NONE),
+            (Key::Tab, Modifiers::SHIFT),
+        ] {
+            encode(
+                &Event::Key {
+                    key,
+                    modifiers,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                },
+                parser.screen(),
+                &mut bytes,
+            );
+        }
+        assert_eq!(
+            bytes,
+            b"\x1b[200~alpha\rbeta\x1b[201~\x1bOA\x1b[1;5D\x1b[24~\x1b[Z"
+        );
+        parser.screen_mut().set_size(8, 100);
+        for _ in 0..5000 {
+            parser.process(b"row\r\n");
+        }
+        parser.screen_mut().set_scrollback(usize::MAX);
+        assert_eq!(parser.screen().scrollback(), 1500);
+        assert_eq!(parser.screen().size(), (8, 100));
+    }
+    #[test]
     fn answers_cursor_request() {
         let mut parser = vt100::Parser::new_with_callbacks(24, 80, 0, Replies::default());
         parser.process(b"abc\x1b[6n");
@@ -490,7 +629,7 @@ mod tests {
 
     #[test]
     fn shell_runs_in_workspace_and_exits() {
-        let folder = std::env::temp_dir().join(format!("Rafu shell {}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("Rafu Ω shell {}", std::process::id()));
         std::fs::create_dir(&folder).unwrap();
         let ctx = Context::default();
         let shell = Terminal::start(&folder.canonicalize().unwrap(), Shell::Command, &ctx);

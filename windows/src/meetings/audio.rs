@@ -1,4 +1,4 @@
-//! WASAPI microphone and optional loopback on the default output. Callbacks
+//! WASAPI microphone and optional loopback on a selected output. Callbacks
 //! enqueue short packets. File I/O and resampling happen on a worker thread.
 use super::{Path, Result};
 use std::{
@@ -20,6 +20,87 @@ pub(super) fn length(path: &Path) -> Option<u64> {
 }
 
 #[derive(Default)]
+pub(super) struct DevicePicker {
+    selected: [Option<String>; 2],
+    #[cfg(windows)]
+    names: [Vec<String>; 2],
+    #[cfg(windows)]
+    discovery: Option<JoinHandle<Result<[Vec<String>; 2]>>>,
+    #[cfg(windows)]
+    error: String,
+}
+
+// CPAL 0.15 exposes friendly names. Never substitute a different device
+// when a selected name disappears or denotes multiple endpoints.
+#[cfg(any(windows, test))]
+fn named_device<T>(devices: impl IntoIterator<Item = (String, T)>, selected: &str) -> Result<T> {
+    let mut matches = devices.into_iter().filter(|(name, _)| name == selected);
+    let device = matches
+        .next()
+        .ok_or("The selected audio device is unavailable. Refresh the list.")?
+        .1;
+    if matches.next().is_some() {
+        return Err(
+            "Several devices have this name. Rename one in Windows or choose the Windows default."
+                .into(),
+        );
+    }
+    Ok(device)
+}
+
+impl DevicePicker {
+    #[cfg(windows)]
+    pub fn show(&mut self, ui: &mut eframe::egui::Ui, enabled: [bool; 2]) {
+        if self
+            .discovery
+            .as_ref()
+            .is_some_and(|task| task.is_finished())
+        {
+            let result = self
+                .discovery
+                .take()
+                .unwrap()
+                .join()
+                .unwrap_or_else(|_| Err("Audio device lookup stopped.".into()));
+            match result {
+                Ok(names) => self.names = names,
+                Err(e) => self.error = e,
+            }
+        }
+        ui.horizontal_wrapped(|ui| {
+            if self.discovery.is_some() {
+                ui.spinner();
+                ui.label("Checking audio devices");
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(100));
+            } else if ui.button("Refresh audio devices").clicked() {
+                self.error.clear();
+                self.discovery = Some(std::thread::spawn(windows::list_devices));
+                ui.ctx().request_repaint();
+            }
+            if !self.error.is_empty() {
+                ui.label(&self.error);
+            }
+        });
+        for (channel, label) in ["Microphone", "System playback"].into_iter().enumerate() {
+            if !enabled[channel] {
+                continue;
+            }
+            let selected = &mut self.selected[channel];
+            let default = "Windows default";
+            eframe::egui::ComboBox::new(("audio-device", channel), label)
+                .selected_text(selected.as_deref().unwrap_or(default))
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(selected, None, default);
+                    for name in &self.names[channel] {
+                        ui.selectable_value(selected, Some(name.clone()), name);
+                    }
+                });
+        }
+    }
+}
+
+#[derive(Default)]
 struct State {
     paused: AtomicBool,
     stop: AtomicBool,
@@ -31,7 +112,8 @@ pub(super) struct Capture {
     job: Option<JoinHandle<Result<()>>>,
 }
 impl Capture {
-    pub fn start(folder: &Path, enabled: [bool; 2]) -> Result<Self> {
+    pub fn start(folder: &Path, enabled: [bool; 2], picker: &DevicePicker) -> Result<Self> {
+        let selected = picker.selected.clone();
         #[cfg(windows)]
         {
             if !enabled.contains(&true) {
@@ -42,7 +124,7 @@ impl Capture {
             let dir = folder.to_owned();
             let job = std::thread::Builder::new()
                 .name("meeting capture".into())
-                .spawn(move || windows::record(&dir, enabled, control))
+                .spawn(move || windows::record(&dir, enabled, selected, control))
                 .map_err(|e| e.to_string())?;
             Ok(Self {
                 state,
@@ -51,7 +133,7 @@ impl Capture {
         }
         #[cfg(not(windows))]
         {
-            let _ = (folder, enabled);
+            let _ = (folder, enabled, selected);
             Err("Recording requires Windows.".into())
         }
     }
@@ -235,7 +317,43 @@ mod windows {
             .map_err(|e| format!("Cannot open audio device. Check Windows privacy settings. {e}"))
     }
 
-    pub(super) fn record(folder: &Path, enabled: [bool; 2], state: Arc<State>) -> Result<()> {
+    fn devices(host: &cpal::Host, channel: usize) -> Result<Vec<(String, cpal::Device)>> {
+        let raw: Vec<_> = if channel == 0 {
+            host.input_devices()
+                .map_err(|_| "Cannot list microphones.")?
+                .collect()
+        } else {
+            host.output_devices()
+                .map_err(|_| "Cannot list playback devices.")?
+                .collect()
+        };
+        Ok(raw
+            .into_iter()
+            .filter_map(|device| {
+                let name = device.name().ok()?;
+                (!name.trim().is_empty() && !name.chars().any(char::is_control))
+                    .then_some((name, device))
+            })
+            .collect())
+    }
+
+    pub(super) fn list_devices() -> Result<[Vec<String>; 2]> {
+        let host = cpal::default_host();
+        let mut names: [Vec<String>; 2] = Default::default();
+        for (i, channel) in names.iter_mut().enumerate() {
+            channel.extend(devices(&host, i)?.into_iter().map(|(name, _)| name));
+            channel.sort();
+            channel.dedup();
+        }
+        Ok(names)
+    }
+
+    pub(super) fn record(
+        folder: &Path,
+        enabled: [bool; 2],
+        selected: [Option<String>; 2],
+        state: Arc<State>,
+    ) -> Result<()> {
         let host = cpal::default_host();
         let (send, rx) = sync_channel(256);
         let failed = Arc::new(AtomicBool::new(false));
@@ -245,16 +363,15 @@ mod windows {
             if !on {
                 continue;
             }
-            let device = if i == 0 {
+            let device = if let Some(name) = &selected[i] {
+                named_device(devices(&host, i)?, name)?
+            } else if i == 0 {
                 host.default_input_device()
+                    .ok_or("No default microphone.")?
             } else {
                 host.default_output_device()
-            }
-            .ok_or(if i == 0 {
-                "No default microphone."
-            } else {
-                "No default playback device."
-            })?;
+                    .ok_or("No default playback device.")?
+            };
             let config = if i == 0 {
                 device.default_input_config()
             } else {
@@ -332,6 +449,31 @@ mod windows {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn synthetic_device_choice_and_pause_are_explicit() {
+        assert!(DevicePicker::default().selected.iter().all(Option::is_none));
+        let list = [
+            ("A".to_string(), 1),
+            ("B".to_string(), 2),
+            ("B".to_string(), 3),
+        ];
+        assert_eq!(named_device(list.clone(), "A").unwrap(), 1);
+        assert!(named_device(list.clone(), "B").is_err());
+        assert!(named_device(list, "C").is_err());
+        let capture = Capture {
+            state: Arc::default(),
+            job: None,
+        };
+        capture.state.levels[0].store(16384, Relaxed);
+        capture.toggle();
+        assert!(capture.paused());
+        assert_eq!(capture.level(0), 0.);
+        capture.toggle();
+        assert!(!capture.paused());
+        assert_eq!(capture.level(0), 0.5);
+        assert_eq!(capture.level(1), 0.);
+    }
+
     #[test]
     fn downsampled_audio_tracks_preserve_gaps_and_cannot_overwrite() {
         let p = std::env::temp_dir().join(format!("rafu-track-{}.wav", std::process::id()));

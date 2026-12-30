@@ -31,6 +31,8 @@ enum Mode {
 
 #[derive(Default)]
 pub(super) struct Editing {
+    disk_pending: Option<std::sync::mpsc::Receiver<std::io::Result<Document>>>,
+    disk: Option<Document>,
     primary: Option<PathBuf>,
     secondary: Option<PathBuf>,
     focus_secondary: bool,
@@ -683,6 +685,171 @@ fn transform(
     Some((result, chosen))
 }
 
+// Reformat whitespace only. Serializing a Value could reorder keys, collapse
+// duplicate members, or round numbers and reinterpret escape sequences.
+fn format_json(source: &str) -> Result<String, String> {
+    serde_json::from_str::<serde::de::IgnoredAny>(source)
+        .map_err(|e| format!("Invalid JSON. {e}"))?;
+    let mut output = String::with_capacity(source.len());
+    let mut depth = 0usize;
+    let mut quoted = false;
+    let mut escaped = false;
+    let mut newline = false;
+    let mut previous = ' ';
+    for c in source.chars() {
+        if output.len() > LIMIT as usize {
+            return Err("Formatted JSON exceeds the text limit.".into());
+        }
+        if quoted {
+            output.push(c);
+            if !escaped && c == '"' {
+                quoted = false;
+            }
+            escaped = !escaped && c == '\\';
+            continue;
+        }
+        if c.is_ascii_whitespace() {
+            continue;
+        }
+        if matches!(c, '}' | ']') {
+            depth -= 1;
+            newline = !matches!(previous, '{' | '[');
+        }
+        if newline {
+            output.push('\n');
+            output.push_str(&"  ".repeat(depth));
+            newline = false;
+        }
+        output.push(c);
+        match c {
+            '"' => quoted = true,
+            '{' | '[' => {
+                depth += 1;
+                if depth > 128 {
+                    return Err("JSON nesting exceeds 128 levels.".into());
+                }
+                newline = true;
+            }
+            ':' => output.push(' '),
+            ',' => newline = true,
+            _ => {}
+        }
+        previous = c;
+    }
+    if source.ends_with('\n') {
+        output.push('\n');
+    }
+    Ok(output)
+}
+
+fn accept_disk(
+    ctx: &Context,
+    editing: &mut Editing,
+    doc: &mut Document,
+    disk: Document,
+) -> Result<(), String> {
+    if doc.saving || doc.path != disk.path {
+        return Err("The current tab changed. Compare again.".into());
+    }
+    let baseline = disk.baseline();
+    editing.replace_buffer(ctx, doc, disk.text)?;
+    doc.encoding = disk.encoding;
+    doc.saved(baseline);
+    Ok(())
+}
+
+impl App {
+    fn compare_disk(&mut self, ctx: &Context, path: PathBuf) {
+        let Some(root) = self.root.clone() else {
+            return;
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.editing.disk_pending = Some(rx);
+        self.editing.disk = None;
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(Document::load(&root, path));
+            ctx.request_repaint();
+        });
+    }
+
+    fn disk_dialog(&mut self, ctx: &Context) {
+        if let Some(pending) = &self.editing.disk_pending {
+            match pending.try_recv() {
+                Ok(Ok(disk)) => self.editing.disk = Some(disk),
+                Ok(Err(err)) => self.status = err.to_string(),
+                Err(std::sync::mpsc::TryRecvError::Empty) => return,
+                Err(_) => self.status = "Disk comparison interrupted.".into(),
+            }
+            self.editing.disk_pending = None;
+        }
+        let Some(disk) = self.editing.disk.take() else {
+            return;
+        };
+        let Some(doc) = self.docs.iter_mut().find(|d| d.path == disk.path) else {
+            return;
+        };
+        let mut reload = false;
+        let mut cancel = false;
+        Modal::new("compare-disk".into()).show(ctx, |ui| {
+            let size = ctx.content_rect().size() * 0.8;
+            ui.set_width(size.x);
+            ui.heading(format!("Compare · {}", doc.path.display()));
+            if doc.encoding != disk.encoding || doc.baseline() != disk.baseline() {
+                ui.colored_label(
+                    accent_color(),
+                    "File changed on disk. Copy any edits you need before reloading.",
+                );
+            } else {
+                ui.label("The saved version still matches this tab’s original file.");
+            }
+            ui.columns(2, |columns| {
+                for (i, (label, source)) in [("Current tab", &*doc), ("Disk snapshot", &disk)]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let ui = &mut columns[i];
+                    ui.strong(format!("{label} · {}", source.encoding.label()));
+                    if source.text.len() > 128 * 1024 {
+                        ui.weak("Preview limited to 128 KiB");
+                    }
+                    ScrollArea::both()
+                        .id_salt(("compare", i))
+                        .max_height(size.y * 0.65)
+                        .show(ui, |ui| {
+                            let end = source
+                                .text
+                                .floor_char_boundary(source.text.len().min(128 * 1024));
+                            ui.add(
+                                Label::new(RichText::new(&source.text[..end]).monospace())
+                                    .extend()
+                                    .selectable(true),
+                            );
+                        });
+                }
+            });
+            ui.horizontal(|ui| {
+                cancel = ui.button("Keep current tab").clicked()
+                    || ui.input(|i| i.key_pressed(Key::Escape));
+                reload = ui
+                    .add_enabled(!doc.saving, Button::new("Reload disk snapshot · undoable"))
+                    .clicked();
+            });
+        });
+        if reload {
+            self.status = match accept_disk(ctx, &mut self.editing, doc, disk) {
+                Ok(()) => {
+                    "Disk snapshot loaded. Use Ctrl+Z in the editor to recover prior edits.".into()
+                }
+                Err(error) => error,
+            };
+            self.invalidate_search("Reloaded file. Run Find again.");
+        } else if !cancel {
+            self.editing.disk = Some(disk);
+        }
+    }
+}
+
 fn commit_change(
     doc: &mut Document,
     state: &mut TextEditState,
@@ -699,6 +866,7 @@ fn commit_change(
             std::mem::replace(&mut doc.text, updated),
         ));
         state.set_undoer(undo);
+        doc.revision = doc.revision.wrapping_add(1);
         doc.dirty = true;
     }
     state
@@ -1209,8 +1377,12 @@ impl Editing {
                         .char_limit(LIMIT as usize)
                         .layouter(&mut layouter)
                         .show(ui);
+                    ui.ctx().accesskit_node_builder(id, |node| {
+                        node.set_label(format!("Editor · {}", doc.path.display()))
+                    });
                     let cursor = output.state.cursor.char_range().unwrap_or_default().primary;
                     if output.response.changed() {
+                        doc.revision = doc.revision.wrapping_add(1);
                         doc.dirty = true;
                         if active {
                             self.carets.clear();
@@ -1373,6 +1545,7 @@ impl App {
             self.editor_pane(&mut child, index, pane, pane == active);
         }
         ui.advance_cursor_after_rect(area);
+        self.disk_dialog(ui.ctx());
     }
 
     fn split_menu(&mut self, ui: &mut Ui, pane: usize) {
@@ -1517,6 +1690,7 @@ impl App {
         let mut goto = focused && shortcut(ui, Modifiers::COMMAND, Key::G);
         let replace = focused && shortcut(ui, Modifiers::COMMAND, Key::H);
         let mut find = replace;
+        let mut format_document = false;
         let mut pin = false;
         if focused && shortcut(ui, Modifiers::ALT, Key::Z) {
             self.editing.wrap = !self.editing.wrap;
@@ -1551,6 +1725,21 @@ impl App {
                 .on_hover_text("Go to line   Ctrl+G")
                 .clicked();
             ui.menu_button("Edit tools", |ui| {
+                if ui.button("Compare with disk…").clicked() {
+                    self.compare_disk(ui.ctx(), path.clone());
+                    ui.close();
+                }
+                if let Some(root) = self.root.clone()
+                    && ui.button("Open saved file in new window").clicked()
+                {
+                    self.open_saved_window(&root, &path);
+                    ui.close();
+                }
+                if ext == "json" && ui.button("Format JSON").clicked() {
+                    format_document = true;
+                    ui.close();
+                }
+                ui.separator();
                 if ui
                     .add(Button::new("Add next occurrence").shortcut_text("Ctrl+D"))
                     .clicked()
@@ -1592,8 +1781,8 @@ impl App {
             {
                 self.editing.carets.clear();
             }
-            pin = button(ui, "+  Canvas", false)
-                .on_hover_text("Pin the saved file to Canvas")
+            pin = button(ui, "+  Ensemble", false)
+                .on_hover_text("Pin the saved file to Ensemble")
                 .clicked();
             ui.add(
                 Label::new(RichText::new(path.display().to_string()).color(secondary_color()))
@@ -1705,6 +1894,18 @@ impl App {
                 focus = true;
             } else {
                 self.status = "Enter a valid line and column.".into();
+            }
+        }
+        if format_document {
+            match format_json(&doc.text).and_then(|text| commit_change(doc, &mut state, text, 0..0))
+            {
+                Ok(()) => {
+                    self.status = "Formatted JSON. Review the tab before saving.".into();
+                    self.find = None;
+                    self.editing.search.matches = None;
+                    focus = true;
+                }
+                Err(error) => self.status = error,
             }
         }
         if let Some(edit) = action
@@ -1954,6 +2155,63 @@ mod tests {
         assert!(job.sections.iter().any(
             |s| s.format.color == secondary_color() && &text[s.byte_range.clone()] == "// blue"
         ));
+    }
+
+    #[test]
+    fn format_json_preserves_member_order_duplicates_numbers_strings_and_newline() {
+        let source = r#"{"z":1e-300,"a":"a \u1234 \" {}","a":[[], true]}"#;
+        let result = format_json(&format!("{source}\n")).unwrap();
+        assert_eq!(
+            result,
+            "{\n  \"z\": 1e-300,\n  \"a\": \"a \\u1234 \\\" {}\",\n  \"a\": [\n    [],\n    true\n  ]\n}\n"
+        );
+        assert_eq!(format_json(&result).unwrap(), result);
+        assert!(format_json("{oops}").is_err());
+        assert!(format_json(&format!("{}{}", "[".repeat(130), "]".repeat(130))).is_err());
+    }
+
+    #[test]
+    fn reload_preserves_unsaved_edits_in_undo_and_updates_the_disk_baseline() {
+        let ctx = Context::default();
+        let mut editing = Editing::default();
+        let path = PathBuf::from("local.txt");
+        let mut doc = Document::new(path.clone(), "original".into()).unwrap();
+        doc.text = "my changes".into();
+        doc.dirty = true;
+        let disk = Document::new(path.clone(), "external\r\n".into()).unwrap();
+        accept_disk(&ctx, &mut editing, &mut doc, disk).unwrap();
+        assert_eq!(doc.baseline(), "external\r\n");
+        assert_eq!(doc.text, "external\n");
+        assert!(!doc.dirty);
+        let state = TextEditState::load(&ctx, text_id(&path)).unwrap();
+        let mut undo = state.undoer();
+        let snapshot = (state.cursor.char_range().unwrap(), doc.text);
+        let before = undo.undo(&snapshot).unwrap().clone();
+        assert_eq!(before.1, "my changes");
+        assert_eq!(undo.redo(&before).unwrap().1, "external\n");
+    }
+
+    #[test]
+    fn undo_redo_revise_the_buffer_and_refresh_mdx_without_evaluating_tags() {
+        let ctx = Context::default();
+        let path = PathBuf::from("example.mdx");
+        let mut app = App::default();
+        app.docs
+            .push(Document::new(path.clone(), "# Alpha\n\n<Chip />".into()).unwrap());
+        app.editing.view.insert(path.clone(), Mode::Split);
+        render(&ctx, &mut app, 0, vec![]);
+        app.editing
+            .replace_buffer(&ctx, &mut app.docs[0], "# Bravo\n\n<Chip />".into())
+            .unwrap();
+        ctx.memory_mut(|m| m.request_focus(text_id(&path)));
+        for (key, expected) in [(Key::Z, "# Alpha"), (Key::Y, "# Bravo")] {
+            let revision = app.docs[0].revision;
+            render(&ctx, &mut app, 0, vec![key_event(Modifiers::COMMAND, key)]);
+            assert!(app.docs[0].revision > revision);
+            let preview = app.editing.preview[0].as_ref().unwrap();
+            assert!(preview.source.starts_with(expected));
+            assert!(preview.blocks.iter().any(|b| b.text.contains("<Chip />")));
+        }
     }
 
     #[test]
